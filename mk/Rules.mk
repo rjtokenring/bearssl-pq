@@ -214,6 +214,7 @@ OBJ = $(OBJSETTINGS) \
  $(OBJDIR)$Pssl_engine_default_ec$O \
  $(OBJDIR)$Pssl_engine_default_ecdsa$O \
  $(OBJDIR)$Pssl_engine_default_rsavrfy$O \
+ $(OBJDIR)$Pssl_engine_tls13$O \
  $(OBJDIR)$Pssl_hashes$O \
  $(OBJDIR)$Pssl_hs_client$O \
  $(OBJDIR)$Pssl_hs_server$O \
@@ -1012,6 +1013,9 @@ $(OBJDIR)$Pssl_engine_default_ecdsa$O: src$Pssl$Pssl_engine_default_ecdsa.c $(HE
 
 $(OBJDIR)$Pssl_engine_default_rsavrfy$O: src$Pssl$Pssl_engine_default_rsavrfy.c $(HEADERSPRIV) $(OBJSETTINGS)
 	$(CC) $(CFLAGS) $(INCFLAGS) $(CCOUT)$(OBJDIR)$Pssl_engine_default_rsavrfy$O src$Pssl$Pssl_engine_default_rsavrfy.c
+
+$(OBJDIR)$Pssl_engine_tls13$O: src$Pssl$Pssl_engine_tls13.c $(HEADERSPRIV) $(OBJSETTINGS)
+	$(CC) $(CFLAGS) $(INCFLAGS) $(CCOUT)$(OBJDIR)$Pssl_engine_tls13$O src$Pssl$Pssl_engine_tls13.c
 
 $(OBJDIR)$Pssl_hashes$O: src$Pssl$Pssl_hashes.c $(HEADERSPRIV) $(OBJSETTINGS)
 	$(CC) $(CFLAGS) $(INCFLAGS) $(CCOUT)$(OBJDIR)$Pssl_hashes$O src$Pssl$Pssl_hashes.c

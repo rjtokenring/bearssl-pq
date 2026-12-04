@@ -2352,6 +2352,33 @@ void br_ssl_engine_switch_ccm_out(br_ssl_engine_context *cc,
 	size_t cipher_key_len, size_t tag_len);
 
 /*
+ * TLS 1.3 key switches. 'suite' is the TLS 1.3 cipher suite
+ * (TLS_AES_128_GCM_SHA256, TLS_AES_256_GCM_SHA384 or
+ * TLS_CHACHA20_POLY1305_SHA256); 'secret' is the traffic secret (hash
+ * length of the suite). The record key and IV are derived from it, and
+ * the input (incrypt is set) or output record engine is initialised.
+ * Returned value is 1 on success, 0 if the suite or one of the needed
+ * implementations is not available.
+ *
+ * br_ssl_engine_tls13_update_secret() computes, in place, the next
+ * traffic secret for KeyUpdate ("traffic upd").
+ */
+int br_ssl_engine_tls13_switch_in(br_ssl_engine_context *cc,
+	unsigned suite, const unsigned char *secret);
+int br_ssl_engine_tls13_switch_out(br_ssl_engine_context *cc,
+	unsigned suite, const unsigned char *secret);
+int br_ssl_engine_tls13_update_secret(br_ssl_engine_context *cc,
+	unsigned suite, unsigned char *secret);
+
+/*
+ * Get the hash function of a TLS 1.3 cipher suite, from the engine
+ * multi-hasher (NULL if the suite is not a TLS 1.3 suite or the hash
+ * function is not available).
+ */
+const br_hash_class *br_ssl_engine_tls13_hash(br_ssl_engine_context *cc,
+	unsigned suite);
+
+/*
  * Calls to T0-generated code.
  */
 void br_ssl_hs_client_init_main(void *ctx);

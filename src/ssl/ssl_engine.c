@@ -677,6 +677,26 @@ recvrec_ack(br_ssl_engine_context *rc, size_t len)
 		 * maximum allowed plaintext length (16384 bytes).
 		 */
 		rlen = br_dec16be(rc->ibuf + 3);
+
+		/*
+		 * TLS 1.3: an unencrypted change_cipher_spec record with
+		 * the single byte 0x01 may arrive at any time during the
+		 * handshake, and must be dropped (RFC 8446, section 5).
+		 * It is not an error before the handshake completes.
+		 */
+		if (rc->tls13
+			&& rc->record_type_in == BR_SSL_CHANGE_CIPHER_SPEC)
+		{
+			if (rlen != 1 || rc->application_data != 0) {
+				br_ssl_engine_fail(rc, BR_ERR_UNEXPECTED);
+				return;
+			}
+			rc->tls13_skip_ccs = 1;
+			rc->ixa = rc->ixb = 5;
+			rc->ixc = rlen;
+			return;
+		}
+
 		if (rc->incrypt) {
 			if (!rc->in.vtable->check_length(
 				&rc->in.vtable, rlen))
@@ -718,6 +738,23 @@ recvrec_ack(br_ssl_engine_context *rc, size_t len)
 	}
 
 	/*
+	 * TLS 1.3 change_cipher_spec record being dropped: check its
+	 * single byte once received, then wait for the next record.
+	 */
+	if (rc->tls13_skip_ccs) {
+		if (rc->ixc != 0) {
+			return;
+		}
+		rc->tls13_skip_ccs = 0;
+		if (rc->ibuf[5] != 0x01) {
+			br_ssl_engine_fail(rc, BR_ERR_BAD_CCS);
+			return;
+		}
+		make_ready_in(rc);
+		return;
+	}
+
+	/*
 	 * If there is no active encryption, then the data can be read
 	 * right away. Note that we do not receive bytes from the
 	 * transport medium when we still have payload bytes to be
@@ -745,6 +782,21 @@ recvrec_ack(br_ssl_engine_context *rc, size_t len)
 	if (pbuf == 0) {
 		br_ssl_engine_fail(rc, BR_ERR_BAD_MAC);
 		return;
+	}
+
+	/*
+	 * TLS 1.3: the record engine returns the content followed by
+	 * the real record type. Only application data may be empty.
+	 */
+	if (rc->tls13) {
+		pbuf_len --;
+		rc->record_type_in = pbuf[pbuf_len];
+		if (pbuf_len == 0
+			&& rc->record_type_in != BR_SSL_APPLICATION_DATA)
+		{
+			br_ssl_engine_fail(rc, BR_ERR_BAD_LENGTH);
+			return;
+		}
 	}
 	rc->ixa = (size_t)(pbuf - rc->ibuf);
 	rc->ixb = rc->ixa + pbuf_len;
@@ -1316,6 +1368,8 @@ br_ssl_engine_hs_reset(br_ssl_engine_context *cc,
 	cc->shutdown_recv = 0;
 	cc->application_data = 0;
 	cc->alert = 0;
+	cc->tls13 = 0;
+	cc->tls13_skip_ccs = 0;
 	jump_handshake(cc, 0);
 }
 

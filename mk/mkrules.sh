@@ -263,6 +263,7 @@ coresrc=" \
 	src/ssl/ssl_engine_default_ec.c \
 	src/ssl/ssl_engine_default_ecdsa.c \
 	src/ssl/ssl_engine_default_rsavrfy.c \
+	src/ssl/ssl_engine_tls13.c \
 	src/ssl/ssl_hashes.c \
 	src/ssl/ssl_hs_client.c \
 	src/ssl/ssl_hs_server.c \

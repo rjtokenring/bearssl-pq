@@ -86,6 +86,9 @@ extern "C" {
 /** \brief Protocol version: TLS 1.2. */
 #define BR_TLS12   0x0303
 
+/** \brief Protocol version: TLS 1.3 */
+#define BR_TLS13   0x0304
+
 /*
  * Error constants. They are used to report the reason why a context has
  * been marked as failed.
@@ -948,6 +951,16 @@ typedef struct {
 	unsigned char incrypt;
 
 	/*
+	 * TLS 1.3 record mode: 'tls13' is set by the handshake code when
+	 * TLS 1.3 is negotiated. Then decrypted records carry their real
+	 * type as last byte, and an unencrypted change_cipher_spec record
+	 * is dropped until the handshake completes ('tls13_skip_ccs' is
+	 * set while such a record is being received).
+	 */
+	unsigned char tls13;
+	unsigned char tls13_skip_ccs;
+
+	/*
 	 * Shutdown flag: when set to non-zero, incoming record bytes
 	 * will not be accepted anymore. This is used after a close_notify
 	 * has been received: afterwards, the engine no longer claims that
@@ -1048,6 +1061,15 @@ typedef struct {
 	unsigned char client_random[32];
 	unsigned char server_random[32];
 	br_ssl_session_parameters session;
+
+	/*
+	 * TLS 1.3: current client and server traffic secrets (handshake,
+	 * then application; kept for KeyUpdate), and the private key of
+	 * the key share sent in the ClientHello.
+	 */
+	unsigned char tls13_c_secret[48];
+	unsigned char tls13_s_secret[48];
+	unsigned char tls13_kx_priv[32];
 
 	/*
 	 * ECDHE elements: curve and point from the peer. The server also
@@ -1187,6 +1209,10 @@ typedef struct {
 	const br_sslrec_out_chapol_class *ichapol_out;
 	const br_sslrec_in_ccm_class *iccm_in;
 	const br_sslrec_out_ccm_class *iccm_out;
+	const br_sslrec_in_gcm_class *igcm13_in;
+	const br_sslrec_out_gcm_class *igcm13_out;
+	const br_sslrec_in_chapol_class *ichapol13_in;
+	const br_sslrec_out_chapol_class *ichapol13_out;
 	const br_ec_impl *iec;
 	br_rsa_pkcs1_vrfy irsavrfy;
 	br_ecdsa_vrfy iecdsa;
@@ -1723,6 +1749,40 @@ br_ssl_engine_set_chapol(br_ssl_engine_context *cc,
 {
 	cc->ichapol_in = impl_in;
 	cc->ichapol_out = impl_out;
+}
+
+/**
+ * \brief Set the TLS 1.3 record encryption and decryption engines for
+ * GCM.
+ *
+ * \param cc         SSL engine context.
+ * \param impl_in    record GCM decryption implementation (or `NULL`).
+ * \param impl_out   record GCM encryption implementation (or `NULL`).
+ */
+static inline void
+br_ssl_engine_set_gcm13(br_ssl_engine_context *cc,
+	const br_sslrec_in_gcm_class *impl_in,
+	const br_sslrec_out_gcm_class *impl_out)
+{
+	cc->igcm13_in = impl_in;
+	cc->igcm13_out = impl_out;
+}
+
+/**
+ * \brief Set the TLS 1.3 record encryption and decryption engines for
+ * ChaCha20+Poly1305.
+ *
+ * \param cc         SSL engine context.
+ * \param impl_in    record ChaCha20 decryption implementation (or `NULL`).
+ * \param impl_out   record ChaCha20 encryption implementation (or `NULL`).
+ */
+static inline void
+br_ssl_engine_set_chapol13(br_ssl_engine_context *cc,
+	const br_sslrec_in_chapol_class *impl_in,
+	const br_sslrec_out_chapol_class *impl_out)
+{
+	cc->ichapol13_in = impl_in;
+	cc->ichapol13_out = impl_out;
 }
 
 /**
@@ -4336,6 +4396,11 @@ int br_sslio_close(br_sslio_context *cc);
 
 /* From RFC 7507 */
 #define BR_TLS_FALLBACK_SCSV                         0x5600
+
+/* From RFC 8446 (TLS 1.3) */
+#define BR_TLS_AES_128_GCM_SHA256                    0x1301
+#define BR_TLS_AES_256_GCM_SHA384                    0x1302
+#define BR_TLS_CHACHA20_POLY1305_SHA256              0x1303
 
 /*
  * Symbolic constants for alerts.

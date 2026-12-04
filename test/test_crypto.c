@@ -9805,6 +9805,78 @@ test_TLS13_records_chapol(void)
 	fflush(stdout);
 }
 
+/*
+ * TLS 1.3 key switches of the SSL engine: keys and IV derived from the
+ * RFC 8448 server handshake traffic secret must produce (and accept)
+ * the server's encrypted handshake record of the trace.
+ */
+static void
+test_TLS13_engine_switch(void)
+{
+	static br_ssl_engine_context eo, ei;
+	br_ssl_engine_context *e;
+	unsigned char buf[1024];
+	unsigned char *r;
+	size_t len;
+	int i;
+
+	printf("Test TLS 1.3 engine key switch: ");
+	fflush(stdout);
+
+	for (i = 0; i < 2; i ++) {
+		e = (i == 0) ? &eo : &ei;
+		memset(e, 0, sizeof *e);
+		br_ssl_engine_set_hash(e, br_sha256_ID, &br_sha256_vtable);
+		br_ssl_engine_set_aes_ctr(e, &br_aes_ct_ctr_vtable);
+		br_ssl_engine_set_ghash(e, &br_ghash_ctmul);
+		br_ssl_engine_set_gcm13(e,
+			&br_sslrec_in_gcm13_vtable, &br_sslrec_out_gcm13_vtable);
+	}
+
+	/* Unknown suite, missing ChaCha20 implementations. */
+	if (br_ssl_engine_tls13_switch_out(&eo, 0xC02F, rfc8448_s_hs_traffic)
+		|| br_ssl_engine_tls13_switch_out(&eo,
+			BR_TLS_CHACHA20_POLY1305_SHA256, rfc8448_s_hs_traffic))
+	{
+		fprintf(stderr, "switch accepted an unusable suite\n");
+		exit(EXIT_FAILURE);
+	}
+
+	if (!br_ssl_engine_tls13_switch_out(&eo,
+		BR_TLS_AES_128_GCM_SHA256, rfc8448_s_hs_traffic)
+		|| !br_ssl_engine_tls13_switch_in(&ei,
+		BR_TLS_AES_128_GCM_SHA256, rfc8448_s_hs_traffic))
+	{
+		fprintf(stderr, "switch failed\n");
+		exit(EXIT_FAILURE);
+	}
+	if (eo.incrypt || !ei.incrypt) {
+		fprintf(stderr, "wrong incrypt flag after switch\n");
+		exit(EXIT_FAILURE);
+	}
+
+	memcpy(buf + 5, rfc8448_pld_server_hs, sizeof rfc8448_pld_server_hs);
+	len = sizeof rfc8448_pld_server_hs;
+	r = eo.out.vtable->encrypt(&eo.out.vtable, 22, 0x0303, buf + 5, &len);
+	if (len != sizeof rfc8448_rec_server_hs) {
+		fprintf(stderr, "wrong record length\n");
+		exit(EXIT_FAILURE);
+	}
+	check_equals("TLS13 engine switch out", r, rfc8448_rec_server_hs, len);
+
+	len -= 5;
+	r = ei.in.vtable->decrypt(&ei.in.vtable, 23, 0x0303, buf + 5, &len);
+	if (r == NULL || len != sizeof rfc8448_pld_server_hs + 1) {
+		fprintf(stderr, "decryption failed\n");
+		exit(EXIT_FAILURE);
+	}
+	check_equals("TLS13 engine switch in", r, rfc8448_pld_server_hs,
+		sizeof rfc8448_pld_server_hs);
+
+	printf("done.\n");
+	fflush(stdout);
+}
+
 #define STU(x)   { &test_ ## x, #x }
 
 static const struct {
@@ -9826,6 +9898,7 @@ static const struct {
 	STU(TLS13_RFC8448_records),
 	STU(TLS13_records_gcm),
 	STU(TLS13_records_chapol),
+	STU(TLS13_engine_switch),
 	STU(HMAC_DRBG),
 	STU(AESCTR_DRBG),
 	STU(PRF),
