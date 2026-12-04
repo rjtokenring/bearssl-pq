@@ -72,4 +72,17 @@ for fn in sorted(os.listdir(os.path.join(root, 'samples'))):
         put('pem', fn + '-chunk5', b'\x04' + data)
         put('pem', fn + '-crlf', b'\x40' + data.replace(b'\n', b'\r\n'))
 
+# --- skey ----------------------------------------------------------------
+for fn in ('key-ee-rsa.pem', 'key-ee-ec.pem', 'key-root-rsa.pem',
+           'key-ica-ec.pem'):
+    for name, der in pem_objects(rd(os.path.join('samples', fn))):
+        put('skey', fn + '.der', b'\x80' + der)
+        put('skey', fn + '.der-chunk3', b'\x02' + der)
+    if have_openssl:
+        p8 = subprocess.run(['openssl', 'pkcs8', '-topk8', '-nocrypt',
+                             '-outform', 'DER', '-in',
+                             os.path.join(root, 'samples', fn)],
+                            capture_output=True, check=True).stdout
+        put('skey', fn + '.p8', b'\x80' + p8)
+
 print('seeds written to', out)
