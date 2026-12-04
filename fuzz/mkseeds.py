@@ -85,4 +85,17 @@ for fn in ('key-ee-rsa.pem', 'key-ee-ec.pem', 'key-root-rsa.pem',
                             capture_output=True, check=True).stdout
         put('skey', fn + '.p8', b'\x80' + p8)
 
+# --- record --------------------------------------------------------------
+for cfg in range(14):
+    # Round-trip mode with a few plaintext sizes and record types.
+    rt = bytes([16 | cfg])
+    for t, n in ((3, 0), (1, 1), (2, 17), (3, 300), (0x83, 40)):
+        rt += bytes([t]) + n.to_bytes(2, 'big') + (bytes(range(256)) * 2)[:n]
+    put('record', 'rt-%02d' % cfg, rt)
+    # Raw mode: lengths around the block/MAC/tag boundaries.
+    raw = bytes([cfg])
+    for n in (0, 1, 8, 16, 24, 32, 37, 48, 64, 80, 97):
+        raw += b'\x17' + n.to_bytes(2, 'big') + bytes(n)
+    put('record', 'raw-%02d' % cfg, raw)
+
 print('seeds written to', out)
