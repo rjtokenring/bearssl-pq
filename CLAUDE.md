@@ -41,6 +41,12 @@ The history must stay clean and reviewable.
   the Makefile: remove the object after regenerating the vectors.
 - No dynamic allocation, constant-time handling of secrets, C99, no new
   dependencies, MIT-compatible code only.
+- `make` on macOS compares modification times to the second: after a
+  quick edit / restore cycle (e.g. a mutation check), `touch` the source
+  or the stale object is kept.
+- T0 names are global: a local may not reuse a kernel word (`cr` is one).
+  `tools/t0comp/regen.sh` stops on compilation errors.
+- Interop tests: `test/tls13/interop.sh` (OpenSSL 3.5+ locally).
 - BearSSL takes the X25519 multiplier in big-endian order (RFC 7748 uses
   little-endian).
 - Sanitizer builds need `-fno-sanitize=function`: BearSSL calls methods
