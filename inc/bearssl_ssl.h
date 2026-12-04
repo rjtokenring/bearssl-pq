@@ -1069,7 +1069,7 @@ typedef struct {
 	 */
 	unsigned char tls13_c_secret[48];
 	unsigned char tls13_s_secret[48];
-	unsigned char tls13_kx_priv[32];
+	unsigned char tls13_kx_priv[66];
 
 	/*
 	 * ECDHE elements: curve and point from the peer. The server also
@@ -2765,6 +2765,14 @@ struct br_ssl_client_context_ {
 	 * to work around some server implementation bugs.
 	 */
 	uint16_t min_clienthello_len;
+
+	/*
+	 * TLS 1.3 HelloRetryRequest state: 0 = none, 1 = the ServerHello
+	 * being read is a HelloRetryRequest, 2 = the second ClientHello
+	 * was sent. The cookie (if any) is kept in the pad, at offset 256.
+	 */
+	unsigned char tls13_hrr;
+	uint16_t tls13_cookie_len;
 
 	/*
 	 * Bit field for algoithms (hash + signature) supported by the

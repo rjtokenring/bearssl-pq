@@ -231,6 +231,68 @@ tls13_handshake_keys(br_ssl_client_context *ctx)
 }
 
 /*
+ * Random value of a HelloRetryRequest: SHA-256("HelloRetryRequest")
+ * (RFC 8446, section 4.1.3).
+ */
+static const unsigned char TLS13_HRR_RANDOM[] = {
+	0xCF, 0x21, 0xAD, 0x74, 0xE5, 0x9A, 0x61, 0x11,
+	0xBE, 0x1D, 0x8C, 0x02, 0x1E, 0x65, 0xB8, 0x91,
+	0xC2, 0xA2, 0x11, 0x16, 0x7A, 0xBB, 0x8C, 0x5E,
+	0x07, 0x9E, 0x09, 0xE2, 0xC8, 0xA8, 0x33, 0x9C
+};
+
+/*
+ * TLS 1.3 HelloRetryRequest: rebuild the transcript (RFC 8446,
+ * section 4.4.1). The hashes of the first ClientHello were saved in
+ * ecdhe_point (SHA-256 at offset 0, SHA-384 at offset 32). The
+ * multi-hasher restarts with message_hash(ClientHello1), then the part
+ * of the HelloRetryRequest already read: header, legacy version,
+ * random, session ID echo and cipher suite. 'msg_len' is the length of
+ * the HelloRetryRequest body.
+ */
+static int
+tls13_hrr_transcript(br_ssl_client_context *ctx, size_t msg_len,
+	unsigned suite)
+{
+	br_ssl_engine_context *eng;
+	const br_hash_class *dig;
+	unsigned char buf[80];
+	size_t hlen;
+	int hash_id;
+
+	eng = &ctx->eng;
+	dig = br_ssl_engine_tls13_hash(eng, suite);
+	if (dig == NULL) {
+		return BR_ERR_BAD_CIPHER_SUITE;
+	}
+	hlen = br_digest_size(dig);
+	hash_id = (int)((dig->desc >> BR_HASHDESC_ID_OFF)
+		& BR_HASHDESC_ID_MASK);
+	br_multihash_init(&eng->mhash);
+	buf[0] = 254;
+	buf[1] = 0;
+	buf[2] = 0;
+	buf[3] = (unsigned char)hlen;
+	memcpy(buf + 4, eng->ecdhe_point
+		+ (hash_id == br_sha384_ID ? 32 : 0), hlen);
+	br_multihash_update(&eng->mhash, buf, 4 + hlen);
+	buf[0] = 2;
+	buf[1] = (unsigned char)(msg_len >> 16);
+	buf[2] = (unsigned char)(msg_len >> 8);
+	buf[3] = (unsigned char)msg_len;
+	br_enc16be(buf + 4, 0x0303);
+	br_multihash_update(&eng->mhash, buf, 6);
+	br_multihash_update(&eng->mhash, TLS13_HRR_RANDOM, 32);
+	buf[0] = eng->session.session_id_len;
+	br_multihash_update(&eng->mhash, buf, 1);
+	br_multihash_update(&eng->mhash, eng->session.session_id,
+		eng->session.session_id_len);
+	br_enc16be(buf, suite);
+	br_multihash_update(&eng->mhash, buf, 2);
+	return 0;
+}
+
+/*
  * TLS 1.3: hash function of the negotiated suite, and its ID.
  */
 static const br_hash_class *
@@ -640,6 +702,8 @@ addr-ctx: min_clienthello_len
 addr-ctx: hashes
 addr-ctx: auth_type
 addr-ctx: hash_id
+addr-ctx: tls13_hrr
+addr-ctx: tls13_cookie_len
 
 \ Length of the Secure Renegotiation extension. This is 5 for the
 \ first handshake, 17 for a renegotiation (if the server supports the
@@ -747,6 +811,10 @@ cc: tls13-make-key-share ( curve -- len ) {
 : ext-key-share-length ( -- len )
 	tls13-enabled? if addr-ecdhe_point_len get8 10 + else 0 then ;
 
+\ Length of Cookie extension (TLS 1.3, after a HelloRetryRequest).
+: ext-cookie-length ( -- len )
+	addr-tls13_cookie_len get16 dup if 6 + then ;
+
 \ Length of ALPN extension.
 cc: ext-ALPN-length ( -- len ) {
 	size_t u, len;
@@ -770,7 +838,13 @@ cc: ext-ALPN-length ( -- len ) {
 	\ the extension is written) and, in middlebox compatibility mode,
 	\ a random 32-byte legacy session ID when not resuming a session.
 	tls13-enabled? if
-		tls13-key-share-group tls13-make-key-share
+		\ After a HelloRetryRequest, the group it selected.
+		addr-tls13_hrr get8 if
+			addr-ecdhe_curve get8
+		else
+			tls13-key-share-group
+		then
+		tls13-make-key-share
 		addr-ecdhe_point_len set8
 		addr-session_id_len get8 ifnot
 			addr-session_id 32 mkrand
@@ -784,7 +858,7 @@ cc: ext-ALPN-length ( -- len ) {
 	ext-signatures-length +
 	ext-supported-curves-length + ext-point-format-length +
 	ext-supported-versions-length + ext-key-share-length +
-	ext-ALPN-length +
+	ext-cookie-length + ext-ALPN-length +
 	>total-ext-length
 
 	\ ClientHello type
@@ -816,9 +890,12 @@ cc: ext-ALPN-length ( -- len ) {
 	\ Supported Versions extension)
 	addr-version_max get16 dup 0x0303 > if drop 0x0303 then write16
 
-	\ Client random
-	addr-client_random 4 bzero
-	addr-client_random 4 + 28 mkrand
+	\ Client random (the same in a second ClientHello, after a
+	\ HelloRetryRequest)
+	addr-tls13_hrr get8 ifnot
+		addr-client_random 4 bzero
+		addr-client_random 4 + 28 mkrand
+	then
 	addr-client_random 32 write-blob
 
 	\ Session ID
@@ -917,6 +994,15 @@ cc: ext-ALPN-length ( -- len ) {
 		else
 			drop
 		then
+		\ Cookie from a HelloRetryRequest (kept in the pad).
+		ext-cookie-length dup if
+			0x002C write16          \ extension type (44)
+			4 - dup write16         \ extension length
+			2- dup write16          \ cookie length
+			addr-pad 256 + swap write-blob
+		else
+			drop
+		then
 		ext-ALPN-length dup if
 			0x0010 write16          \ extension type (16)
 			4 - dup write16         \ extension length
@@ -1003,6 +1089,52 @@ cc: ext-ALPN-length ( -- len ) {
 		1+ addr-selected_protocol set16
 	then ;
 
+\ Save the SHA-256 and SHA-384 hashes of the first ClientHello in
+\ ecdhe_point, in case a HelloRetryRequest follows.
+cc: tls13-save-ch1-hashes ( -- ) {
+	br_multihash_out(&ENG->mhash, br_sha256_ID, ENG->ecdhe_point);
+	br_multihash_out(&ENG->mhash, br_sha384_ID, ENG->ecdhe_point + 32);
+}
+
+\ Test whether the server random is the HelloRetryRequest value.
+cc: hrr-random? ( -- bool ) {
+	T0_PUSHi(-(memcmp(ENG->server_random, TLS13_HRR_RANDOM, 32) == 0));
+}
+
+\ Rebuild the transcript after the suite of a HelloRetryRequest (see
+\ tls13_hrr_transcript()). 'lim' is the number of bytes left in the
+\ message, from which the message length is recomputed.
+cc: tls13-hrr-transcript ( lim suite -- lim ) {
+	unsigned suite = T0_POP();
+	size_t lim = T0_PEEK(0);
+	int err = tls13_hrr_transcript(CTX,
+		lim + 37 + ENG->session.session_id_len, suite);
+	if (err != 0) {
+		br_ssl_engine_fail(ENG, err);
+		T0_CO();
+	}
+}
+
+\ Read the Key Share extension of a HelloRetryRequest: the selected
+\ group, which must be supported and differ from our first key share.
+: read-hrr-key-share ( lim -- lim )
+	read16 2 = ifnot ERR_BAD_PARAM fail then
+	read16
+	dup addr-ecdhe_curve get8 = if ERR_BAD_PARAM fail then
+	dup 31 > if ERR_INVALID_ALGORITHM fail then
+	supported-curves over >> 1 and ifnot ERR_INVALID_ALGORITHM fail then
+	addr-ecdhe_curve set8 ;
+
+\ Read the Cookie extension of a HelloRetryRequest; the cookie is kept
+\ in the pad at offset 256, to be echoed in the second ClientHello.
+: read-hrr-cookie ( lim -- lim )
+	read16 open-elt
+	read16 dup ifnot ERR_BAD_PARAM fail then
+	dup 256 > if ERR_LIMIT_EXCEEDED fail then
+	dup addr-tls13_cookie_len set16
+	addr-pad 256 + swap read-blob
+	close-elt ;
+
 \ Read the Key Share extension of a TLS 1.3 ServerHello: a single
 \ entry, for the group of our key share; the value goes to ecdhe_point.
 : read-server-key-share ( lim -- lim )
@@ -1050,8 +1182,14 @@ cc: DEBUG-BLOB ( addr len -- ) {
 	version addr-version_in get16 <> if ERR_BAD_VERSION fail then
 	version addr-version_out set16
 
-	\ Server random.
+	\ Server random. A HelloRetryRequest is a ServerHello with a
+	\ fixed random; only one is allowed, with legacy version 1.2.
 	addr-server_random 32 read-blob
+	hrr-random? if
+		addr-tls13_hrr get8 if ERR_UNEXPECTED fail then
+		version 0x0303 <> if ERR_BAD_VERSION fail then
+		1 addr-tls13_hrr set8
+	then
 
 	\ The "session resumption" flag.
 	0 { resume }
@@ -1079,6 +1217,10 @@ cc: DEBUG-BLOB ( addr len -- ) {
 	\ for TLS-1.2 only, not older versions.
 	dup use-tls12? version 0x0303 < and if ERR_BAD_CIPHER_SUITE fail then
 	{ suite }
+
+	\ HelloRetryRequest: restart the transcript now that the suite
+	\ (hence the hash function) is known.
+	addr-tls13_hrr get8 1 = if suite tls13-hrr-transcript then
 
 	\ TLS 1.3 is selected by the Supported Versions extension (which
 	\ sets the 'tls13' engine flag); the version and suite checks are
@@ -1204,7 +1346,22 @@ cc: DEBUG-BLOB ( addr len -- ) {
 						ERR_EXTRA_EXTENSION fail
 					then
 					0 >ok-key-share
-					read-server-key-share
+					addr-tls13_hrr get8 1 = if
+						read-hrr-key-share
+					else
+						read-server-key-share
+					then
+				endof
+
+				\ Cookie (HelloRetryRequest only).
+				0x002C of
+					addr-tls13_hrr get8 1 = ifnot
+						ERR_EXTRA_EXTENSION fail
+					then
+					addr-tls13_cookie_len get16 if
+						ERR_EXTRA_EXTENSION fail
+					then
+					read-hrr-cookie
 				endof
 
 				ERR_EXTRA_EXTENSION fail
@@ -1222,7 +1379,14 @@ cc: DEBUG-BLOB ( addr len -- ) {
 			ok-points ext-point-format-length = and
 			ok-ALPN ext-ALPN-length = and
 			ifnot ERR_EXTRA_EXTENSION fail then
-			ok-key-share if ERR_BAD_HANDSHAKE fail then
+			\ A key share is required, except in a
+			\ HelloRetryRequest that carries a cookie.
+			ok-key-share if
+				addr-tls13_hrr get8 1 =
+				addr-tls13_cookie_len get16 0<> and ifnot
+					ERR_BAD_HANDSHAKE fail
+				then
+			then
 		else
 			ok-key-share ext-key-share-length <> if
 				ERR_EXTRA_EXTENSION fail
@@ -1233,9 +1397,13 @@ cc: DEBUG-BLOB ( addr len -- ) {
 		\ receive a response, then the server does not support
 		\ secure renegotiation. This is a hard failure if this
 		\ is a renegotiation.
-		ok-reneg if
-			ok-reneg 5 > if ERR_BAD_SECRENEG fail then
-			1 addr-reneg set8
+		\ Not for a HelloRetryRequest: the second ClientHello must
+		\ keep the same extensions.
+		addr-tls13_hrr get8 1 = ifnot
+			ok-reneg if
+				ok-reneg 5 > if ERR_BAD_SECRENEG fail then
+				1 addr-reneg set8
+			then
 		then
 		close-elt
 	else
@@ -1253,11 +1421,18 @@ cc: DEBUG-BLOB ( addr len -- ) {
 		\ set 'resume'); there is no session resumption.
 		resume ifnot ERR_BAD_PARAM fail then
 		suite use-tls13? ifnot ERR_BAD_CIPHER_SUITE fail then
+		\ After a HelloRetryRequest, the same suite.
+		addr-tls13_hrr get8 2 = if
+			suite addr-cipher_suite get16 <> if
+				ERR_BAD_CIPHER_SUITE fail
+			then
+		then
 		0x0304 addr-version set16
 		suite addr-cipher_suite set16
 		0
 	else
 		suite use-tls13? if ERR_BAD_CIPHER_SUITE fail then
+		addr-tls13_hrr get8 if ERR_UNEXPECTED fail then
 		version addr-version resume check-resume
 		suite addr-cipher_suite resume check-resume
 		resume
@@ -1810,9 +1985,22 @@ cc: tls13-key-update ( for-input -- ) {
 	0 addr-selected_protocol set16
 	multihash-init
 
+	0 addr-tls13_hrr set8
+	0 addr-tls13_cookie_len set16
 	write-ClientHello
 	flush-record
+	tls13-enabled? if tls13-save-ch1-hashes then
 	read-ServerHello
+
+	\ TLS 1.3 HelloRetryRequest: second ClientHello, then the real
+	\ ServerHello (read-ServerHello rejects a second retry request).
+	addr-tls13_hrr get8 if
+		drop
+		2 addr-tls13_hrr set8
+		write-ClientHello
+		flush-record
+		read-ServerHello
+	then
 
 	\ The version decision is here only: TLS 1.3 and TLS 1.2 have
 	\ separate code paths.

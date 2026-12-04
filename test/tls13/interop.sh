@@ -148,6 +148,19 @@ run_case tls12-data 'Protocol +: TLSv1\.2' "$RSA_SRV -tls1_2" \
 run_case tls13-many-tickets 'Protocol +: TLSv1\.3' \
 	"$EC_SRV $T13 -num_tickets 5" "$EC_CA -vmax tls13"
 
+# HelloRetryRequest: the server does not accept our X25519 key share and
+# asks for another group. (OpenSSL s_server sends no cookie in its retry
+# requests, even with -stateless: the cookie path is not covered here.)
+run_case tls13-hrr-p256 'Protocol +: TLSv1\.3' \
+	"$EC_SRV $T13 -groups P-256" "$EC_CA -vmax tls13"
+run_case tls13-hrr-p384 'Protocol +: TLSv1\.3' \
+	"$EC_SRV $T13 -groups P-384" "$EC_CA -vmax tls13"
+run_case tls13-hrr-p521-rsa 'Protocol +: TLSv1\.3' \
+	"$RSA_SRV $T13 -groups P-521" "$RSA_CA -vmax tls13"
+run_case tls13-hrr-chacha 'Cipher is TLS_CHACHA20_POLY1305_SHA256' \
+	"$EC_SRV $T13 -groups P-256" \
+	"$EC_CA -vmax tls13 -cs CHACHA20_POLY1305_SHA256"
+
 # Post-handshake KeyUpdate from the server.
 ku_case tls13-keyupdate-requested K
 ku_case tls13-keyupdate-not-requested k
