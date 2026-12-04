@@ -404,8 +404,8 @@ typedef struct {
 	 * \param len     common length of the encoded points (in bytes).
 	 * \param x       multiplier for `A` (unsigned big-endian).
 	 * \param xlen    length of multiplier for `A` (in bytes).
-	 * \param y       multiplier for `A` (unsigned big-endian).
-	 * \param ylen    length of multiplier for `A` (in bytes).
+	 * \param y       multiplier for `B` (unsigned big-endian).
+	 * \param ylen    length of multiplier for `B` (in bytes).
 	 * \param curve   curve identifier.
 	 * \return  1 on success, 0 on error.
 	 */
