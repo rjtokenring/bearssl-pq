@@ -2368,6 +2368,48 @@ void br_ssl_hs_server_run(void *ctx);
  */
 int br_ssl_choose_hash(unsigned bf);
 
+/*
+ * TLS 1.3 key schedule (RFC 8446, section 7.1).
+ *
+ * 'dig' is the hash function of the cipher suite (SHA-256 or SHA-384).
+ * Secrets have the length of the hash output. No function allocates
+ * memory; the data is streamed into HMAC directly.
+ *
+ * br_tls13_hkdf_extract()
+ *    HKDF-Extract(salt, ikm). A NULL / zero-length salt is equivalent
+ *    to a salt of hash-length zeros (RFC 5869). Output: hash length.
+ *
+ * br_tls13_expand_label()
+ *    HKDF-Expand-Label(secret, label, context, out_len). 'label' is the
+ *    label without the "tls13 " prefix (at most 249 bytes); 'context'
+ *    may be NULL when 'context_len' is 0 (at most 255 bytes).
+ *    'out_len' is at most 255 times the hash length.
+ *
+ * br_tls13_derive_secret()
+ *    Derive-Secret(secret, label, messages), with the transcript hash
+ *    of the messages already computed by the caller. Output: hash length.
+ *
+ * br_tls13_derive_secret_empty()
+ *    Derive-Secret(secret, label, "") (hash of the empty string), as
+ *    used for the "derived" steps of the key schedule.
+ *
+ * br_tls13_finished()
+ *    verify_data = HMAC(HKDF-Expand-Label(base_key, "finished", "",
+ *    hash_len), transcript_hash). Output: hash length.
+ */
+void br_tls13_hkdf_extract(const br_hash_class *dig,
+	const void *salt, size_t salt_len,
+	const void *ikm, size_t ikm_len, void *prk);
+void br_tls13_expand_label(const br_hash_class *dig, const void *secret,
+	const char *label, const void *context, size_t context_len,
+	void *out, size_t out_len);
+void br_tls13_derive_secret(const br_hash_class *dig, const void *secret,
+	const char *label, const void *transcript_hash, void *out);
+void br_tls13_derive_secret_empty(const br_hash_class *dig,
+	const void *secret, const char *label, void *out);
+void br_tls13_finished(const br_hash_class *dig, const void *base_key,
+	const void *transcript_hash, void *out);
+
 /* ==================================================================== */
 
 /*

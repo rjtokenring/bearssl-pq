@@ -22,6 +22,7 @@
  * SOFTWARE.
  */
 
+#include <stdarg.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -9375,6 +9376,164 @@ eq_name(const char *s1, const char *s2)
 	}
 }
 
+/*
+ * TLS 1.3 test vectors: the complete trace of RFC 8448, section 3
+ * (Simple 1-RTT Handshake, TLS_AES_128_GCM_SHA256, x25519).
+ */
+#include "tls13_rfc8448.h"
+
+#define TR(m)   rfc8448_ ## m, sizeof rfc8448_ ## m
+
+/*
+ * Hash of the concatenation of 'n' handshake messages.
+ */
+static void
+tls13_transcript(unsigned char *out, int n, ...)
+{
+	br_sha256_context sc;
+	va_list ap;
+	int i;
+
+	br_sha256_init(&sc);
+	va_start(ap, n);
+	for (i = 0; i < n; i ++) {
+		const void *m;
+		size_t len;
+
+		m = va_arg(ap, const void *);
+		len = va_arg(ap, size_t);
+		br_sha256_update(&sc, m, len);
+	}
+	va_end(ap);
+	br_sha256_out(&sc, out);
+}
+
+/*
+ * TLS 1.3 key schedule: every secret, traffic key, IV and Finished value
+ * of RFC 8448, recomputed from the X25519 key pair and the handshake
+ * messages.
+ */
+static void
+test_TLS13_keysched(void)
+{
+	const br_hash_class *dig;
+	const br_ec_impl *iec;
+	unsigned char shared[32], priv[32], th[32], tmp[32], v[32];
+	unsigned char early[32], hs[32], master[32];
+	unsigned char c_hs[32], s_hs[32], c_ap[32], s_ap[32];
+	unsigned char zeros[32];
+	unsigned char key[16], iv[12];
+	size_t u;
+
+	printf("Test TLS 1.3 key schedule: ");
+	fflush(stdout);
+
+	dig = &br_sha256_vtable;
+	memset(zeros, 0, sizeof zeros);
+
+	/*
+	 * (EC)DHE shared secret. BearSSL takes the X25519 multiplier in
+	 * big-endian order, while RFC 7748 (and RFC 8448) encode the
+	 * private key in little-endian order: reverse it.
+	 */
+	iec = br_ec_get_default();
+	for (u = 0; u < 32; u ++) {
+		priv[u] = rfc8448_client_x25519_priv[31 - u];
+	}
+	memcpy(shared, rfc8448_server_x25519_pub, 32);
+	if (iec->mul(shared, 32, priv, 32, BR_EC_curve25519) != 1) {
+		fprintf(stderr, "X25519 failed\n");
+		exit(EXIT_FAILURE);
+	}
+	check_equals("TLS13 x25519", shared, rfc8448_ecdhe_shared, 32);
+
+	/* Early secret (no PSK) and "derived". */
+	br_tls13_hkdf_extract(dig, NULL, 0, zeros, 32, early);
+	check_equals("TLS13 early secret", early, rfc8448_early_secret, 32);
+	br_tls13_derive_secret_empty(dig, early, "derived", tmp);
+	check_equals("TLS13 derived (hs)", tmp,
+		rfc8448_derived_for_handshake, 32);
+
+	/* Handshake secret and handshake traffic secrets. */
+	br_tls13_hkdf_extract(dig, tmp, 32, shared, 32, hs);
+	check_equals("TLS13 handshake secret", hs,
+		rfc8448_handshake_secret, 32);
+	tls13_transcript(th, 2, TR(msg_client_hello), TR(msg_server_hello));
+	br_tls13_derive_secret(dig, hs, "c hs traffic", th, c_hs);
+	check_equals("TLS13 c hs traffic", c_hs, rfc8448_c_hs_traffic, 32);
+	br_tls13_derive_secret(dig, hs, "s hs traffic", th, s_hs);
+	check_equals("TLS13 s hs traffic", s_hs, rfc8448_s_hs_traffic, 32);
+
+	/* Master secret. */
+	br_tls13_derive_secret_empty(dig, hs, "derived", tmp);
+	check_equals("TLS13 derived (master)", tmp,
+		rfc8448_derived_for_master, 32);
+	br_tls13_hkdf_extract(dig, tmp, 32, zeros, 32, master);
+	check_equals("TLS13 master secret", master,
+		rfc8448_master_secret, 32);
+
+	/* Handshake traffic keys. */
+	br_tls13_expand_label(dig, s_hs, "key", NULL, 0, key, sizeof key);
+	check_equals("TLS13 s hs key", key, rfc8448_s_hs_key, 16);
+	br_tls13_expand_label(dig, s_hs, "iv", NULL, 0, iv, sizeof iv);
+	check_equals("TLS13 s hs iv", iv, rfc8448_s_hs_iv, 12);
+	br_tls13_expand_label(dig, c_hs, "key", NULL, 0, key, sizeof key);
+	check_equals("TLS13 c hs key", key, rfc8448_c_hs_key, 16);
+	br_tls13_expand_label(dig, c_hs, "iv", NULL, 0, iv, sizeof iv);
+	check_equals("TLS13 c hs iv", iv, rfc8448_c_hs_iv, 12);
+
+	/* Server Finished (transcript up to CertificateVerify). */
+	tls13_transcript(th, 5, TR(msg_client_hello), TR(msg_server_hello),
+		TR(msg_encrypted_extensions), TR(msg_certificate),
+		TR(msg_certificate_verify));
+	br_tls13_expand_label(dig, s_hs, "finished", NULL, 0, v, 32);
+	check_equals("TLS13 s finished key", v, rfc8448_s_finished_key, 32);
+	br_tls13_finished(dig, s_hs, th, v);
+	check_equals("TLS13 s verify_data", v, rfc8448_s_verify_data, 32);
+	check_equals("TLS13 s Finished msg", rfc8448_msg_server_finished + 4,
+		v, 32);
+
+	/* Application secrets (transcript up to server Finished). */
+	tls13_transcript(th, 6, TR(msg_client_hello), TR(msg_server_hello),
+		TR(msg_encrypted_extensions), TR(msg_certificate),
+		TR(msg_certificate_verify), TR(msg_server_finished));
+	br_tls13_derive_secret(dig, master, "c ap traffic", th, c_ap);
+	check_equals("TLS13 c ap traffic", c_ap, rfc8448_c_ap_traffic, 32);
+	br_tls13_derive_secret(dig, master, "s ap traffic", th, s_ap);
+	check_equals("TLS13 s ap traffic", s_ap, rfc8448_s_ap_traffic, 32);
+	br_tls13_derive_secret(dig, master, "exp master", th, v);
+	check_equals("TLS13 exp master", v, rfc8448_exp_master, 32);
+
+	/* Client Finished (same transcript). */
+	br_tls13_expand_label(dig, c_hs, "finished", NULL, 0, v, 32);
+	check_equals("TLS13 c finished key", v, rfc8448_c_finished_key, 32);
+	br_tls13_finished(dig, c_hs, th, v);
+	check_equals("TLS13 c verify_data", v, rfc8448_c_verify_data, 32);
+	check_equals("TLS13 c Finished msg", rfc8448_msg_client_finished + 4,
+		v, 32);
+
+	/* Resumption master secret (transcript up to client Finished). */
+	tls13_transcript(th, 7, TR(msg_client_hello), TR(msg_server_hello),
+		TR(msg_encrypted_extensions), TR(msg_certificate),
+		TR(msg_certificate_verify), TR(msg_server_finished),
+		TR(msg_client_finished));
+	br_tls13_derive_secret(dig, master, "res master", th, v);
+	check_equals("TLS13 res master", v, rfc8448_res_master, 32);
+
+	/* Application traffic keys. */
+	br_tls13_expand_label(dig, s_ap, "key", NULL, 0, key, sizeof key);
+	check_equals("TLS13 s ap key", key, rfc8448_s_ap_key, 16);
+	br_tls13_expand_label(dig, s_ap, "iv", NULL, 0, iv, sizeof iv);
+	check_equals("TLS13 s ap iv", iv, rfc8448_s_ap_iv, 12);
+	br_tls13_expand_label(dig, c_ap, "key", NULL, 0, key, sizeof key);
+	check_equals("TLS13 c ap key", key, rfc8448_c_ap_key, 16);
+	br_tls13_expand_label(dig, c_ap, "iv", NULL, 0, iv, sizeof iv);
+	check_equals("TLS13 c ap iv", iv, rfc8448_c_ap_iv, 12);
+
+	printf("done.\n");
+	fflush(stdout);
+}
+
 #define STU(x)   { &test_ ## x, #x }
 
 static const struct {
@@ -9392,6 +9551,7 @@ static const struct {
 	STU(HMAC),
 	STU(HKDF),
 	STU(SHAKE),
+	STU(TLS13_keysched),
 	STU(HMAC_DRBG),
 	STU(AESCTR_DRBG),
 	STU(PRF),
