@@ -345,6 +345,24 @@ do_ecdhe_part2(br_ssl_server_context *ctx, int prf_id,
 	ctl = ctx->eng.iec->mul(cpoint, cpoint_len,
 		ctx->ecdhe_key, ctx->ecdhe_key_len, curve);
 	xoff = ctx->eng.iec->xoff(curve, &xlen);
+
+	/*
+	 * With X25519, a low-order point from the client yields an
+	 * all-zero shared secret, which must be rejected (RFC 8422,
+	 * section 5.11); the X25519 implementations do not report it.
+	 * As with invalid points, ecdh_common() then uses a random
+	 * premaster secret and the handshake fails on Finished.
+	 */
+	if (curve == BR_EC_curve25519) {
+		size_t u;
+		uint32_t z;
+
+		z = 0;
+		for (u = 0; u < xlen; u ++) {
+			z |= cpoint[xoff + u];
+		}
+		ctl &= NEQ(z, 0);
+	}
 	ecdh_common(ctx, prf_id, cpoint + xoff, xlen, ctl);
 
 	/*

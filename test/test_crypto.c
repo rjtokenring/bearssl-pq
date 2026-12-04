@@ -9337,6 +9337,196 @@ test_modpow_i62(void)
 	fflush(stdout);
 }
 
+/*
+ * X25519 low-order points in TLS 1.2 ECDHE. RFC 8422 (section 5.11)
+ * requires that an all-zero X25519 shared secret be rejected. We run
+ * in-memory handshakes where one side uses a rogue EC implementation
+ * that sends the all-zero point as its public key and itself derives
+ * an all-zero premaster secret: the honest side must not complete the
+ * handshake.
+ */
+
+static const unsigned char *
+rogue_x25519_generator(int curve, size_t *len)
+{
+	return br_ec_c25519_m15.generator(curve, len);
+}
+
+static const unsigned char *
+rogue_x25519_order(int curve, size_t *len)
+{
+	return br_ec_c25519_m15.order(curve, len);
+}
+
+static size_t
+rogue_x25519_xoff(int curve, size_t *len)
+{
+	return br_ec_c25519_m15.xoff(curve, len);
+}
+
+static uint32_t
+rogue_x25519_mul(unsigned char *G, size_t Glen,
+	const unsigned char *x, size_t xlen, int curve)
+{
+	(void)x;
+	(void)xlen;
+	(void)curve;
+	memset(G, 0, Glen);
+	return 1;
+}
+
+static size_t
+rogue_x25519_mulgen(unsigned char *R,
+	const unsigned char *x, size_t xlen, int curve)
+{
+	(void)x;
+	(void)xlen;
+	(void)curve;
+	memset(R, 0, 32);
+	return 32;
+}
+
+static uint32_t
+rogue_x25519_muladd(unsigned char *A, const unsigned char *B, size_t len,
+	const unsigned char *x, size_t xlen,
+	const unsigned char *y, size_t ylen, int curve)
+{
+	(void)A; (void)B; (void)len; (void)x; (void)xlen;
+	(void)y; (void)ylen; (void)curve;
+	return 0;
+}
+
+static const br_ec_impl rogue_x25519 = {
+	(uint32_t)1 << BR_EC_curve25519,
+	&rogue_x25519_generator,
+	&rogue_x25519_order,
+	&rogue_x25519_xoff,
+	&rogue_x25519_mul,
+	&rogue_x25519_mulgen,
+	&rogue_x25519_muladd
+};
+
+static br_ssl_client_context x25519_cc;
+static br_x509_knownkey_context x25519_kc;
+static br_x509_minimal_context x25519_xc;
+static br_ssl_server_context x25519_sc;
+static unsigned char x25519_cbuf[BR_SSL_BUFSIZE_BIDI];
+static unsigned char x25519_sbuf[BR_SSL_BUFSIZE_BIDI];
+
+/*
+ * Run a handshake between the client and server; the side designated
+ * by 'rogue' (0 = none, 1 = client, 2 = server) uses the rogue EC
+ * implementation. Returned value is 1 if the handshake completed on
+ * both sides.
+ */
+static int
+x25519_handshake(int rogue)
+{
+	static const uint16_t suites[] = {
+		BR_TLS_ECDHE_RSA_WITH_AES_128_GCM_SHA256
+	};
+	static const unsigned char dummy_cert[] = { 0x30, 0x00 };
+	static const br_x509_certificate chain = {
+		(unsigned char *)dummy_cert, sizeof dummy_cert
+	};
+	br_ssl_engine_context *ce, *se;
+	int i;
+
+	br_ssl_client_init_full(&x25519_cc, &x25519_xc, NULL, 0);
+	br_x509_knownkey_init_rsa(&x25519_kc, &RSA_PK, BR_KEYTYPE_SIGN);
+	ce = &x25519_cc.eng;
+	br_ssl_engine_set_x509(ce, &x25519_kc.vtable);
+	br_ssl_engine_set_suites(ce, suites, 1);
+	br_ssl_engine_set_versions(ce, BR_TLS12, BR_TLS12);
+	br_ssl_engine_set_buffer(ce, x25519_cbuf, sizeof x25519_cbuf, 1);
+
+	br_ssl_server_init_full_rsa(&x25519_sc, &chain, 1, &RSA_SK);
+	se = &x25519_sc.eng;
+	br_ssl_engine_set_suites(se, suites, 1);
+	br_ssl_engine_set_buffer(se, x25519_sbuf, sizeof x25519_sbuf, 1);
+
+	/* Both sides offer only X25519. */
+	br_ssl_engine_set_ec(ce, rogue == 1 ? &rogue_x25519 : &br_ec_c25519_m15);
+	br_ssl_engine_set_ec(se, rogue == 2 ? &rogue_x25519 : &br_ec_c25519_m15);
+
+	if (!br_ssl_client_reset(&x25519_cc, "localhost", 0)
+		|| !br_ssl_server_reset(&x25519_sc))
+	{
+		fprintf(stderr, "engine reset failed\n");
+		exit(EXIT_FAILURE);
+	}
+
+	for (i = 0; i < 1000; i ++) {
+		unsigned char *s, *d;
+		size_t slen, dlen;
+		int progress;
+
+		progress = 0;
+		s = br_ssl_engine_sendrec_buf(ce, &slen);
+		d = br_ssl_engine_recvrec_buf(se, &dlen);
+		if (s != NULL && d != NULL) {
+			if (dlen > slen) {
+				dlen = slen;
+			}
+			memcpy(d, s, dlen);
+			br_ssl_engine_sendrec_ack(ce, dlen);
+			br_ssl_engine_recvrec_ack(se, dlen);
+			progress = 1;
+		}
+		s = br_ssl_engine_sendrec_buf(se, &slen);
+		d = br_ssl_engine_recvrec_buf(ce, &dlen);
+		if (s != NULL && d != NULL) {
+			if (dlen > slen) {
+				dlen = slen;
+			}
+			memcpy(d, s, dlen);
+			br_ssl_engine_sendrec_ack(se, dlen);
+			br_ssl_engine_recvrec_ack(ce, dlen);
+			progress = 1;
+		}
+		if ((br_ssl_engine_current_state(ce) & BR_SSL_SENDAPP)
+			&& (br_ssl_engine_current_state(se) & BR_SSL_SENDAPP))
+		{
+			if (ce->ecdhe_curve != BR_EC_curve25519) {
+				fprintf(stderr, "X25519 not negotiated\n");
+				exit(EXIT_FAILURE);
+			}
+			return 1;
+		}
+		if (!progress) {
+			break;
+		}
+	}
+	return 0;
+}
+
+static void
+test_SSL_X25519_zero(void)
+{
+	printf("Test SSL X25519 zero: ");
+	fflush(stdout);
+
+	if (!x25519_handshake(0)) {
+		fprintf(stderr, "honest handshake failed (client err=%d,"
+			" server err=%d)\n",
+			br_ssl_engine_last_error(&x25519_cc.eng),
+			br_ssl_engine_last_error(&x25519_sc.eng));
+		exit(EXIT_FAILURE);
+	}
+	printf(".");
+	fflush(stdout);
+
+	if (x25519_handshake(1)) {
+		fprintf(stderr, "server accepted an all-zero X25519 secret\n");
+		exit(EXIT_FAILURE);
+	}
+	printf(".");
+	fflush(stdout);
+
+	printf(" done.\n");
+	fflush(stdout);
+}
+
 static int
 eq_name(const char *s1, const char *s2)
 {
@@ -9950,6 +10140,7 @@ static const struct {
 	STU(ECDSA_i31),
 	STU(modpow_i31),
 	STU(modpow_i62),
+	STU(SSL_X25519_zero),
 	{ 0, 0 }
 };
 
