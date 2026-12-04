@@ -1,0 +1,54 @@
+#! /usr/bin/env python3
+#
+# Build the initial corpora for the non-TLS harnesses from the test
+# vectors and samples in the repository (TLS seeds come from gen_seeds).
+# Uses only the Python standard library, plus the 'openssl' command for
+# a few signature seeds (skipped if it is not available).
+#
+# Usage: mkseeds.py <repo_root> <corpus_dir>
+
+import base64
+import hashlib
+import os
+import re
+import shutil
+import subprocess
+import sys
+
+root, out = sys.argv[1], sys.argv[2]
+
+
+def put(harness, name, data):
+    d = os.path.join(out, harness)
+    os.makedirs(d, exist_ok=True)
+    with open(os.path.join(d, name), 'wb') as f:
+        f.write(data)
+
+
+def rd(path):
+    with open(os.path.join(root, path), 'rb') as f:
+        return f.read()
+
+
+def pem_objects(text):
+    for m in re.finditer(rb'-----BEGIN ([A-Z0-9 ]+)-----\r?\n(.*?)'
+                         rb'-----END \1-----', text, re.S):
+        yield m.group(1).decode(), base64.b64decode(m.group(2))
+
+
+def l2(b):
+    return len(b).to_bytes(2, 'big') + b
+
+
+have_openssl = shutil.which('openssl') is not None
+
+
+# --- pem -----------------------------------------------------------------
+for fn in sorted(os.listdir(os.path.join(root, 'samples'))):
+    if fn.endswith('.pem'):
+        data = rd(os.path.join('samples', fn))
+        put('pem', fn, b'\x40' + data)
+        put('pem', fn + '-chunk5', b'\x04' + data)
+        put('pem', fn + '-crlf', b'\x40' + data.replace(b'\n', b'\r\n'))
+
+print('seeds written to', out)
