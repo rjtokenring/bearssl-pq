@@ -43,6 +43,27 @@ def l2(b):
 have_openssl = shutil.which('openssl') is not None
 
 
+# --- x509: single certificates, test chains, sample chains -------------
+x509dir = os.path.join(root, 'test', 'x509')
+certs = {}
+for fn in sorted(os.listdir(x509dir)):
+    if fn.endswith('.crt'):
+        certs[fn] = rd(os.path.join('test', 'x509', fn))
+        put('x509', 'single-' + fn, b'\x00' + l2(certs[fn]))
+for i, chain in enumerate([['ee.crt', 'ica2.crt', 'ica1.crt'],
+                           ['ee-p256.crt', 'ica2-p256.crt', 'ica1-p256.crt'],
+                           ['ee-names.crt', 'ica2.crt', 'ica1.crt']]):
+    if all(c in certs for c in chain):
+        body = b''.join(l2(certs[c]) for c in chain)
+        put('x509', 'chain%d' % i, b'\x00' + body)
+        put('x509', 'chain%d-chunk1' % i, b'\x01' + body)
+for kind in ('rsa', 'ec'):
+    ders = [d for _, d in pem_objects(rd('samples/cert-ee-%s.pem' % kind))]
+    ders += [d for _, d in pem_objects(rd('samples/cert-ica-%s.pem' % kind))]
+    body = b''.join(l2(d) for d in ders)
+    put('x509', 'sample-' + kind, b'\x00' + body)
+    put('x509', 'sample-%s-chunk7' % kind, b'\x05' + body)
+
 # --- pem -----------------------------------------------------------------
 for fn in sorted(os.listdir(os.path.join(root, 'samples'))):
     if fn.endswith('.pem'):
