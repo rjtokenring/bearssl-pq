@@ -54,17 +54,34 @@ The deployed post-quantum mechanism is the hybrid key exchange
 **X25519MLKEM768** (RFC 10024, IANA codepoint `0x11EC`, "Recommended: Y").
 It exists **only for TLS 1.3**, so TLS 1.3 is the prerequisite.
 
-First milestone, deliberately narrow:
+First milestone (decided 2026-12-04):
 
 - TLS 1.3 **client** only;
-- key exchange: X25519MLKEM768, with X25519 / secp256r1 fallback;
-- cipher suites: `TLS_AES_128_GCM_SHA256`, `TLS_CHACHA20_POLY1305_SHA256`
-  (`TLS_AES_256_GCM_SHA384` optional);
-- server authentication with classic certificates (ECDSA / RSA), via the
-  existing X.509 engine;
-- no 0-RTT, no PSK / session tickets in the first cut.
+- cipher suites: `TLS_AES_128_GCM_SHA256`, `TLS_CHACHA20_POLY1305_SHA256`,
+  `TLS_AES_256_GCM_SHA384`. No CCM suites (servers rarely offer them);
+- groups: key shares for **X25519MLKEM768** and **X25519** in the
+  ClientHello; **secp256r1** only through HelloRetryRequest. Until ML-KEM
+  lands (phase 3), X25519 and secp256r1 only;
+- signatures: ECDSA (P-256, P-384, P-521) and RSA-PSS for
+  CertificateVerify; RSA PKCS#1 v1.5 accepted only inside certificates.
+  No Ed25519 (BearSSL has none; such certificates are rare);
+- extensions: SNI, ALPN, middlebox compatibility mode (fake session ID
+  and a dummy `change_cipher_spec`);
+- **client certificate authentication (mTLS)**: CertificateRequest,
+  client Certificate and CertificateVerify, with the existing client
+  certificate classes. This is the common scenario for boards (AWS IoT
+  Core, Azure IoT Hub);
+- server authentication with classic certificates, via the existing
+  X.509 engine;
+- **no PSK**: no resumption, no 0-RTT, no external PSK. NewSessionTicket
+  messages are read and ignored;
+- **TLS 1.2 kept as fallback**, reduced to ECDHE with AEAD suites (GCM,
+  ChaCha20-Poly1305), consistent with phase 2.
 
-Server side, PSK resumption and ML-DSA certificates come later.
+Later: server side, ML-DSA certificates. PSK resumption only if
+battery-powered devices that reconnect often show a real need (a TLS 1.3
+resumption still redoes the key exchange; it saves the certificate
+validation).
 
 ## Phases
 
