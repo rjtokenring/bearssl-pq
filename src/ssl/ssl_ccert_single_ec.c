@@ -61,8 +61,6 @@ cc_choose(const br_ssl_client_certificate_class **pctx,
 	if ((zc->allowed_usages & BR_KEYTYPE_KEYX) != 0
 		&& scurve == zc->sk->curve)
 	{
-		int x;
-
 		x = (zc->issuer_key_type == BR_KEYTYPE_RSA) ? 16 : 17;
 		if (((auth_types >> x) & 1) != 0) {
 			choices->auth_type = BR_AUTH_ECDH;
