@@ -138,4 +138,5 @@ separate from the TLS 1.2 ones, with the version decision in one place
 
 - [x] 1 engine (fields, record mode, key switches)
 - [x] 2 ClientHello (supported_versions, key_share, compatibility session ID); brssl offers TLS 1.3 with -vmax tls13
-- [ ] 3 ServerHello 1.3 and handshake keys — next
+- [x] 3 ServerHello 1.3, key schedule, handshake keys, EncryptedExtensions (the handshake stops there on purpose)
+- [ ] 4 server Certificate / CertificateVerify / Finished, RSA-PSS, client Finished — next

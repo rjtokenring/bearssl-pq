@@ -154,6 +154,83 @@ tls13_make_key_share(br_ssl_client_context *ctx, int curve)
 }
 
 /*
+ * TLS 1.3: after the ServerHello, compute the (EC)DHE shared secret
+ * from tls13_kx_priv and the server share (ecdhe_point), run the key
+ * schedule (RFC 8446, section 7.1) up to the handshake traffic secrets
+ * (tls13_c_secret, tls13_s_secret) and the master secret (kept in
+ * session.master_secret), and switch the input to the server handshake
+ * keys. The private key is erased. Returned value is 0 on success, or
+ * an error code.
+ */
+static int
+tls13_handshake_keys(br_ssl_client_context *ctx)
+{
+	br_ssl_engine_context *eng;
+	const br_hash_class *dig;
+	unsigned char point[133], zeros[48], early[48], tmp[48], hs[48];
+	unsigned char th[64];
+	unsigned suite, z;
+	size_t olen, glen, xoff, xlen, hlen, u;
+	int curve, hash_id;
+
+	eng = &ctx->eng;
+	suite = eng->session.cipher_suite;
+	dig = br_ssl_engine_tls13_hash(eng, suite);
+	if (dig == NULL) {
+		return BR_ERR_BAD_CIPHER_SUITE;
+	}
+	hlen = br_digest_size(dig);
+	hash_id = (int)((dig->desc >> BR_HASHDESC_ID_OFF)
+		& BR_HASHDESC_ID_MASK);
+
+	/*
+	 * (EC)DHE. For X25519, an all-zero shared secret must be
+	 * rejected (RFC 8446, section 7.4.2).
+	 */
+	curve = eng->ecdhe_curve;
+	eng->iec->order(curve, &olen);
+	eng->iec->generator(curve, &glen);
+	if (eng->ecdhe_point_len != glen) {
+		return BR_ERR_INVALID_ALGORITHM;
+	}
+	memcpy(point, eng->ecdhe_point, glen);
+	if (!eng->iec->mul(point, glen, eng->tls13_kx_priv, olen, curve)) {
+		return BR_ERR_INVALID_ALGORITHM;
+	}
+	memset(eng->tls13_kx_priv, 0, sizeof eng->tls13_kx_priv);
+	xoff = eng->iec->xoff(curve, &xlen);
+	z = 0;
+	for (u = 0; u < xlen; u ++) {
+		z |= point[xoff + u];
+	}
+	if (z == 0) {
+		return BR_ERR_INVALID_ALGORITHM;
+	}
+
+	/*
+	 * Early secret (no PSK), handshake secret, handshake traffic
+	 * secrets (transcript ClientHello..ServerHello), master secret.
+	 */
+	memset(zeros, 0, sizeof zeros);
+	br_tls13_hkdf_extract(dig, NULL, 0, zeros, hlen, early);
+	br_tls13_derive_secret_empty(dig, early, "derived", tmp);
+	br_tls13_hkdf_extract(dig, tmp, hlen, point + xoff, xlen, hs);
+	br_multihash_out(&eng->mhash, hash_id, th);
+	br_tls13_derive_secret(dig, hs, "c hs traffic", th,
+		eng->tls13_c_secret);
+	br_tls13_derive_secret(dig, hs, "s hs traffic", th,
+		eng->tls13_s_secret);
+	br_tls13_derive_secret_empty(dig, hs, "derived", tmp);
+	br_tls13_hkdf_extract(dig, tmp, hlen, zeros, hlen,
+		eng->session.master_secret);
+
+	if (!br_ssl_engine_tls13_switch_in(eng, suite, eng->tls13_s_secret)) {
+		return BR_ERR_BAD_CIPHER_SUITE;
+	}
+	return 0;
+}
+
+/*
  * OID for hash functions in RSA signatures.
  */
 static const unsigned char *HASH_OID[] = {
@@ -741,6 +818,16 @@ cc: ext-ALPN-length ( -- len ) {
 		1+ addr-selected_protocol set16
 	then ;
 
+\ Read the Key Share extension of a TLS 1.3 ServerHello: a single
+\ entry, for the group of our key share; the value goes to ecdhe_point.
+: read-server-key-share ( lim -- lim )
+	read16 open-elt
+	read16 addr-ecdhe_curve get8 = ifnot ERR_INVALID_ALGORITHM fail then
+	read16 dup 133 > if ERR_INVALID_ALGORITHM fail then
+	dup addr-ecdhe_point_len set8
+	addr-ecdhe_point swap read-blob
+	close-elt ;
+
 \ Save a value in a 16-bit field, or check it in case of session resumption.
 : check-resume ( val addr resume -- )
 	if get16 = ifnot ERR_RESUME_MISMATCH fail then else set16 then ;
@@ -798,9 +885,6 @@ cc: DEBUG-BLOB ( addr len -- ) {
 	addr-session_id addr-pad idlen memcpy
 	idlen addr-session_id_len set8
 
-	\ Record version.
-	version addr-version resume check-resume
-
 	\ Cipher suite. We check that it is part of the list of cipher
 	\ suites that we advertised.
 	read16
@@ -809,7 +893,13 @@ cc: DEBUG-BLOB ( addr len -- ) {
 	\ announced version: suites that don't use HMAC/SHA-1 are
 	\ for TLS-1.2 only, not older versions.
 	dup use-tls12? version 0x0303 < and if ERR_BAD_CIPHER_SUITE fail then
-	addr-cipher_suite resume check-resume
+	{ suite }
+
+	\ TLS 1.3 is selected by the Supported Versions extension (which
+	\ sets the 'tls13' engine flag); the version and suite checks are
+	\ done once extensions are read. The flag lives in the engine, not
+	\ in a local, to save return stack space.
+	0 addr-tls13 set8
 
 	\ Compression method. Should be 0 (no compression).
 	read8 if ERR_BAD_COMPRESSION fail then
@@ -831,6 +921,7 @@ cc: DEBUG-BLOB ( addr len -- ) {
 		ext-supported-curves-length { ok-curves }
 		ext-point-format-length { ok-points }
 		ext-ALPN-length { ok-ALPN }
+		ext-key-share-length { ok-key-share }
 		begin dup while
 			read16
 			case
@@ -905,9 +996,53 @@ cc: DEBUG-BLOB ( addr len -- ) {
 					read-ALPN-from-server
 				endof
 
+				\ Supported Versions (TLS 1.3): the
+				\ selected version must be TLS 1.3.
+				0x002B of
+					ext-supported-versions-length ifnot
+						ERR_EXTRA_EXTENSION fail
+					then
+					addr-tls13 get8 if
+						ERR_EXTRA_EXTENSION fail
+					then
+					read16 2 = ifnot ERR_BAD_PARAM fail then
+					read16 0x0304 = ifnot
+						ERR_UNSUPPORTED_VERSION fail
+					then
+					1 addr-tls13 set8
+				endof
+
+				\ Key Share (TLS 1.3): the server share,
+				\ for the group of our key share.
+				0x0033 of
+					ok-key-share ifnot
+						ERR_EXTRA_EXTENSION fail
+					then
+					0 >ok-key-share
+					read-server-key-share
+				endof
+
 				ERR_EXTRA_EXTENSION fail
 			endcase
 		repeat
+
+		\ A TLS 1.3 ServerHello has only the two extensions
+		\ above; TLS 1.2 ones are errors.
+		addr-tls13 get8 if
+			ok-sni ext-sni-length =
+			ok-reneg ext-reneg-length = and
+			ok-frag ext-frag-length = and
+			ok-signatures ext-signatures-length = and
+			ok-curves ext-supported-curves-length = and
+			ok-points ext-point-format-length = and
+			ok-ALPN ext-ALPN-length = and
+			ifnot ERR_EXTRA_EXTENSION fail then
+			ok-key-share if ERR_BAD_HANDSHAKE fail then
+		else
+			ok-key-share ext-key-share-length <> if
+				ERR_EXTRA_EXTENSION fail
+			then
+		then
 
 		\ If we sent a secure renegotiation extension but did not
 		\ receive a response, then the server does not support
@@ -927,7 +1062,21 @@ cc: DEBUG-BLOB ( addr len -- ) {
 		1 addr-reneg set8
 	then
 	close-elt
-	resume
+
+	addr-tls13 get8 if
+		\ TLS 1.3: the server echoes our legacy session ID (which
+		\ set 'resume'); there is no session resumption.
+		resume ifnot ERR_BAD_PARAM fail then
+		suite use-tls13? ifnot ERR_BAD_CIPHER_SUITE fail then
+		0x0304 addr-version set16
+		suite addr-cipher_suite set16
+		0
+	else
+		suite use-tls13? if ERR_BAD_CIPHER_SUITE fail then
+		version addr-version resume check-resume
+		suite addr-cipher_suite resume check-resume
+		resume
+	then
 	;
 
 cc: set-server-curve ( -- ) {
@@ -1257,6 +1406,66 @@ cc: do-client-sign ( -- sig_len ) {
 
 \ =======================================================================
 
+\ =======================================================================
+\ TLS 1.3 client handshake (after the ServerHello).
+
+\ Key schedule up to the handshake keys; input switches to the server
+\ handshake keys.
+cc: tls13-handshake-keys ( -- ) {
+	int err = tls13_handshake_keys(CTX);
+	if (err != 0) {
+		br_ssl_engine_fail(ENG, err);
+		T0_CO();
+	}
+}
+
+\ Read EncryptedExtensions. Only responses to extensions that we sent
+\ are accepted: SNI (empty), Max Fragment Length, Supported Groups
+\ (ignored), ALPN.
+: read-EncryptedExtensions ( -- )
+	read-handshake-header 8 = ifnot ERR_UNEXPECTED fail then
+	read16 open-elt
+	ext-sni-length { ok-sni }
+	ext-frag-length { ok-frag }
+	ext-supported-curves-length { ok-curves }
+	ext-ALPN-length { ok-ALPN }
+	begin dup while
+		read16
+		case
+			0x0000 of
+				ok-sni ifnot ERR_EXTRA_EXTENSION fail then
+				0 >ok-sni
+				read-server-sni
+			endof
+			0x0001 of
+				ok-frag ifnot ERR_EXTRA_EXTENSION fail then
+				0 >ok-frag
+				read-server-frag
+			endof
+			0x000A of
+				ok-curves ifnot ERR_EXTRA_EXTENSION fail then
+				0 >ok-curves
+				read-ignore-16
+			endof
+			0x0010 of
+				ok-ALPN ifnot ERR_EXTRA_EXTENSION fail then
+				0 >ok-ALPN
+				read-ALPN-from-server
+			endof
+			ERR_EXTRA_EXTENSION fail
+		endcase
+	repeat
+	close-elt
+	close-elt ;
+
+\ TLS 1.3 handshake, after the ServerHello.
+: tls13-handshake ( -- )
+	tls13-handshake-keys
+	read-EncryptedExtensions
+	\ Not implemented yet: server Certificate, CertificateVerify and
+	\ Finished, client flight.
+	ERR_UNEXPECTED fail ;
+
 \ Perform a handshake.
 : do-handshake ( -- )
 	0 addr-application_data set8
@@ -1268,6 +1477,11 @@ cc: do-client-sign ( -- sig_len ) {
 	flush-record
 	read-ServerHello
 
+	\ The version decision is here only: TLS 1.3 and TLS 1.2 have
+	\ separate code paths.
+	addr-tls13 get8 if
+		drop tls13-handshake
+	else
 	if
 		\ Session resumption.
 		-1 read-CCS-Finished
@@ -1335,6 +1549,7 @@ cc: do-client-sign ( -- sig_len ) {
 
 		-1 write-CCS-Finished
 		-1 read-CCS-Finished
+	then
 	then
 
 	\ Now we should be invoked only in case of renegotiation.
