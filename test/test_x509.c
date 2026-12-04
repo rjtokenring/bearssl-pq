@@ -2017,6 +2017,82 @@ test_name_extraction(void)
 	printf("OK\n");
 }
 
+/*
+ * PEM object names must not depend on line endings: a CR before the
+ * LF of a "BEGIN" banner (CRLF files) must be ignored, and not leave
+ * a stale byte in the name buffer.
+ */
+static void
+test_pem_names(void)
+{
+	static const struct {
+		const char *text;
+		const char *name1, *name2;
+	} tv[] = {
+		{ "-----BEGIN CERTIFICATE-----\nAAAA\n"
+		  "-----END CERTIFICATE-----\n",
+		  "CERTIFICATE", NULL },
+		{ "-----BEGIN CERTIFICATE-----\r\nAAAA\r\n"
+		  "-----END CERTIFICATE-----\r\n",
+		  "CERTIFICATE", NULL },
+		{ "-----BEGIN EC PRIVATE KEY-----\nAAAA\n"
+		  "-----END EC PRIVATE KEY-----\n"
+		  "-----BEGIN CERT-----\r\nAAAA\r\n"
+		  "-----END CERT-----\r\n",
+		  "EC PRIVATE KEY", "CERT" },
+		{ "-----BEGIN CERT\rIFICATE-----\nAAAA\n"
+		  "-----END CERTIFICATE-----\n",
+		  "CERTIFICATE", NULL },
+		{ NULL, NULL, NULL }
+	};
+	size_t u;
+
+	printf("PEM names: ");
+	fflush(stdout);
+	for (u = 0; tv[u].text != NULL; u ++) {
+		br_pem_decoder_context pc;
+		const char *text;
+		size_t len, num;
+
+		br_pem_decoder_init(&pc);
+		text = tv[u].text;
+		len = strlen(text);
+		num = 0;
+		while (len > 0) {
+			size_t n;
+			const char *exp;
+
+			n = br_pem_decoder_push(&pc, text, len);
+			text += n;
+			len -= n;
+			switch (br_pem_decoder_event(&pc)) {
+			case BR_PEM_BEGIN_OBJ:
+				exp = (num == 0) ? tv[u].name1 : tv[u].name2;
+				if (exp == NULL || strcmp(exp,
+					br_pem_decoder_name(&pc)) != 0)
+				{
+					fprintf(stderr, "PEM test %u: wrong"
+						" name \"%s\"\n", (unsigned)u,
+						br_pem_decoder_name(&pc));
+					exit(EXIT_FAILURE);
+				}
+				num ++;
+				break;
+			case BR_PEM_ERROR:
+				fprintf(stderr, "PEM test %u: decoding"
+					" error\n", (unsigned)u);
+				exit(EXIT_FAILURE);
+			}
+		}
+		if (num != (tv[u].name2 == NULL ? 1u : 2u)) {
+			fprintf(stderr, "PEM test %u: wrong number of"
+				" objects (%u)\n", (unsigned)u, (unsigned)num);
+			exit(EXIT_FAILURE);
+		}
+	}
+	printf("OK\n");
+}
+
 int
 main(int argc, const char *argv[])
 {
@@ -2079,6 +2155,7 @@ main(int argc, const char *argv[])
 		run_test_case(&all_chains[u]);
 	}
 	test_name_extraction();
+	test_pem_names();
 
 	printf("Maximum data stack usage:    %u\n", (unsigned)max_dp_usage);
 	printf("Maximum return stack usage:  %u\n", (unsigned)max_rp_usage);
