@@ -1212,8 +1212,9 @@ cc: compute-Finished-inner ( from_client prf_id -- ) {
 \ entries made of a certificate and its extensions (ignored: we do not
 \ request any). Parameter and returned value as for read-Certificate,
 \ except that an empty chain is an error.
-: read-Certificate13 ( by_client -- key-type-usages )
-	read-handshake-header 11 = ifnot ERR_UNEXPECTED fail then
+\ Same as read-Certificate13, once the message header has been read
+\ ('lim' is the message length).
+: read-Certificate13-body ( by_client lim -- key-type-usages )
 	read8 if ERR_BAD_PARAM fail then
 	swap x509-start-chain
 	read24 open-elt
@@ -1238,6 +1239,11 @@ cc: compute-Finished-inner ( from_client prf_id -- ) {
 	x509-end-chain
 	dup if neg ret then drop
 	get-key-type-usages ;
+
+: read-Certificate13 ( by_client -- key-type-usages )
+	read-handshake-header 11 = ifnot ERR_UNEXPECTED fail then
+	read-Certificate13-body ;
+
 
 \ =======================================================================
 

@@ -142,4 +142,5 @@ separate from the TLS 1.2 ones, with the version decision in one place
 - [x] 4 server Certificate / CertificateVerify / Finished, RSA-PSS (also for the TLS 1.2 fallback), client Finished, application keys: first complete TLS 1.3 handshake
 - [x] 5 post-handshake messages: NewSessionTicket ignored, KeyUpdate (with reply when requested), renegotiation refused
 - [x] 6 HelloRetryRequest (group change, cookie echo). The cookie path is not covered by interop: OpenSSL s_server sends no cookie
-- [ ] 7 mTLS — next
+- [x] 7 mTLS: CertificateRequest, client Certificate and CertificateVerify (ECDSA with the curve hash, RSA-PSS)
+- [ ] 8 downgrade protection sentinel — next

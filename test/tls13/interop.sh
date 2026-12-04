@@ -168,6 +168,21 @@ run_case tls13-hrr-chacha 'Cipher is TLS_CHACHA20_POLY1305_SHA256' \
 	"$EC_SRV $T13 -groups P-256" \
 	"$EC_CA -vmax tls13 -cs CHACHA20_POLY1305_SHA256"
 
+# TLS 1.3 mTLS: the server requires a client certificate (EC key:
+# ECDSA with the hash of the curve).
+run_case tls13-mtls-ec 'Client certificate' \
+	"$EC_SRV $T13 -Verify 1 -CAfile $S/cert-root-ec.pem" \
+	"$EC_CA -vmax tls13 $EC_CLI"
+# Certificate requested but optional, client without certificate: the
+# client sends an empty Certificate and no CertificateVerify.
+run_case tls13-mtls-optional-none 'Protocol +: TLSv1\.3' \
+	"$EC_SRV $T13 -verify 1 -CAfile $S/cert-root-ec.pem" \
+	"$EC_CA -vmax tls13"
+# Client certificate after a HelloRetryRequest (transcript check).
+run_case tls13-mtls-hrr 'Client certificate' \
+	"$EC_SRV $T13 -groups P-256 -Verify 1 -CAfile $S/cert-root-ec.pem" \
+	"$EC_CA -vmax tls13 $EC_CLI"
+
 # Post-handshake KeyUpdate from the server.
 ku_case tls13-keyupdate-requested K
 ku_case tls13-keyupdate-not-requested k

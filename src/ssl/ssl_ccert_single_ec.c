@@ -56,6 +56,30 @@ cc_choose(const br_ssl_client_certificate_class **pctx,
 	int scurve;
 
 	zc = (br_ssl_client_certificate_ec_context *)pctx;
+
+	/*
+	 * TLS 1.3: ECDSA only, with the hash function of the key curve.
+	 */
+	if (br_ssl_engine_get_version(&cc->eng) >= BR_TLS13) {
+		switch (zc->sk->curve) {
+		case BR_EC_secp256r1: x = br_sha256_ID; break;
+		case BR_EC_secp384r1: x = br_sha384_ID; break;
+		case BR_EC_secp521r1: x = br_sha512_ID; break;
+		default: x = 0; break;
+		}
+		if (x == 0 || ((auth_types >> (8 + x)) & 1) == 0
+			|| (zc->allowed_usages & BR_KEYTYPE_SIGN) == 0)
+		{
+			memset(choices, 0, sizeof *choices);
+			return;
+		}
+		choices->auth_type = BR_AUTH_ECDSA;
+		choices->hash_id = x;
+		choices->chain = zc->chain;
+		choices->chain_len = zc->chain_len;
+		return;
+	}
+
 	scurve = br_ssl_client_get_server_curve(cc);
 
 	if ((zc->allowed_usages & BR_KEYTYPE_KEYX) != 0

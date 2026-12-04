@@ -390,6 +390,53 @@ tls13_verify_cv(br_ssl_client_context *ctx, unsigned scheme, size_t sig_len)
 }
 
 /*
+ * TLS 1.3: client CertificateVerify (RFC 8446, section 4.4.3). The
+ * content (64 spaces, label, zero byte, transcript hash up to the client
+ * Certificate) is hashed with the hash chosen with the certificate, and
+ * signed by the client certificate handler: RSA-PSS (flag
+ * BR_SSL_HASH_PSS) or ECDSA. The signature goes to the pad; *scheme
+ * receives the signature scheme. Returned value is the signature
+ * length, or 0 on error.
+ */
+static size_t
+tls13_client_sign(br_ssl_client_context *ctx, unsigned *scheme)
+{
+	static const char label[] = "TLS 1.3, client CertificateVerify";
+	br_ssl_engine_context *eng;
+	const br_hash_class *dig, *hf;
+	br_hash_compat_context hc;
+	unsigned char spaces[64], th[64];
+	int hash_id, suite_hash_id;
+	size_t hv_len;
+
+	eng = &ctx->eng;
+	hash_id = ctx->hash_id;
+	dig = tls13_suite_hash(eng, &suite_hash_id);
+	hf = br_multihash_getimpl(&eng->mhash, hash_id);
+	if (dig == NULL || hf == NULL || ctx->client_auth_vtable == NULL) {
+		return 0;
+	}
+	br_multihash_out(&eng->mhash, suite_hash_id, th);
+	memset(spaces, 0x20, sizeof spaces);
+	hf->init(&hc.vtable);
+	hf->update(&hc.vtable, spaces, sizeof spaces);
+	hf->update(&hc.vtable, label, sizeof label);
+	hf->update(&hc.vtable, th, br_digest_size(dig));
+	hf->out(&hc.vtable, eng->pad);
+	hv_len = br_digest_size(hf);
+	if (ctx->auth_type == BR_AUTH_RSA) {
+		*scheme = 0x0800 | (unsigned)hash_id;
+		hash_id |= BR_SSL_HASH_PSS;
+	} else if (ctx->auth_type == BR_AUTH_ECDSA) {
+		*scheme = ((unsigned)hash_id << 8) | 0x03;
+	} else {
+		return 0;
+	}
+	return (*ctx->client_auth_vtable)->do_sign(ctx->client_auth_vtable,
+		hash_id, hv_len, eng->pad, sizeof eng->pad);
+}
+
+/*
  * TLS 1.3: after the server Finished, derive the application traffic
  * secrets (transcript up to the server Finished) and switch the input
  * to the server application keys. The client application secret
@@ -1932,6 +1979,97 @@ cc: tls13-key-update ( for-input -- ) {
 	}
 }
 
+\ Parse a TLS 1.3 CertificateRequest (header already read): empty
+\ request context (no post-handshake authentication), extensions:
+\ signature_algorithms (required), certificate_authorities (passed to
+\ the client certificate handler), others ignored. Then the client
+\ chain is chosen. Allowed authentication types: RSA-PSS (rsae) and
+\ ECDSA, with SHA-256, SHA-384 or SHA-512, if we support the hash.
+: read-contents-CertificateRequest13 ( lim -- )
+	read8 if ERR_BAD_PARAM fail then
+	0 { hashes }
+	read16 open-elt
+	begin dup while
+		read16
+		case
+			0x000D of
+				read16 open-elt
+				read-list-sign-algos >hashes
+				close-elt
+			endof
+			0x002F of
+				read16 open-elt
+				read-anchor-dn-list
+				close-elt
+			endof
+			swap read-ignore-16 swap
+		endcase
+	repeat
+	close-elt
+	close-elt
+	hashes ifnot ERR_BAD_PARAM fail then
+
+	\ RSA-PSS rsae (bits 20 to 22 of 'hashes') become RSA bits 4
+	\ to 6; ECDSA with SHA-256 to SHA-512 are bits 12 to 14.
+	hashes 16 >> 0x70 and hashes 0x7000 and or
+	supported-hash-functions drop dup 8 << or and
+	get-client-chain ;
+
+\ Length of the chain in a TLS 1.3 Certificate message: each entry has
+\ a 3-byte length and an empty 2-byte extension list.
+cc: total-chain-length13 ( -- len ) {
+	size_t u;
+	uint32_t total;
+
+	total = 0;
+	for (u = 0; u < ENG->chain_len; u ++) {
+		total += 5 + (uint32_t)ENG->chain[u].data_len;
+	}
+	T0_PUSH(total);
+}
+
+\ Write the client Certificate (TLS 1.3 format, empty request context).
+\ Returned value is true if the chain is not empty.
+: write-Certificate13 ( -- bool )
+	11 write8
+	total-chain-length13 { total }
+	total 4 + write24
+	0 write8
+	total write24
+	begin
+		begin-cert
+		dup 0< if drop total 0<> ret then
+		write24
+		begin copy-cert-chunk dup while
+			addr-pad swap write-blob
+		repeat
+		drop
+		0 write16
+	again ;
+
+\ Sign the client CertificateVerify; push the scheme and the signature
+\ length (signature in the pad).
+cc: tls13-client-sign ( -- scheme sig-len ) {
+	unsigned scheme;
+	size_t sig_len;
+
+	scheme = 0;
+	sig_len = tls13_client_sign(CTX, &scheme);
+	if (sig_len == 0) {
+		br_ssl_engine_fail(ENG, BR_ERR_INVALID_ALGORITHM);
+		T0_CO();
+	}
+	T0_PUSH(scheme);
+	T0_PUSH(sig_len);
+}
+
+\ Write the client CertificateVerify.
+: write-CertificateVerify13 ( -- )
+	tls13-client-sign { scheme sig-len }
+	15 write8 sig-len 4 + write24
+	scheme write16 sig-len write16
+	addr-pad sig-len write-blob ;
+
 \ Read the server CertificateVerify.
 : read-CertificateVerify13 ( -- )
 	tls13-save-transcript
@@ -1963,8 +2101,16 @@ cc: tls13-key-update ( for-input -- ) {
 	tls13-handshake-keys
 	read-EncryptedExtensions
 
-	\ Server Certificate: a signing key (RSA or EC).
-	-1 read-Certificate13
+	\ Optional CertificateRequest, then the server Certificate.
+	0 { seen-cr }
+	read-handshake-header
+	dup 13 = if
+		drop read-contents-CertificateRequest13
+		-1 >seen-cr
+		read-handshake-header
+	then
+	11 = ifnot ERR_UNEXPECTED fail then
+	-1 swap read-Certificate13-body
 	dup 0< if neg fail then
 	CX 0 63 { BR_KEYTYPE_SIGN } and ifnot ERR_WRONG_KEY_USAGE fail then
 	read-CertificateVerify13
@@ -1979,6 +2125,11 @@ cc: tls13-key-update ( for-input -- ) {
 	flush-record
 	tls13-switch-out-hs
 	22 wait-rectype-out
+	\ mTLS: client Certificate (possibly empty), and CertificateVerify
+	\ if a chain was sent.
+	seen-cr if
+		write-Certificate13 if write-CertificateVerify13 then
+	then
 	write-Finished13
 	flush-record
 	tls13-app-keys-out ;

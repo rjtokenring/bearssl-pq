@@ -2680,6 +2680,14 @@ struct br_ssl_client_certificate_class_ {
 	 * and 1.1, with a 36-byte hash value. Otherwise, normal PKCS#1
 	 * v1.5 signatures shall be computed.
 	 *
+	 * With TLS 1.3, RSA signatures are RSA-PSS: `hash_id` then has
+	 * the `BR_SSL_HASH_PSS` flag set, and the signature shall be
+	 * RSA-PSS with MGF1 on the same hash function and a salt as long
+	 * as the hash value. An implementation that cannot do it returns
+	 * 0. With TLS 1.3, `choose()` must also pick, for ECDSA, the hash
+	 * function that matches the key curve (SHA-256 for P-256, SHA-384
+	 * for P-384, SHA-512 for P-521).
+	 *
 	 * For ECDSA signatures, the signature value shall use the ASN.1
 	 * based encoding.
 	 *
@@ -2714,7 +2722,15 @@ typedef struct {
 	const br_rsa_private_key *sk;
 	br_rsa_pkcs1_sign irsasign;
 #endif
+	br_rsa_pss_sign irsapsssign;
+	br_ssl_engine_context *eng;
 } br_ssl_client_certificate_rsa_context;
+
+/**
+ * \brief Flag on the `hash_id` passed to `do_sign()`: RSA-PSS signature
+ * (TLS 1.3).
+ */
+#define BR_SSL_HASH_PSS   0x10
 
 /**
  * \brief A single-chain EC client certificate handler.
@@ -3043,6 +3059,20 @@ br_ssl_client_forget_session(br_ssl_client_context *cc)
 void br_ssl_client_set_single_rsa(br_ssl_client_context *cc,
 	const br_x509_certificate *chain, size_t chain_len,
 	const br_rsa_private_key *sk, br_rsa_pkcs1_sign irsasign);
+
+/**
+ * \brief Set the RSA-PSS signature implementation for the single RSA
+ * client certificate.
+ *
+ * Needed for client authentication with TLS 1.3, where RSA signatures
+ * are RSA-PSS. Call it after `br_ssl_client_set_single_rsa()`. The salt
+ * comes from the engine random generator.
+ *
+ * \param cc            client context.
+ * \param irsapsssign   RSA-PSS signature implementation.
+ */
+void br_ssl_client_set_single_rsa_pss(br_ssl_client_context *cc,
+	br_rsa_pss_sign irsapsssign);
 
 /*
  * \brief Set the client certificate chain and key (single EC case).
