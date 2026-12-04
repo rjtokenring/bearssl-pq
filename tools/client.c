@@ -146,6 +146,7 @@ typedef struct {
 	size_t chain_len;
 	private_key *sk;
 	int issuer_key_type;
+	br_ssl_engine_context *eng;
 } ccert_context;
 
 static void
@@ -257,7 +258,51 @@ cc_choose(const br_ssl_client_certificate_class **pctx,
 	int scurve;
 
 	zc = (ccert_context *)pctx;
+	zc->eng = (br_ssl_engine_context *)&cc->eng;
 	scurve = br_ssl_client_get_server_curve(cc);
+
+	/*
+	 * TLS 1.3: RSA-PSS (any of the allowed hashes) or ECDSA with the
+	 * hash of the key curve; no static ECDH.
+	 */
+	if (br_ssl_engine_get_version(&cc->eng) >= BR_TLS13) {
+		int h;
+
+		h = -1;
+		if (zc->sk->key_type == BR_KEYTYPE_RSA) {
+			h = choose_hash(auth_types);
+			choices->auth_type = BR_AUTH_RSA;
+		} else if (zc->sk->key_type == BR_KEYTYPE_EC) {
+			switch (zc->sk->key.ec.curve) {
+			case BR_EC_secp256r1: h = br_sha256_ID; break;
+			case BR_EC_secp384r1: h = br_sha384_ID; break;
+			case BR_EC_secp521r1: h = br_sha512_ID; break;
+			}
+			if (h >= 0 && ((auth_types >> (8 + h)) & 1) == 0) {
+				h = -1;
+			}
+			choices->auth_type = BR_AUTH_ECDSA;
+		}
+		if (h > 0) {
+			if (zc->verbose) {
+				fprintf(stderr, "TLS 1.3: using %s, hash = %d"
+					" (%s)\n", zc->sk->key_type
+					== BR_KEYTYPE_RSA ? "RSA-PSS" : "ECDSA",
+					h, hash_function_name(h));
+			}
+			choices->hash_id = h;
+			choices->chain = zc->chain;
+			choices->chain_len = zc->chain_len;
+			return;
+		}
+		if (zc->verbose) {
+			fprintf(stderr, "no matching client certificate\n");
+		}
+		choices->chain = NULL;
+		choices->chain_len = 0;
+		return;
+	}
+
 	if (zc->verbose) {
 		unsigned hashes;
 
@@ -374,6 +419,17 @@ cc_do_sign(const br_ssl_client_certificate_class **pctx,
 		size_t sig_len;
 
 	case BR_KEYTYPE_RSA:
+		if ((hash_id & BR_SSL_HASH_PSS) != 0) {
+			/* RSA-PSS (TLS 1.3), salt from the engine RNG. */
+			hc = get_hash_impl(hash_id & ~BR_SSL_HASH_PSS);
+			sig_len = (zc->sk->key.rsa.n_bitlen + 7) >> 3;
+			if (hc == NULL || len < sig_len || zc->eng == NULL) {
+				return 0;
+			}
+			x = br_rsa_pss_sign_get_default()(&zc->eng->rng.vtable,
+				hc, hc, hv, hv_len, &zc->sk->key.rsa, data);
+			return x ? sig_len : 0;
+		}
 		hash_oid = get_hash_oid(hash_id);
 		if (hash_oid == NULL && hash_id != 0) {
 			if (zc->verbose) {

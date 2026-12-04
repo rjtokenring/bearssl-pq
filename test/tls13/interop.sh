@@ -169,10 +169,16 @@ run_case tls13-hrr-chacha 'Cipher is TLS_CHACHA20_POLY1305_SHA256' \
 	"$EC_CA -vmax tls13 -cs CHACHA20_POLY1305_SHA256"
 
 # TLS 1.3 mTLS: the server requires a client certificate (EC key:
-# ECDSA with the hash of the curve).
+# ECDSA with the hash of the curve; RSA key: RSA-PSS).
 run_case tls13-mtls-ec 'Client certificate' \
 	"$EC_SRV $T13 -Verify 1 -CAfile $S/cert-root-ec.pem" \
 	"$EC_CA -vmax tls13 $EC_CLI"
+run_case tls13-mtls-rsa 'Client certificate' \
+	"$EC_SRV $T13 -Verify 1 -CAfile $S/cert-root-rsa.pem" \
+	"$EC_CA -vmax tls13 $RSA_CLI"
+run_case tls13-mtls-rsa-pss384 'Client certificate' \
+	"$RSA_SRV $T13 -Verify 1 -CAfile $S/cert-root-rsa.pem -client_sigalgs RSA-PSS+SHA384" \
+	"$RSA_CA -vmax tls13 $RSA_CLI"
 # Certificate requested but optional, client without certificate: the
 # client sends an empty Certificate and no CertificateVerify.
 run_case tls13-mtls-optional-none 'Protocol +: TLSv1\.3' \
