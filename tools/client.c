@@ -858,8 +858,10 @@ do_client(int argc, char *argv[])
 		num_suites = 0;
 
 		for (u = 0; cipher_suites[u].name; u ++) {
-			if ((cipher_suites[u].req & REQ_TLS12) == 0
+			if (((cipher_suites[u].req & REQ_TLS12) == 0
 				|| vmax >= BR_TLS12)
+				&& ((cipher_suites[u].req & REQ_TLS13) == 0
+				|| vmax >= BR_TLS13))
 			{
 				num_suites ++;
 			}
@@ -867,8 +869,10 @@ do_client(int argc, char *argv[])
 		suites = xmalloc(num_suites * sizeof *suites);
 		num_suites = 0;
 		for (u = 0; cipher_suites[u].name; u ++) {
-			if ((cipher_suites[u].req & REQ_TLS12) == 0
+			if (((cipher_suites[u].req & REQ_TLS12) == 0
 				|| vmax >= BR_TLS12)
+				&& ((cipher_suites[u].req & REQ_TLS13) == 0
+				|| vmax >= BR_TLS13))
 			{
 				suites[num_suites ++] = cipher_suites[u];
 			}
@@ -930,6 +934,12 @@ do_client(int argc, char *argv[])
 				suites[u].name);
 			goto client_exit_error;
 		}
+		if ((req & REQ_TLS13) != 0 && vmax < BR_TLS13) {
+			fprintf(stderr,
+				"ERROR: cipher suite %s requires TLS 1.3\n",
+				suites[u].name);
+			goto client_exit_error;
+		}
 		if ((req & REQ_SHA1) != 0 && !(hfuns & (1 << br_sha1_ID))) {
 			fprintf(stderr,
 				"ERROR: cipher suite %s requires SHA-1\n",
@@ -976,6 +986,25 @@ do_client(int argc, char *argv[])
 		}
 		if ((req & REQ_ECDH) != 0) {
 			br_ssl_engine_set_default_ec(&cc.eng);
+		}
+		if ((req & REQ_TLS13) != 0) {
+			/*
+			 * TLS 1.3: key share, both signature types, and
+			 * the TLS 1.3 record engines.
+			 */
+			br_ssl_engine_set_default_ec(&cc.eng);
+			br_ssl_engine_set_default_rsavrfy(&cc.eng);
+			br_ssl_engine_set_default_ecdsa(&cc.eng);
+			if ((req & REQ_AESGCM) != 0) {
+				br_ssl_engine_set_gcm13(&cc.eng,
+					&br_sslrec_in_gcm13_vtable,
+					&br_sslrec_out_gcm13_vtable);
+			}
+			if ((req & REQ_CHAPOL) != 0) {
+				br_ssl_engine_set_chapol13(&cc.eng,
+					&br_sslrec_in_chapol13_vtable,
+					&br_sslrec_out_chapol13_vtable);
+			}
 		}
 	}
 	if (fallback) {
