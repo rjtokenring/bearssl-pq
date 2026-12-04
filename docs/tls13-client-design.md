@@ -130,4 +130,5 @@ keys with a KeyUpdate reply. No renegotiation in TLS 1.3.
 ## Status
 
 - [x] 1 engine (fields, record mode, key switches)
-- [ ] 2 ClientHello — next
+- [x] 2 ClientHello (supported_versions, key_share, compatibility session ID); brssl offers TLS 1.3 with -vmax tls13
+- [ ] 3 ServerHello 1.3 and handshake keys — next

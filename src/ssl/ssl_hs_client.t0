@@ -113,6 +113,47 @@ make_pms_rsa(br_ssl_client_context *ctx, int prf_id)
 }
 
 /*
+ * TLS 1.3: generate the key share for 'curve' (X25519 or a NIST curve
+ * with an order of at most 32 bytes). The private key goes to
+ * tls13_kx_priv, the public value to the pad, the curve to ecdhe_curve.
+ * Returned value is the public value length, or 0 on error.
+ */
+static size_t
+tls13_make_key_share(br_ssl_client_context *ctx, int curve)
+{
+	const unsigned char *order;
+	unsigned char *priv;
+	size_t olen;
+	unsigned char mask;
+
+	if (ctx->eng.iec == NULL || curve <= 0 || curve > 31
+		|| (ctx->eng.iec->supported_curves
+		& ((uint32_t)1 << curve)) == 0)
+	{
+		return 0;
+	}
+	order = ctx->eng.iec->order(curve, &olen);
+	if (olen > sizeof ctx->eng.tls13_kx_priv) {
+		return 0;
+	}
+
+	/*
+	 * Same key generation as for TLS 1.2 ECDHE: random value, top
+	 * bits cleared below the order, bottom bit set (non-zero).
+	 */
+	priv = ctx->eng.tls13_kx_priv;
+	mask = 0xFF;
+	while (mask >= order[0]) {
+		mask >>= 1;
+	}
+	br_hmac_drbg_generate(&ctx->eng.rng, priv, olen);
+	priv[0] &= mask;
+	priv[olen - 1] |= 0x01;
+	ctx->eng.ecdhe_curve = (unsigned char)curve;
+	return ctx->eng.iec->mulgen(ctx->eng.pad, priv, olen, curve);
+}
+
+/*
  * OID for hash functions in RSA signatures.
  */
 static const unsigned char *HASH_OID[] = {
@@ -406,6 +447,45 @@ addr-ctx: hash_id
 : ext-point-format-length ( -- len )
 	supported-curves if 6 else 0 then ;
 
+\ TLS 1.3 is offered when the maximum version is at least TLS 1.3.
+: tls13-enabled? ( -- bool )
+	addr-version_max get16 0x0304 >= ;
+
+\ Lowest version listed in supported_versions (TLS 1.0 at least).
+: supported-versions-min ( -- version )
+	addr-version_min get16 dup 0x0301 < if drop 0x0301 then ;
+
+\ Length of Supported Versions extension (TLS 1.3 only).
+: ext-supported-versions-length ( -- len )
+	tls13-enabled? if
+		0x0304 supported-versions-min - 1+ 1 << 5 +
+	else
+		0
+	then ;
+
+\ Group for the TLS 1.3 key share: X25519 if supported, else P-256.
+: tls13-key-share-group ( -- curve )
+	supported-curves
+	dup 0x20000000 and if drop 29 ret then
+	0x00800000 and if 23 ret then
+	0 ;
+
+\ Generate the TLS 1.3 key share (public value in the pad); push the
+\ public value length.
+cc: tls13-make-key-share ( curve -- len ) {
+	size_t len = tls13_make_key_share(CTX, T0_POPi());
+	if (len == 0) {
+		br_ssl_engine_fail(ENG, BR_ERR_INVALID_ALGORITHM);
+		T0_CO();
+	}
+	T0_PUSH(len);
+}
+
+\ Length of Key Share extension (TLS 1.3 only). The public value length
+\ is kept in ecdhe_point_len while the ClientHello is written.
+: ext-key-share-length ( -- len )
+	tls13-enabled? if addr-ecdhe_point_len get8 10 + else 0 then ;
+
 \ Length of ALPN extension.
 cc: ext-ALPN-length ( -- len ) {
 	size_t u, len;
@@ -425,11 +505,24 @@ cc: ext-ALPN-length ( -- len ) {
 : write-ClientHello ( -- )
 	{ ; total-ext-length }
 
+	\ TLS 1.3: generate the key share (public value in the pad, until
+	\ the extension is written) and, in middlebox compatibility mode,
+	\ a random 32-byte legacy session ID when not resuming a session.
+	tls13-enabled? if
+		tls13-key-share-group tls13-make-key-share
+		addr-ecdhe_point_len set8
+		addr-session_id_len get8 ifnot
+			addr-session_id 32 mkrand
+			32 addr-session_id_len set8
+		then
+	then
+
 	\ Compute length for extensions (without the general two-byte header).
 	\ This does not take padding extension into account.
 	ext-reneg-length ext-sni-length + ext-frag-length +
 	ext-signatures-length +
 	ext-supported-curves-length + ext-point-format-length +
+	ext-supported-versions-length + ext-key-share-length +
 	ext-ALPN-length +
 	>total-ext-length
 
@@ -458,8 +551,9 @@ cc: ext-ALPN-length ( -- len ) {
 	{ ext-padding-amount }
 	write24
 
-	\ Protocol version
-	addr-version_max get16 write16
+	\ Protocol version (at most TLS 1.2: TLS 1.3 is announced in the
+	\ Supported Versions extension)
+	addr-version_max get16 dup 0x0303 > if drop 0x0303 then write16
 
 	\ Client random
 	addr-client_random 4 bzero
@@ -537,6 +631,29 @@ cc: ext-ALPN-length ( -- len ) {
 			0x000B write16          \ extension type (11)
 			0x0002 write16          \ extension length
 			0x0100 write16          \ value: 1 format: uncompressed
+		then
+		ext-supported-versions-length dup if
+			0x002B write16          \ extension type (43)
+			4 - dup write16         \ extension length
+			1- write8               \ list length
+			0x0304
+			begin dup supported-versions-min >= while
+				dup write16 1-
+			repeat
+			drop
+		else
+			drop
+		then
+		\ Key share: written before ALPN, which also uses the pad.
+		ext-key-share-length dup if
+			0x0033 write16          \ extension type (51)
+			4 - dup write16         \ extension length
+			2- write16              \ client_shares length
+			addr-ecdhe_curve get8 write16   \ group
+			addr-ecdhe_point_len get8 dup write16
+			addr-pad swap write-blob        \ key_exchange
+		else
+			drop
 		then
 		ext-ALPN-length dup if
 			0x0010 write16          \ extension type (16)

@@ -176,6 +176,10 @@ addr-eng: alert
 addr-eng: close_received
 addr-eng: protocol_names_num
 addr-eng: selected_protocol
+addr-eng: tls13
+addr-eng: tls13_kx_priv
+addr-eng: tls13_c_secret
+addr-eng: tls13_s_secret
 
 \ Similar to 'addr-eng:', for fields in the 'session' substructure.
 : addr-session-field:
@@ -756,6 +760,9 @@ cc: mkrand ( addr len -- ) {
 \       2  ECDHE-ECDSA   (ECDHE key exchange, ECDSA signature)
 \       3  ECDH-RSA      (ECDH key exchange, certificate is RSA-signed)
 \       4  ECDH-ECDSA    (ECDH key exchange, certificate is ECDSA-signed)
+\       5  TLS 1.3       (key exchange and authentication are negotiated
+\                         separately; the last nibble is then the hash
+\                         of the suite)
 \ -- Encryption algorithm:
 \       0  3DES/CBC
 \       1  AES-128/CBC
@@ -790,6 +797,10 @@ hexb| 003D 0244 | \ TLS_RSA_WITH_AES_256_CBC_SHA256
 
 hexb| 009C 0304 | \ TLS_RSA_WITH_AES_128_GCM_SHA256
 hexb| 009D 0405 | \ TLS_RSA_WITH_AES_256_GCM_SHA384
+
+hexb| 1301 5304 | \ TLS_AES_128_GCM_SHA256 (TLS 1.3)
+hexb| 1302 5405 | \ TLS_AES_256_GCM_SHA384 (TLS 1.3)
+hexb| 1303 5504 | \ TLS_CHACHA20_POLY1305_SHA256 (TLS 1.3)
 
 hexb| C003 4024 | \ TLS_ECDH_ECDSA_WITH_3DES_EDE_CBC_SHA
 hexb| C004 4124 | \ TLS_ECDH_ECDSA_WITH_AES_128_CBC_SHA
@@ -887,6 +898,10 @@ hexb| 0000 | \ List terminator.
 \ Test whether the cipher suite uses ECDH (static) key exchange.
 : use-ecdh? ( suite -- bool )
 	cipher-suite-to-elements 12 >> 2 > ;
+
+\ Test whether the cipher suite is a TLS 1.3 suite.
+: use-tls13? ( suite -- bool )
+	cipher-suite-to-elements 12 >> 5 = ;
 
 \ Get identifier for the PRF (TLS 1.2).
 : prf-id ( suite -- id )

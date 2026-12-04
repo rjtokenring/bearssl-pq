@@ -1,0 +1,79 @@
+#! /bin/sh
+#
+# Interoperability tests: 'brssl client' against 'openssl s_server'
+# (OpenSSL 3.5 or later), with the certificates of samples/.
+#
+#   test/tls13/interop.sh            run all cases
+#   test/tls13/interop.sh NAME...    run the named cases
+#   OPENSSL=/path/to/openssl test/tls13/interop.sh
+#
+# Each case starts a server on a free local port, connects with brssl
+# and checks the version and cipher suite that brssl reports once the
+# handshake completes. Exit status is the number of failed cases.
+
+ROOT=$(cd "$(dirname "$0")/../.." && pwd)
+BRSSL="$ROOT/build/brssl"
+OPENSSL=${OPENSSL:-openssl}
+S="$ROOT/samples"
+WORK=$(mktemp -d)
+trap 'rm -rf "$WORK"' EXIT
+
+EC_SRV="-cert $S/cert-ee-ec.pem -key $S/key-ee-ec.pem -cert_chain $S/cert-ica-ec.pem"
+RSA_SRV="-cert $S/cert-ee-rsa.pem -key $S/key-ee-rsa.pem -cert_chain $S/cert-ica-rsa.pem"
+EC_CA="-CA $S/cert-root-ec.pem"
+RSA_CA="-CA $S/cert-root-rsa.pem"
+
+# Run a command with a time limit (no 'timeout' on macOS).
+limit() {
+	perl -e 'alarm shift; exec @ARGV' "$@"
+}
+
+# case NAME EXPECTED-REGEX "SERVER-ARGS" "CLIENT-ARGS"
+FAILED=0
+PASSED=0
+run_case() {
+	name=$1; expect=$2; sargs=$3; cargs=$4
+	if [ -n "$ONLY" ] && ! echo " $ONLY " | grep -q " $name "; then
+		return
+	fi
+	port=$((20000 + $(od -An -N2 -tu2 /dev/urandom | tr -d ' ') % 20000))
+	# shellcheck disable=SC2086
+	limit 20 "$OPENSSL" s_server -accept "127.0.0.1:$port" -www -naccept 1 \
+		$sargs > "$WORK/$name.srv" 2>&1 &
+	spid=$!
+	i=0
+	# s_server prints ACCEPT once listening.
+	while ! grep -q ACCEPT "$WORK/$name.srv" 2>/dev/null; do
+		i=$((i + 1))
+		if [ $i -gt 50 ]; then break; fi
+		perl -e 'select(undef, undef, undef, 0.1)'
+	done
+	# shellcheck disable=SC2086
+	printf 'GET / HTTP/1.0\r\n\r\n' | limit 10 "$BRSSL" client \
+		"127.0.0.1:$port" -sni localhost $cargs > "$WORK/$name.cli" 2>&1
+	kill $spid 2>/dev/null
+	wait $spid 2>/dev/null
+	if grep -E -q "$expect" "$WORK/$name.cli"; then
+		echo "PASS  $name"
+		PASSED=$((PASSED + 1))
+	else
+		echo "FAIL  $name   (expected: $expect)"
+		sed 's/^/        cli: /' "$WORK/$name.cli" | tail -6
+		sed 's/^/        srv: /' "$WORK/$name.srv" | tail -4
+		FAILED=$((FAILED + 1))
+	fi
+}
+
+ONLY="$*"
+
+# TLS 1.2 servers: the client must keep negotiating TLS 1.2, also when it
+# offers TLS 1.3.
+run_case tls12-ec 'version: +TLS 1\.2' "$EC_SRV -tls1_2" "$EC_CA"
+run_case tls12-rsa 'version: +TLS 1\.2' "$RSA_SRV -tls1_2" "$RSA_CA"
+run_case tls12-ec-offer13 'version: +TLS 1\.2' "$EC_SRV -tls1_2" \
+	"$EC_CA -vmax tls13"
+run_case tls12-rsa-offer13 'version: +TLS 1\.2' "$RSA_SRV -tls1_2" \
+	"$RSA_CA -vmax tls13"
+
+echo "$PASSED passed, $FAILED failed"
+exit $FAILED
