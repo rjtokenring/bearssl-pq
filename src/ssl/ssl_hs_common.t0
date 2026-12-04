@@ -1207,6 +1207,38 @@ cc: compute-Finished-inner ( from_client prf_id -- ) {
 	close-elt
 	hashes ;
 
+\ Read a TLS 1.3 Certificate message (RFC 8446, section 4.4.2): request
+\ context (must be empty: no post-handshake authentication), then
+\ entries made of a certificate and its extensions (ignored: we do not
+\ request any). Parameter and returned value as for read-Certificate,
+\ except that an empty chain is an error.
+: read-Certificate13 ( by_client -- key-type-usages )
+	read-handshake-header 11 = ifnot ERR_UNEXPECTED fail then
+	read8 if ERR_BAD_PARAM fail then
+	swap x509-start-chain
+	read24 open-elt
+	dup ifnot ERR_BAD_PARAM fail then
+	begin
+		dup while
+		read24 open-elt
+		dup ifnot ERR_BAD_PARAM fail then
+		dup x509-start-cert
+		begin
+			dup while
+			dup 256 > if 256 else dup then { len }
+			addr-pad len read-blob
+			len x509-append
+		repeat
+		close-elt
+		x509-end-cert
+		read-ignore-16
+	repeat
+	close-elt
+	close-elt
+	x509-end-chain
+	dup if neg ret then drop
+	get-key-type-usages ;
+
 \ =======================================================================
 
 \ Compute total chain length. This includes the individual certificate

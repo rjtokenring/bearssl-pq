@@ -7,9 +7,10 @@
 #   test/tls13/interop.sh NAME...    run the named cases
 #   OPENSSL=/path/to/openssl test/tls13/interop.sh
 #
-# Each case starts a server on a free local port, connects with brssl
-# and checks the version and cipher suite that brssl reports once the
-# handshake completes. Exit status is the number of failed cases.
+# Each case starts a server on a free local port, connects with brssl,
+# sends an HTTP request and checks the output: the version and cipher
+# suite that brssl reports once the handshake completes, or the server
+# page (application data). Exit status is the number of failed cases.
 
 ROOT=$(cd "$(dirname "$0")/../.." && pwd)
 BRSSL="$ROOT/build/brssl"
@@ -49,7 +50,10 @@ run_case() {
 		perl -e 'select(undef, undef, undef, 0.1)'
 	done
 	# shellcheck disable=SC2086
-	printf 'GET / HTTP/1.0\r\n\r\n' | limit 10 "$BRSSL" client \
+	# Keep stdin open for a moment, so that the server page (sent
+	# with the application keys) is received.
+	(printf 'GET / HTTP/1.0\r\n\r\n'; perl -e 'select(undef, undef, undef, 1)') \
+		| limit 10 "$BRSSL" client \
 		"127.0.0.1:$port" -sni localhost $cargs > "$WORK/$name.cli" 2>&1
 	kill $spid 2>/dev/null
 	wait $spid 2>/dev/null
@@ -78,6 +82,27 @@ run_case tls12-rsa-offer13 'version: +TLS 1\.2' "$RSA_SRV -tls1_2" \
 # client advertises RSA-PSS when it offers TLS 1.3).
 run_case tls12-rsa-pss 'version: +TLS 1\.2' \
 	"$RSA_SRV -tls1_2 -sigalgs RSA-PSS+SHA256:RSA-PSS+SHA384" \
+	"$RSA_CA -vmax tls13"
+
+# TLS 1.3 servers. No session tickets for now (post-handshake messages
+# are not handled yet).
+T13="-tls1_3 -num_tickets 0"
+run_case tls13-ec 'version: +TLS 1\.3' "$EC_SRV $T13" "$EC_CA -vmax tls13"
+run_case tls13-rsa 'version: +TLS 1\.3' "$RSA_SRV $T13" "$RSA_CA -vmax tls13"
+run_case tls13-aes128 'cipher suite: +AES_128_GCM_SHA256' "$EC_SRV $T13" \
+	"$EC_CA -vmax tls13 -cs AES_128_GCM_SHA256"
+run_case tls13-aes256 'cipher suite: +AES_256_GCM_SHA384' "$EC_SRV $T13" \
+	"$EC_CA -vmax tls13 -cs AES_256_GCM_SHA384"
+run_case tls13-chacha 'cipher suite: +CHACHA20_POLY1305_SHA256' \
+	"$EC_SRV $T13" "$EC_CA -vmax tls13 -cs CHACHA20_POLY1305_SHA256"
+run_case tls13-rsa-pss384 'version: +TLS 1\.3' \
+	"$RSA_SRV $T13 -sigalgs RSA-PSS+SHA384" "$RSA_CA -vmax tls13"
+# Application data both ways: the server page reports TLS 1.3.
+run_case tls13-data-ec 'Protocol +: TLSv1\.3' "$EC_SRV $T13" \
+	"$EC_CA -vmax tls13"
+run_case tls13-data-chacha 'Cipher is TLS_CHACHA20_POLY1305_SHA256' \
+	"$EC_SRV $T13" "$EC_CA -vmax tls13 -cs CHACHA20_POLY1305_SHA256"
+run_case tls12-data 'Protocol +: TLSv1\.2' "$RSA_SRV -tls1_2" \
 	"$RSA_CA -vmax tls13"
 
 echo "$PASSED passed, $FAILED failed"
