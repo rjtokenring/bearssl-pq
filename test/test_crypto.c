@@ -9523,6 +9523,20 @@ test_SSL_X25519_zero(void)
 	printf(".");
 	fflush(stdout);
 
+	if (x25519_handshake(2)) {
+		fprintf(stderr, "client accepted an all-zero X25519 secret\n");
+		exit(EXIT_FAILURE);
+	}
+	if (br_ssl_engine_last_error(&x25519_cc.eng)
+		!= BR_ERR_INVALID_ALGORITHM)
+	{
+		fprintf(stderr, "unexpected client error: %d\n",
+			br_ssl_engine_last_error(&x25519_cc.eng));
+		exit(EXIT_FAILURE);
+	}
+	printf(".");
+	fflush(stdout);
+
 	printf(" done.\n");
 	fflush(stdout);
 }

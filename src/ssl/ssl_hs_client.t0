@@ -534,6 +534,24 @@ make_pms_ecdh(br_ssl_client_context *ctx, unsigned ecdhe, int prf_id)
 	 * The pre-master secret is the X coordinate.
 	 */
 	xoff = ctx->eng.iec->xoff(curve, &xlen);
+
+	/*
+	 * With X25519, a low-order point from the server yields an
+	 * all-zero shared secret, which must be rejected (RFC 8422,
+	 * section 5.11); the X25519 implementations do not report it.
+	 */
+	if (curve == BR_EC_curve25519) {
+		size_t u;
+		unsigned z;
+
+		z = 0;
+		for (u = 0; u < xlen; u ++) {
+			z |= point[xoff + u];
+		}
+		if (z == 0) {
+			return -BR_ERR_INVALID_ALGORITHM;
+		}
+	}
 	br_ssl_engine_compute_master(&ctx->eng, prf_id, point + xoff, xlen);
 
 	ctx->eng.iec->mulgen(point, key, olen, curve);
