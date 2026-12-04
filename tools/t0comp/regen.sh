@@ -57,8 +57,15 @@ else
 fi
 
 echo "$INVOCATIONS" | while read -r args; do
+	# A failed compilation must stop the script (the previous .c file
+	# would otherwise stay in place silently).
 	# shellcheck disable=SC2086
-	(cd "$WORK" && dotnet "$OUT/T0Comp.dll" $args) | grep 'main:' \
+	if ! out=$(cd "$WORK" && dotnet "$OUT/T0Comp.dll" $args 2>&1); then
+		echo "$out" | grep -v '^   at ' >&2
+		echo "Error: T0 compilation failed: $args" >&2
+		exit 1
+	fi
+	echo "$out" | grep 'main:' \
 		| sed "s|^|$(echo "$args" | cut -d' ' -f2).c  |"
 done
 
