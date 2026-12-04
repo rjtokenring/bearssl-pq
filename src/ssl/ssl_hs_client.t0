@@ -1604,6 +1604,30 @@ cc: get-client-chain ( auth_types -- ) {
 	}
 }
 
+\ Parse a list of distinguished names (certificate authorities), with
+\ its 16-bit length, and pass them to the client certificate handler.
+: read-anchor-dn-list ( lim -- lim )
+	anchor-dn-start-name-list
+	read16 open-elt
+	begin dup while
+		read16 open-elt
+		dup anchor-dn-start-name
+
+		\ We read the DN by chunks through the pad, so
+		\ as to use the existing reading function (read-blob)
+		\ that also ensures proper hashing.
+		begin
+			dup while
+			dup 256 > if 256 else dup then { len }
+			addr-pad len read-blob
+			len anchor-dn-append-name
+		repeat
+		close-elt
+		anchor-dn-end-name
+	repeat
+	close-elt
+	anchor-dn-end-name-list ;
+
 \ Parse CertificateRequest. Header has already been read.
 : read-contents-CertificateRequest ( lim -- )
 	\ Read supported client authentication types. We keep only
@@ -1666,26 +1690,7 @@ cc: get-client-chain ( auth_types -- ) {
 	then
 
 	\ Parse list of anchor DN.
-	anchor-dn-start-name-list
-	read16 open-elt
-	begin dup while
-		read16 open-elt
-		dup anchor-dn-start-name
-
-		\ We read the DN by chunks through the pad, so
-		\ as to use the existing reading function (read-blob)
-		\ that also ensures proper hashing.
-		begin
-			dup while
-			dup 256 > if 256 else dup then { len }
-			addr-pad len read-blob
-			len anchor-dn-append-name
-		repeat
-		close-elt
-		anchor-dn-end-name
-	repeat
-	close-elt
-	anchor-dn-end-name-list
+	read-anchor-dn-list
 
 	\ We should have reached the message end.
 	close-elt

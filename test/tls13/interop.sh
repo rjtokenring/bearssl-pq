@@ -22,6 +22,9 @@ trap 'rm -rf "$WORK"' EXIT
 EC_SRV="-cert $S/cert-ee-ec.pem -key $S/key-ee-ec.pem -cert_chain $S/cert-ica-ec.pem"
 RSA_SRV="-cert $S/cert-ee-rsa.pem -key $S/key-ee-rsa.pem -cert_chain $S/cert-ica-rsa.pem"
 EC_CA="-CA $S/cert-root-ec.pem"
+# Client certificates (mTLS): the sample chains, also valid as clients.
+EC_CLI="-cert $S/cert-ee-ec.pem -key $S/key-ee-ec.pem"
+RSA_CLI="-cert $S/cert-ee-rsa.pem -key $S/key-ee-rsa.pem"
 RSA_CA="-CA $S/cert-root-rsa.pem"
 
 # Run a command with a time limit (no 'timeout' on macOS).
@@ -119,6 +122,10 @@ run_case tls12-ec-offer13 'version: +TLS 1\.2' "$EC_SRV -tls1_2" \
 	"$EC_CA -vmax tls13"
 run_case tls12-rsa-offer13 'version: +TLS 1\.2' "$RSA_SRV -tls1_2" \
 	"$RSA_CA -vmax tls13"
+# TLS 1.2 mTLS: the server requires a client certificate.
+run_case tls12-mtls-ec 'Client certificate' \
+	"$EC_SRV -tls1_2 -Verify 1 -CAfile $S/cert-root-ec.pem" "$EC_CA $EC_CLI"
+
 # TLS 1.2 server forced to sign its ServerKeyExchange with RSA-PSS (the
 # client advertises RSA-PSS when it offers TLS 1.3).
 run_case tls12-rsa-pss 'version: +TLS 1\.2' \
