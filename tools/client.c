@@ -995,6 +995,8 @@ do_client(int argc, char *argv[])
 			br_ssl_engine_set_default_ec(&cc.eng);
 			br_ssl_engine_set_default_rsavrfy(&cc.eng);
 			br_ssl_engine_set_default_ecdsa(&cc.eng);
+			br_ssl_engine_set_rsapssvrfy(&cc.eng,
+				br_rsa_pss_vrfy_get_default());
 			if ((req & REQ_AESGCM) != 0) {
 				br_ssl_engine_set_gcm13(&cc.eng,
 					&br_sslrec_in_gcm13_vtable,

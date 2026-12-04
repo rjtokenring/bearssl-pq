@@ -264,6 +264,11 @@ cc: supports-rsa-sign? ( -- bool ) {
 	T0_PUSHi(-(ENG->irsavrfy != 0));
 }
 
+\ Test support for RSA-PSS signatures (verification).
+cc: supports-rsa-pss? ( -- bool ) {
+	T0_PUSHi(-(ENG->irsapssvrfy != 0));
+}
+
 \ Test support for ECDSA signatures.
 cc: supports-ecdsa? ( -- bool ) {
 	T0_PUSHi(-(ENG->iecdsa != 0));

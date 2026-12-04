@@ -74,6 +74,11 @@ run_case tls12-ec-offer13 'version: +TLS 1\.2' "$EC_SRV -tls1_2" \
 	"$EC_CA -vmax tls13"
 run_case tls12-rsa-offer13 'version: +TLS 1\.2' "$RSA_SRV -tls1_2" \
 	"$RSA_CA -vmax tls13"
+# TLS 1.2 server forced to sign its ServerKeyExchange with RSA-PSS (the
+# client advertises RSA-PSS when it offers TLS 1.3).
+run_case tls12-rsa-pss 'version: +TLS 1\.2' \
+	"$RSA_SRV -tls1_2 -sigalgs RSA-PSS+SHA256:RSA-PSS+SHA384" \
+	"$RSA_CA -vmax tls13"
 
 echo "$PASSED passed, $FAILED failed"
 exit $FAILED

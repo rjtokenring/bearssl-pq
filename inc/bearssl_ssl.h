@@ -1216,6 +1216,7 @@ typedef struct {
 	const br_ec_impl *iec;
 	br_rsa_pkcs1_vrfy irsavrfy;
 	br_ecdsa_vrfy iecdsa;
+	br_rsa_pss_vrfy irsapssvrfy;
 #endif
 } br_ssl_engine_context;
 
@@ -1749,6 +1750,23 @@ br_ssl_engine_set_chapol(br_ssl_engine_context *cc,
 {
 	cc->ichapol_in = impl_in;
 	cc->ichapol_out = impl_out;
+}
+
+/**
+ * \brief Set the RSA-PSS signature verification implementation.
+ *
+ * When set, the client advertises the `rsa_pss_rsae_*` signature
+ * schemes and accepts them for server signatures: CertificateVerify in
+ * TLS 1.3 (where they are mandatory for RSA keys), ServerKeyExchange in
+ * TLS 1.2.
+ *
+ * \param cc     SSL engine context.
+ * \param impl   RSA-PSS verification implementation (or `0`).
+ */
+static inline void
+br_ssl_engine_set_rsapssvrfy(br_ssl_engine_context *cc, br_rsa_pss_vrfy impl)
+{
+	cc->irsapssvrfy = impl;
 }
 
 /**
