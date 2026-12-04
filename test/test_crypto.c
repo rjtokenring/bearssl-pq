@@ -10081,6 +10081,112 @@ test_TLS13_engine_switch(void)
 	fflush(stdout);
 }
 
+/*
+ * TLS 1.3 downgrade protection: a client offering TLS 1.3 receives a
+ * TLS 1.2 ServerHello (ECDHE_RSA_WITH_AES_128_GCM_SHA256, no extension)
+ * whose random ends with 'tail'. Returned value is the client error
+ * after processing it (0: waiting for the server Certificate).
+ */
+static br_ssl_client_context dg_cc;
+static br_x509_minimal_context dg_xc;
+static unsigned char dg_buf[BR_SSL_BUFSIZE_BIDI];
+
+static int
+downgrade_try(const unsigned char *tail, unsigned vmax)
+{
+	static const uint16_t suites[] = {
+		BR_TLS_AES_128_GCM_SHA256,
+		BR_TLS_ECDHE_RSA_WITH_AES_128_GCM_SHA256
+	};
+	unsigned char rec[47];
+	unsigned char *buf;
+	size_t len, off;
+
+	br_ssl_client_init_full(&dg_cc, &dg_xc, NULL, 0);
+	br_ssl_engine_set_versions(&dg_cc.eng, BR_TLS12, vmax);
+	if (vmax >= BR_TLS13) {
+		br_ssl_engine_set_suites(&dg_cc.eng, suites, 2);
+	} else {
+		br_ssl_engine_set_suites(&dg_cc.eng, suites + 1, 1);
+	}
+	br_ssl_engine_set_buffer(&dg_cc.eng, dg_buf, sizeof dg_buf, 1);
+	br_ssl_engine_inject_entropy(&dg_cc.eng, "downgrade test", 14);
+	if (!br_ssl_client_reset(&dg_cc, "localhost", 0)) {
+		return -1;
+	}
+	while ((buf = br_ssl_engine_sendrec_buf(&dg_cc.eng, &len)) != NULL) {
+		br_ssl_engine_sendrec_ack(&dg_cc.eng, len);
+	}
+
+	/* Record header, ServerHello header, version, random. */
+	rec[0] = 22;
+	br_enc16be(rec + 1, 0x0303);
+	br_enc16be(rec + 3, sizeof rec - 5);
+	rec[5] = 2;
+	rec[6] = 0;
+	rec[7] = 0;
+	rec[8] = (unsigned char)(sizeof rec - 9);
+	br_enc16be(rec + 9, 0x0303);
+	memset(rec + 11, 0x55, 24);
+	memcpy(rec + 35, tail, 8);
+	/* Empty session ID, cipher suite, null compression. */
+	rec[43] = 0;
+	br_enc16be(rec + 44, BR_TLS_ECDHE_RSA_WITH_AES_128_GCM_SHA256);
+	rec[46] = 0;
+
+	off = 0;
+	while (off < sizeof rec) {
+		buf = br_ssl_engine_recvrec_buf(&dg_cc.eng, &len);
+		if (buf == NULL) {
+			break;
+		}
+		if (len > sizeof rec - off) {
+			len = sizeof rec - off;
+		}
+		memcpy(buf, rec + off, len);
+		br_ssl_engine_recvrec_ack(&dg_cc.eng, len);
+		off += len;
+	}
+	return br_ssl_engine_last_error(&dg_cc.eng);
+}
+
+static void
+test_TLS13_downgrade(void)
+{
+	static const unsigned char sentinel12[] = "DOWNGRD\x01";
+	static const unsigned char sentinel11[] = "DOWNGRD\x00";
+	static const unsigned char plain[] = "\x55\x55\x55\x55\x55\x55\x55\x55";
+	int err;
+
+	printf("Test TLS 1.3 downgrade protection: ");
+	fflush(stdout);
+
+	err = downgrade_try(plain, BR_TLS13);
+	if (err != 0) {
+		fprintf(stderr, "plain TLS 1.2 ServerHello rejected: %d\n", err);
+		exit(EXIT_FAILURE);
+	}
+	err = downgrade_try(sentinel12, BR_TLS13);
+	if (err != BR_ERR_DOWNGRADE) {
+		fprintf(stderr, "TLS 1.2 sentinel not detected: %d\n", err);
+		exit(EXIT_FAILURE);
+	}
+	err = downgrade_try(sentinel11, BR_TLS13);
+	if (err != BR_ERR_DOWNGRADE) {
+		fprintf(stderr, "TLS 1.1 sentinel not detected: %d\n", err);
+		exit(EXIT_FAILURE);
+	}
+	/* A client that does not offer TLS 1.3 does not check. */
+	err = downgrade_try(sentinel12, BR_TLS12);
+	if (err != 0) {
+		fprintf(stderr, "sentinel checked without TLS 1.3: %d\n", err);
+		exit(EXIT_FAILURE);
+	}
+
+	printf("done.\n");
+	fflush(stdout);
+}
+
 #define STU(x)   { &test_ ## x, #x }
 
 static const struct {
@@ -10103,6 +10209,7 @@ static const struct {
 	STU(TLS13_records_gcm),
 	STU(TLS13_records_chapol),
 	STU(TLS13_engine_switch),
+	STU(TLS13_downgrade),
 	STU(HMAC_DRBG),
 	STU(AESCTR_DRBG),
 	STU(PRF),

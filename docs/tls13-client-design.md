@@ -143,4 +143,6 @@ separate from the TLS 1.2 ones, with the version decision in one place
 - [x] 5 post-handshake messages: NewSessionTicket ignored, KeyUpdate (with reply when requested), renegotiation refused
 - [x] 6 HelloRetryRequest (group change, cookie echo). The cookie path is not covered by interop: OpenSSL s_server sends no cookie
 - [x] 7 mTLS: CertificateRequest, client Certificate and CertificateVerify (ECDSA with the curve hash, RSA-PSS)
-- [ ] 8 downgrade protection sentinel — next
+- [x] 8 downgrade protection: BR_ERR_DOWNGRADE when TLS 1.3 was offered and the server signals it in a TLS 1.2 or older ServerHello
+
+The TLS 1.3 client milestone is complete. Known gaps: HelloRetryRequest cookie not covered by interop tests; no PSK / resumption / 0-RTT (by design).

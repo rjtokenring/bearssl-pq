@@ -170,6 +170,11 @@ static struct {
 		"Client did not send a certificate upon request, or the"
 		" client certificate could not be validated."
 	}, {
+		BR_ERR_DOWNGRADE,
+		"BR_ERR_DOWNGRADE",
+		"Server selected an older version than TLS 1.3 while"
+		" signalling TLS 1.3 support (downgrade attack)."
+	}, {
 		BR_ERR_IO,
 		"BR_ERR_IO",
 		"I/O error or premature close on transport stream."

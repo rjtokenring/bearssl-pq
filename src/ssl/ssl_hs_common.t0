@@ -234,6 +234,7 @@ err: ERR_INVALID_ALGORITHM
 err: ERR_BAD_SIGNATURE
 err: ERR_WRONG_KEY_USAGE
 err: ERR_NO_CLIENT_AUTH
+err: ERR_DOWNGRADE
 
 \ Get supported curves (bit mask).
 cc: supported-curves ( -- x ) {

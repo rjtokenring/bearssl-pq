@@ -210,6 +210,12 @@ extern "C" {
     or the client certificate could not be validated. */
 #define BR_ERR_NO_CLIENT_AUTH         29
 
+/** \brief SSL status: the client offered TLS 1.3, the server selected
+    an older version but signalled in its random that it supports
+    TLS 1.3 (RFC 8446 downgrade protection): the offer was tampered
+    with. */
+#define BR_ERR_DOWNGRADE              30
+
 /** \brief SSL status: I/O error or premature close on underlying
     transport stream. This error code is set only by the simplified
     I/O API ("br_sslio_*"). */
