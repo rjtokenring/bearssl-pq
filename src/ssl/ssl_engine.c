@@ -1309,7 +1309,10 @@ br_ssl_engine_renegotiate(br_ssl_engine_context *cc)
 {
 	size_t len;
 
-	if (br_ssl_engine_closed(cc) || cc->reneg == 1
+	/*
+	 * TLS 1.3 has no renegotiation.
+	 */
+	if (br_ssl_engine_closed(cc) || cc->reneg == 1 || cc->tls13
 		|| (cc->flags & BR_OPT_NO_RENEGOTIATION) != 0
 		|| br_ssl_engine_recvapp_buf(cc, &len) != NULL)
 	{

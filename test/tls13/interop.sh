@@ -68,6 +68,47 @@ run_case() {
 	fi
 }
 
+# KeyUpdate case: interactive s_server (no -www); after the handshake
+# the server sends a KeyUpdate ('K': update requested, 'k': not
+# requested) then a line of text; the client sends a line before and
+# one after. Both late lines must arrive: the client decrypted the
+# server's records under the updated keys, and the server decrypted
+# the client's records under the client's updated keys.
+# ku_case NAME COMMAND
+ku_case() {
+	name=$1; cmd=$2
+	if [ -n "$ONLY" ] && ! echo " $ONLY " | grep -q " $name "; then
+		return
+	fi
+	port=$((20000 + $(od -An -N2 -tu2 /dev/urandom | tr -d ' ') % 20000))
+	nap() { perl -e "select(undef, undef, undef, $1)"; }
+	(nap 2; printf '%s\n' "$cmd"; nap 0.5; printf 'server-after-update\n'; nap 2) \
+		| limit 15 "$OPENSSL" s_server -accept "127.0.0.1:$port" \
+		-naccept 1 -tls1_3 $EC_SRV > "$WORK/$name.srv" 2>&1 &
+	spid=$!
+	i=0
+	while ! grep -q ACCEPT "$WORK/$name.srv" 2>/dev/null; do
+		i=$((i + 1))
+		if [ $i -gt 50 ]; then break; fi
+		nap 0.1
+	done
+	(printf 'client-before\n'; nap 3.5; printf 'client-after-update\n'; nap 1) \
+		| limit 12 "$BRSSL" client "127.0.0.1:$port" -sni localhost \
+		$EC_CA -vmax tls13 > "$WORK/$name.cli" 2>&1
+	wait $spid 2>/dev/null
+	if grep -q 'server-after-update' "$WORK/$name.cli" \
+		&& grep -q 'client-after-update' "$WORK/$name.srv"
+	then
+		echo "PASS  $name"
+		PASSED=$((PASSED + 1))
+	else
+		echo "FAIL  $name"
+		sed 's/^/        cli: /' "$WORK/$name.cli" | tail -6
+		sed 's/^/        srv: /' "$WORK/$name.srv" | tail -6
+		FAILED=$((FAILED + 1))
+	fi
+}
+
 ONLY="$*"
 
 # TLS 1.2 servers: the client must keep negotiating TLS 1.2, also when it
@@ -84,9 +125,9 @@ run_case tls12-rsa-pss 'version: +TLS 1\.2' \
 	"$RSA_SRV -tls1_2 -sigalgs RSA-PSS+SHA256:RSA-PSS+SHA384" \
 	"$RSA_CA -vmax tls13"
 
-# TLS 1.3 servers. No session tickets for now (post-handshake messages
-# are not handled yet).
-T13="-tls1_3 -num_tickets 0"
+# TLS 1.3 servers, with OpenSSL defaults (two NewSessionTicket messages
+# after the handshake, read and ignored by the client).
+T13="-tls1_3"
 run_case tls13-ec 'version: +TLS 1\.3' "$EC_SRV $T13" "$EC_CA -vmax tls13"
 run_case tls13-rsa 'version: +TLS 1\.3' "$RSA_SRV $T13" "$RSA_CA -vmax tls13"
 run_case tls13-aes128 'cipher suite: +AES_128_GCM_SHA256' "$EC_SRV $T13" \
@@ -104,6 +145,12 @@ run_case tls13-data-chacha 'Cipher is TLS_CHACHA20_POLY1305_SHA256' \
 	"$EC_SRV $T13" "$EC_CA -vmax tls13 -cs CHACHA20_POLY1305_SHA256"
 run_case tls12-data 'Protocol +: TLSv1\.2' "$RSA_SRV -tls1_2" \
 	"$RSA_CA -vmax tls13"
+run_case tls13-many-tickets 'Protocol +: TLSv1\.3' \
+	"$EC_SRV $T13 -num_tickets 5" "$EC_CA -vmax tls13"
+
+# Post-handshake KeyUpdate from the server.
+ku_case tls13-keyupdate-requested K
+ku_case tls13-keyupdate-not-requested k
 
 echo "$PASSED passed, $FAILED failed"
 exit $FAILED

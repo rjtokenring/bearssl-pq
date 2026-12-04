@@ -140,4 +140,5 @@ separate from the TLS 1.2 ones, with the version decision in one place
 - [x] 2 ClientHello (supported_versions, key_share, compatibility session ID); brssl offers TLS 1.3 with -vmax tls13
 - [x] 3 ServerHello 1.3, key schedule, handshake keys, EncryptedExtensions (the handshake stops there on purpose)
 - [x] 4 server Certificate / CertificateVerify / Finished, RSA-PSS (also for the TLS 1.2 fallback), client Finished, application keys: first complete TLS 1.3 handshake
-- [ ] 5 post-handshake messages (NewSessionTicket, KeyUpdate) — next; until then the interop tests run s_server with -num_tickets 0
+- [x] 5 post-handshake messages: NewSessionTicket ignored, KeyUpdate (with reply when requested), renegotiation refused
+- [ ] 6 HelloRetryRequest — next

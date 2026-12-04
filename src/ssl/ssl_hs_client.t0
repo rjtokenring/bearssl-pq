@@ -1731,6 +1731,27 @@ cc: tls13-app-keys-out ( -- ) {
 	}
 }
 
+\ KeyUpdate: next traffic secret and record keys, input or output side.
+cc: tls13-key-update ( for-input -- ) {
+	int for_input = T0_POPi();
+	unsigned char *secret;
+	unsigned suite;
+	int ok;
+
+	suite = ENG->session.cipher_suite;
+	secret = for_input ? ENG->tls13_s_secret : ENG->tls13_c_secret;
+	ok = br_ssl_engine_tls13_update_secret(ENG, suite, secret);
+	if (ok) {
+		ok = for_input
+			? br_ssl_engine_tls13_switch_in(ENG, suite, secret)
+			: br_ssl_engine_tls13_switch_out(ENG, suite, secret);
+	}
+	if (!ok) {
+		br_ssl_engine_fail(ENG, BR_ERR_BAD_CIPHER_SUITE);
+		T0_CO();
+	}
+}
+
 \ Read the server CertificateVerify.
 : read-CertificateVerify13 ( -- )
 	tls13-save-transcript
@@ -1872,6 +1893,49 @@ cc: tls13-app-keys-out ( -- ) {
 	1 addr-application_data set8
 	23 addr-record_type_out set8 ;
 
+\ TLS 1.3 KeyUpdate from the server (RFC 8446, section 4.6.3). The
+\ message must end its record. The input keys change; if the server
+\ requests it, we send a KeyUpdate (update_not_requested) under the
+\ current output keys, then change them.
+: tls13-read-KeyUpdate ( lim -- )
+	dup 1 <> if ERR_BAD_HANDSHAKE fail then
+	read8 { request }
+	close-elt
+	request 1 > if ERR_BAD_PARAM fail then
+	more-incoming-bytes? if ERR_UNEXPECTED fail then
+	-1 tls13-key-update
+	request if
+		22 wait-rectype-out
+		24 write8 1 write24 0 write8
+		flush-record
+		0 tls13-key-update
+		23 addr-record_type_out set8
+	then ;
+
+\ TLS 1.3 post-handshake message from the server. NewSessionTicket is
+\ read and ignored (no PSK support); anything else (CertificateRequest:
+\ we never offer post-handshake authentication) is an error.
+: tls13-read-post-handshake ( -- )
+	read-handshake-header-core
+	case
+		4 of dup skip-blob close-elt endof
+		24 of tls13-read-KeyUpdate endof
+		ERR_UNEXPECTED fail
+	endcase ;
+
+\ TLS 1.3: after the handshake, process post-handshake messages.
+\ Renegotiation requests are ignored (br_ssl_engine_renegotiate()
+\ refuses them anyway).
+: tls13-main-loop ( -- ! )
+	begin
+		wait-co
+		0x07 and case
+			0x00 of endof
+			0x01 of tls13-read-post-handshake endof
+			ERR_UNEXPECTED fail
+		endcase
+	again ;
+
 \ Read a HelloRequest message.
 : read-HelloRequest ( -- )
 	\ A HelloRequest has length 0 and type 0.
@@ -1883,6 +1947,9 @@ cc: tls13-app-keys-out ( -- ) {
 : main ( -- ! )
 	\ Perform initial handshake.
 	do-handshake
+
+	\ TLS 1.3 has its own post-handshake processing.
+	addr-tls13 get8 if tls13-main-loop then
 
 	begin
 		\ Wait for further invocation. At that point, we should
