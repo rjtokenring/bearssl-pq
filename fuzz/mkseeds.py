@@ -98,4 +98,47 @@ for cfg in range(14):
         raw += b'\x17' + n.to_bytes(2, 'big') + bytes(n)
     put('record', 'raw-%02d' % cfg, raw)
 
+# --- pubkey --------------------------------------------------------------
+P256_G = bytes.fromhex(
+    '046B17D1F2E12C4247F8BCE6E563A440F277037D812DEB33A0F4A13945D898C296'
+    '4FE342E2FE1A7F9B8EE7EB4A7C0F9E162BCE33576B315ECECBB6406837BF51F5')
+C25519_BASE = (9).to_bytes(32, 'little')
+put('pubkey', 'mul-p256', bytes([0]) + l2(P256_G) + l2(b'\x05')
+    + l2(b'\x07'))
+put('pubkey', 'mul-c25519', bytes([12]) + l2(C25519_BASE)
+    + l2(bytes(range(1, 33))))
+ta_ec = bytes.fromhex(
+    '047174BAABB9302E81D5E557F9F320680C9CF964DBB4200D6DEA40D04A6E42FDB6'
+    '9A682544F6DF7BC4FCDEDD7BBBC5DB7C763F4166406EDBA787C2E5D8C5F37F8D')
+put('pubkey', 'mul-p256-ta', bytes([0]) + l2(ta_ec) + l2(bytes(32) + b'\x01')
+    + l2(b'\x02'))
+
+if have_openssl:
+    def ossl(*args, inp=None):
+        return subprocess.run(['openssl'] + list(args), input=inp,
+                              capture_output=True, check=True).stdout
+
+    h = hashlib.sha256(b'bearssl fuzz').digest()
+    # RSA (sample EE key).
+    rsakey = os.path.join(root, 'samples', 'key-ee-rsa.pem')
+    mod = ossl('rsa', '-in', rsakey, '-noout', '-modulus')
+    n = bytes.fromhex(mod.decode().strip().split('=')[1])
+    e = b'\x01\x00\x01'
+    sig = ossl('pkeyutl', '-sign', '-inkey', rsakey,
+               '-pkeyopt', 'digest:sha256', inp=h)
+    put('pubkey', 'rsa-pkcs1', bytes([2]) + l2(n) + l2(e) + l2(sig))
+    pss = ossl('pkeyutl', '-sign', '-inkey', rsakey,
+               '-pkeyopt', 'digest:sha256',
+               '-pkeyopt', 'rsa_padding_mode:pss',
+               '-pkeyopt', 'rsa_mgf1_md:sha1',
+               '-pkeyopt', 'rsa_pss_saltlen:32', inp=h)
+    put('pubkey', 'rsa-pss', bytes([3]) + l2(n) + l2(e) + l2(pss) + l2(h))
+    # ECDSA (sample EE key, P-256).
+    eckey = os.path.join(root, 'samples', 'key-ee-ec.pem')
+    spki = ossl('ec', '-in', eckey, '-pubout', '-outform', 'DER')
+    q = spki[-65:]
+    esig = ossl('pkeyutl', '-sign', '-inkey', eckey, inp=h)
+    put('pubkey', 'ecdsa-p256', bytes([1]) + l2(q) + l2(h) + l2(esig))
+    put('pubkey', 'mul-p256-ee', bytes([0]) + l2(q) + l2(h) + l2(h[::-1]))
+
 print('seeds written to', out)
