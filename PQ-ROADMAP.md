@@ -197,9 +197,40 @@ keeping the removal.
 - Interop tests against OpenSSL 3.5+, BoringSSL, Cloudflare and Google
   endpoints.
 
-### 6. Arduino packaging
+### 6. Compile-time algorithm selection (ROM size)
+Goal: a board firmware contains only the algorithms it uses. A
+configuration (one header, or `-D` flags) fixes protocol versions (TLS 1.3
+only, or with the TLS 1.2 fallback), cipher suites, key exchange groups,
+signature algorithms and client authentication; whatever is disabled is
+absent from the binary, C code **and** T0 bytecode.
+
+- C code: the linker already drops unreferenced functions. What keeps
+  them alive are the `*_init_full` profiles and the engine setters that
+  reference every algorithm: they become conditional on the
+  configuration, and smaller init profiles are added (e.g. TLS 1.3 only,
+  ECDSA only).
+- T0 bytecode: each `.t0` compiles to one bytecode blob, which the linker
+  cannot trim. Options, to be decided with footprint numbers:
+  - (a) conditional compilation in T0 (compile-time flags tested by
+    immediate words), used to pre-generate a small set of profiles that
+    are committed in the repo and selected with a macro: users need no
+    .NET toolchain;
+  - (b) regeneration of a custom profile at build time (needs .NET;
+    for advanced users), on top of (a);
+  - (c) only guarding the native `cc:` words with `#if`, leaving dead
+    bytecode: least work, partial gain.
+- Candidate profiles: `full` (TLS 1.3 + TLS 1.2 fallback), `tls13`
+  (TLS 1.3 only), `tls13-ec` (TLS 1.3 only, ECDSA certificates,
+  X25519 / P-256, one AEAD).
+- Every profile is built and interop-tested in CI, and its flash / RAM
+  size is reported per target.
+- To make this possible, the TLS 1.3 and TLS 1.2 handshake paths are
+  kept in separate T0 words from the start.
+
+### 7. Arduino packaging
 - Arduino library layout, `Client`-wrapping class (like SSLClient /
   ArduinoBearSSL), examples for ESP32, RP2040/RP2350, UNO Q, Portenta C33.
+- Profile selection (phase 6) from the sketch or the board configuration.
 - Carry over useful patches from
   [earlephilhower/bearssl-esp8266](https://github.com/earlephilhower/bearssl-esp8266)
   (PROGMEM tables, stack placement) where they apply.

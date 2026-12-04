@@ -102,6 +102,13 @@ After the handshake: NewSessionTicket is read and ignored (no PSK);
 KeyUpdate updates the receiving keys and, if requested, the sending
 keys with a KeyUpdate reply. No renegotiation in TLS 1.3.
 
+### Constraint: compile-time profiles
+
+Phase 6 of the roadmap removes unused algorithms from the binary,
+including T0 bytecode. Keep the TLS 1.3 handshake in its own T0 words,
+separate from the TLS 1.2 ones, with the version decision in one place
+(`do-handshake`), so that either path can later be compiled out.
+
 ### Tests
 
 - Unit tests (`testcrypto`): key schedule and records on RFC 8448
