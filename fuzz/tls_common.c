@@ -1,0 +1,238 @@
+/*
+ * Deterministic client/server configurations shared by the TLS fuzz
+ * harnesses and by the seed generator (gen_seeds.c).
+ *
+ * Determinism matters: gen_seeds records what a real peer sends to a
+ * client (or server) configured exactly as in the harness, with the
+ * same RNG seed, so that replaying a seed makes the engine under test
+ * go through the whole handshake (including Finished verification) and
+ * reach the application data phase.
+ */
+
+#include <string.h>
+
+#include "fuzz_common.h"
+
+static const char *const client_alpn[] = { "http/1.1", "h2" };
+static const char *const server_alpn[] = { "h2", "http/1.1" };
+
+static const char client_seed[] = "bearssl-fuzz-client-seed";
+static const char server_seed[] = "bearssl-fuzz-server-seed";
+
+/*
+ * Make the engine RNG deterministic: skip the OS seeder and inject a
+ * fixed seed. Must be called after *_init_full() and before *_reset().
+ */
+static void
+fixed_rng(br_ssl_engine_context *eng, const char *seed)
+{
+	eng->rng_os_rand_done = 1;
+	br_ssl_engine_inject_entropy(eng, seed, strlen(seed));
+}
+
+int
+fz_client_setup(fz_client *c, int flavor)
+{
+	static const uint16_t s_rsa_gcm[] = {
+		BR_TLS_RSA_WITH_AES_128_GCM_SHA256
+	};
+	static const uint16_t s_ecdhe_cbc384[] = {
+		BR_TLS_ECDHE_RSA_WITH_AES_256_CBC_SHA384
+	};
+	static const uint16_t s_rsa_cbc[] = {
+		BR_TLS_RSA_WITH_AES_128_CBC_SHA
+	};
+	static const uint16_t s_chapol[] = {
+		BR_TLS_ECDHE_RSA_WITH_CHACHA20_POLY1305_SHA256
+	};
+	static const uint16_t s_ccm[] = {
+		BR_TLS_RSA_WITH_AES_128_CCM
+	};
+	static const uint16_t s_3des[] = {
+		BR_TLS_RSA_WITH_3DES_EDE_CBC_SHA
+	};
+	br_ssl_engine_context *eng;
+	size_t iobuf_len;
+	const char *sni;
+
+	br_ssl_client_init_full(&c->sc, &c->xc, fz_tas, FZ_TAS_NUM);
+	br_x509_minimal_set_time(&c->xc, FZ_DAYS, FZ_SECONDS);
+	eng = &c->sc.eng;
+	fixed_rng(eng, client_seed);
+	iobuf_len = sizeof c->iobuf;
+	sni = "localhost";
+	br_ssl_engine_set_protocol_names(eng,
+		(const char **)client_alpn, 2);
+
+	switch (flavor) {
+	case 1:
+		br_ssl_engine_set_suites(eng, s_rsa_gcm, 1);
+		break;
+	case 2:
+		br_ssl_engine_set_suites(eng, s_ecdhe_cbc384, 1);
+		break;
+	case 3:
+		br_ssl_engine_set_versions(eng, BR_TLS10, BR_TLS10);
+		br_ssl_engine_set_suites(eng, s_rsa_cbc, 1);
+		break;
+	case 4:
+		br_ssl_engine_set_suites(eng, s_chapol, 1);
+		break;
+	case 5:
+		br_ssl_engine_set_suites(eng, s_ccm, 1);
+		break;
+	case 6:
+		br_ssl_engine_set_versions(eng, BR_TLS11, BR_TLS11);
+		br_ssl_engine_set_suites(eng, s_3des, 1);
+		break;
+	case 7:
+		/* Small buffer: the client asks for max_fragment_length.
+		   No SNI and no ALPN. */
+		iobuf_len = 2 * (512 + 400);
+		sni = NULL;
+		br_ssl_engine_set_protocol_names(eng, NULL, 0);
+		break;
+	}
+
+	br_ssl_engine_set_buffer(eng, c->iobuf, iobuf_len, 1);
+	return br_ssl_client_reset(&c->sc, sni, 0);
+}
+
+int
+fz_server_setup(fz_server *s, int flavor)
+{
+	static const uint16_t s_chapol[] = {
+		BR_TLS_ECDHE_RSA_WITH_CHACHA20_POLY1305_SHA256
+	};
+	static const uint16_t s_rsa_cbc[] = {
+		BR_TLS_RSA_WITH_AES_128_CBC_SHA
+	};
+	static const uint16_t s_ecdhe_cbc[] = {
+		BR_TLS_ECDHE_RSA_WITH_AES_128_CBC_SHA
+	};
+	static const uint16_t s_3des[] = {
+		BR_TLS_RSA_WITH_3DES_EDE_CBC_SHA
+	};
+	static const uint16_t s_ccm8[] = {
+		BR_TLS_ECDHE_ECDSA_WITH_AES_128_CCM_8
+	};
+	static const uint16_t s_ecdh[] = {
+		BR_TLS_ECDH_ECDSA_WITH_AES_128_CBC_SHA256
+	};
+	static const uint16_t s_gcm[] = {
+		BR_TLS_ECDHE_RSA_WITH_AES_256_GCM_SHA384
+	};
+	br_ssl_engine_context *eng;
+
+	switch (flavor) {
+	case 5: case 6: case 7:
+		br_ssl_server_init_full_ec(&s->sc, fz_ec_chain,
+			fz_ec_chain_len, BR_KEYTYPE_EC, fz_ec_key);
+		break;
+	default:
+		br_ssl_server_init_full_rsa(&s->sc, fz_rsa_chain,
+			fz_rsa_chain_len, fz_rsa_key);
+		break;
+	}
+	eng = &s->sc.eng;
+	fixed_rng(eng, server_seed);
+	br_ssl_engine_set_protocol_names(eng,
+		(const char **)server_alpn, 2);
+	br_ssl_session_cache_lru_init(&s->lru, s->lru_buf, sizeof s->lru_buf);
+	br_ssl_server_set_cache(&s->sc, &s->lru.vtable);
+
+	switch (flavor) {
+	case 1:
+		br_ssl_engine_set_suites(eng, s_chapol, 1);
+		break;
+	case 2:
+		br_ssl_engine_set_suites(eng, s_rsa_cbc, 1);
+		break;
+	case 3:
+		br_ssl_engine_set_versions(eng, BR_TLS10, BR_TLS10);
+		br_ssl_engine_set_suites(eng, s_ecdhe_cbc, 1);
+		break;
+	case 4:
+		br_ssl_engine_set_versions(eng, BR_TLS11, BR_TLS11);
+		br_ssl_engine_set_suites(eng, s_3des, 1);
+		break;
+	case 6:
+		br_ssl_engine_set_suites(eng, s_ccm8, 1);
+		break;
+	case 7:
+		br_ssl_engine_set_suites(eng, s_ecdh, 1);
+		break;
+	case 8:
+		/* Request a client certificate; tolerate its absence. */
+		br_ssl_server_set_trust_anchor_names_alt(&s->sc,
+			fz_tas, FZ_TAS_NUM);
+		br_ssl_engine_add_flags(eng, BR_OPT_TOLERATE_NO_CLIENT_AUTH);
+		break;
+	case 9:
+		br_ssl_engine_set_suites(eng, s_gcm, 1);
+		break;
+	}
+
+	br_ssl_engine_set_buffer(eng, s->iobuf, sizeof s->iobuf, 1);
+	return br_ssl_server_reset(&s->sc);
+}
+
+void
+fz_run_engine(br_ssl_engine_context *eng, const uint8_t *data, size_t len)
+{
+	static const char req[] = "GET / HTTP/1.0\r\n\r\n";
+	size_t off;
+	int sent_app, iter;
+
+	off = 0;
+	sent_app = 0;
+	for (iter = 0; iter < 100000; iter ++) {
+		unsigned st;
+		unsigned char *buf;
+		size_t blen;
+
+		st = br_ssl_engine_current_state(eng);
+		if (st == BR_SSL_CLOSED) {
+			return;
+		}
+		if (st & BR_SSL_SENDREC) {
+			br_ssl_engine_sendrec_buf(eng, &blen);
+			br_ssl_engine_sendrec_ack(eng, blen);
+			continue;
+		}
+		if (st & BR_SSL_RECVAPP) {
+			br_ssl_engine_recvapp_buf(eng, &blen);
+			br_ssl_engine_recvapp_ack(eng, blen);
+			continue;
+		}
+		if ((st & BR_SSL_SENDAPP) && !sent_app) {
+			buf = br_ssl_engine_sendapp_buf(eng, &blen);
+			if (blen > sizeof req - 1) {
+				blen = sizeof req - 1;
+			}
+			memcpy(buf, req, blen);
+			br_ssl_engine_sendapp_ack(eng, blen);
+			br_ssl_engine_flush(eng, 0);
+			sent_app = 1;
+			continue;
+		}
+		if (st & BR_SSL_RECVREC) {
+			if (off == len) {
+				/* Input exhausted: exercise the close path. */
+				br_ssl_engine_close(eng);
+				br_ssl_engine_sendrec_buf(eng, &blen);
+				br_ssl_engine_sendrec_ack(eng, blen);
+				return;
+			}
+			buf = br_ssl_engine_recvrec_buf(eng, &blen);
+			if (blen > len - off) {
+				blen = len - off;
+			}
+			memcpy(buf, data + off, blen);
+			off += blen;
+			br_ssl_engine_recvrec_ack(eng, blen);
+			continue;
+		}
+		return;
+	}
+}
