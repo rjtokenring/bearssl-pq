@@ -804,6 +804,67 @@ extern const br_sslrec_out_ccm_class br_sslrec_out_ccm_vtable;
 
 /* ===================================================================== */
 
+/*
+ * TLS 1.3 record protection (RFC 8446, section 5.2).
+ *
+ * The TLS 1.3 record engines reuse the class types of the matching
+ * TLS 1.2 engines, with these differences:
+ *
+ *  - the `iv` parameter of `init()` is the full 12-byte static IV
+ *    (`client/server_write_iv`); the per-record nonce is that IV XORed
+ *    with the 64-bit sequence number;
+ *
+ *  - the additional data is the 5-byte outer record header
+ *    (opaque_type = 23, legacy_record_version, length);
+ *
+ *  - on encryption, `record_type` is the real content type: it is
+ *    appended to the plaintext (no padding is added) and the outer
+ *    record type is application_data (23). `max_plaintext()` reserves
+ *    the byte for it;
+ *
+ *  - on decryption, the outer record type must be 23. The returned
+ *    plaintext has the padding zeros removed and **keeps the inner
+ *    content type as its last byte**: the caller pops it. A record with
+ *    no non-zero byte, or whose content exceeds 2^14 bytes, is rejected.
+ */
+
+/**
+ * \brief Context structure for processing TLS 1.3 records with GCM.
+ *
+ * The first field points to the vtable. The other fields are opaque
+ * and shall not be accessed directly.
+ */
+typedef struct {
+	/** \brief Pointer to vtable. */
+	union {
+		const void *gen;
+		const br_sslrec_in_gcm_class *in;
+		const br_sslrec_out_gcm_class *out;
+	} vtable;
+#ifndef BR_DOXYGEN_IGNORE
+	uint64_t seq;
+	union {
+		const br_block_ctr_class *vtable;
+		br_aes_gen_ctr_keys aes;
+	} bc;
+	br_ghash gh;
+	unsigned char iv[12];
+	unsigned char h[16];
+#endif
+} br_sslrec_gcm13_context;
+
+/**
+ * \brief Static, constant vtable for TLS 1.3 record decryption with GCM.
+ */
+extern const br_sslrec_in_gcm_class br_sslrec_in_gcm13_vtable;
+
+/**
+ * \brief Static, constant vtable for TLS 1.3 record encryption with GCM.
+ */
+extern const br_sslrec_out_gcm_class br_sslrec_out_gcm13_vtable;
+
+/* ===================================================================== */
+
 /**
  * \brief Type for session parameters, to be saved for session resumption.
  */
@@ -918,6 +979,7 @@ typedef struct {
 		br_sslrec_gcm_context gcm;
 		br_sslrec_chapol_context chapol;
 		br_sslrec_ccm_context ccm;
+		br_sslrec_gcm13_context gcm13;
 	} in;
 	union {
 		const br_sslrec_out_class *vtable;
@@ -926,6 +988,7 @@ typedef struct {
 		br_sslrec_gcm_context gcm;
 		br_sslrec_chapol_context chapol;
 		br_sslrec_ccm_context ccm;
+		br_sslrec_gcm13_context gcm13;
 	} out;
 
 	/*

@@ -9534,6 +9534,195 @@ test_TLS13_keysched(void)
 	fflush(stdout);
 }
 
+/* Record engine context, as a pointer to its generic vtable field. */
+#define OC(ctx)   ((const br_sslrec_out_class **)(void *)&(ctx).vtable)
+#define IC(ctx)   ((const br_sslrec_in_class **)(void *)&(ctx).vtable)
+
+/*
+ * Encrypt 'pld' as a TLS 1.3 record of type 'type' with the engine 'oc'
+ * and compare with 'rec'; then decrypt 'rec' with 'ic' and check the
+ * content and inner type. Both engines advance their sequence number.
+ */
+static void
+tls13_check_record(const char *banner,
+	const br_sslrec_out_class **oc, const br_sslrec_in_class **ic,
+	int type, const unsigned char *pld, size_t pld_len,
+	const unsigned char *rec, size_t rec_len)
+{
+	unsigned char buf[1024];
+	unsigned char *r;
+	size_t start, end, len;
+
+	if (pld_len + 22 > sizeof buf || rec_len > sizeof buf) {
+		fprintf(stderr, "%s: buffer too small\n", banner);
+		exit(EXIT_FAILURE);
+	}
+
+	start = 5;
+	end = sizeof buf;
+	(*oc)->max_plaintext(oc, &start, &end);
+	if (start != 5 || end != sizeof buf - 17) {
+		fprintf(stderr, "%s: wrong max_plaintext (%lu, %lu)\n",
+			banner, (unsigned long)start, (unsigned long)end);
+		exit(EXIT_FAILURE);
+	}
+	memcpy(buf + 5, pld, pld_len);
+	len = pld_len;
+	r = (*oc)->encrypt(oc, type, 0x0303, buf + 5, &len);
+	if (r != buf || len != rec_len) {
+		fprintf(stderr, "%s: wrong encrypted length %lu (exp. %lu)\n",
+			banner, (unsigned long)len, (unsigned long)rec_len);
+		exit(EXIT_FAILURE);
+	}
+	check_equals(banner, r, rec, rec_len);
+
+	memcpy(buf, rec, rec_len);
+	if (!(*ic)->check_length(ic, rec_len - 5)) {
+		fprintf(stderr, "%s: length rejected\n", banner);
+		exit(EXIT_FAILURE);
+	}
+	len = rec_len - 5;
+	r = (*ic)->decrypt(ic, 23, 0x0303, buf + 5, &len);
+	if (r == NULL || len != pld_len + 1 || r[pld_len] != type) {
+		fprintf(stderr, "%s: decryption failed\n", banner);
+		exit(EXIT_FAILURE);
+	}
+	check_equals(banner, r, pld, pld_len);
+}
+
+/*
+ * Initialise a pair of TLS 1.3 GCM engines (output, input) with the
+ * same key and IV.
+ */
+static void
+tls13_gcm_pair(br_sslrec_gcm13_context *out, br_sslrec_gcm13_context *in,
+	const unsigned char *key, size_t key_len, const unsigned char *iv)
+{
+	br_sslrec_out_gcm13_vtable.init(&out->vtable.out,
+		&br_aes_ct_ctr_vtable, key, key_len, &br_ghash_ctmul, iv);
+	br_sslrec_in_gcm13_vtable.init(&in->vtable.in,
+		&br_aes_ct_ctr_vtable, key, key_len, &br_ghash_ctmul, iv);
+}
+
+/*
+ * TLS 1.3 record protection with AES-GCM: the seven protected records of
+ * RFC 8448, encrypted and decrypted with the keys and IVs of the trace.
+ */
+static void
+test_TLS13_RFC8448_records(void)
+{
+	br_sslrec_gcm13_context out, in;
+
+	printf("Test TLS 1.3 RFC 8448 records: ");
+	fflush(stdout);
+
+	/* Server encrypted flight: EE, Certificate, CV, Finished. */
+	tls13_gcm_pair(&out, &in, TR(s_hs_key), rfc8448_s_hs_iv);
+	tls13_check_record("TLS13 server hs record", OC(out), IC(in),
+		22, TR(pld_server_hs), TR(rec_server_hs));
+
+	/* Client Finished, under the client handshake keys. */
+	tls13_gcm_pair(&out, &in, TR(c_hs_key), rfc8448_c_hs_iv);
+	tls13_check_record("TLS13 client Finished record", OC(out), IC(in),
+		22, TR(pld_client_finished), TR(rec_client_finished));
+
+	/* Server application keys: NewSessionTicket, data, alert. */
+	tls13_gcm_pair(&out, &in, TR(s_ap_key), rfc8448_s_ap_iv);
+	tls13_check_record("TLS13 server NST record", OC(out), IC(in),
+		22, TR(pld_server_nst), TR(rec_server_nst));
+	tls13_check_record("TLS13 server app record", OC(out), IC(in),
+		23, TR(pld_server_app), TR(rec_server_app));
+	tls13_check_record("TLS13 server alert record", OC(out), IC(in),
+		21, TR(pld_server_alert), TR(rec_server_alert));
+
+	/* Client application keys: data, alert. */
+	tls13_gcm_pair(&out, &in, TR(c_ap_key), rfc8448_c_ap_iv);
+	tls13_check_record("TLS13 client app record", OC(out), IC(in),
+		23, TR(pld_client_app), TR(rec_client_app));
+	tls13_check_record("TLS13 client alert record", OC(out), IC(in),
+		21, TR(pld_client_alert), TR(rec_client_alert));
+
+	printf("done.\n");
+	fflush(stdout);
+}
+
+/*
+ * Negative and boundary cases of a TLS 1.3 record engine. 'oc'/'ic' and
+ * 'oc2'/'ic2' are two fresh pairs of engines with the same key and IV.
+ */
+static void
+tls13_record_edge_cases(const char *name,
+	const br_sslrec_out_class **oc, const br_sslrec_in_class **ic,
+	const br_sslrec_out_class **oc2, const br_sslrec_in_class **ic2)
+{
+	unsigned char buf[64];
+	unsigned char *r;
+	size_t len, u;
+
+	/*
+	 * Tampered tag (0), different record version in the additional
+	 * data (1), wrong outer record type (2).
+	 */
+	for (u = 0; u < 3; u ++) {
+		memset(buf + 5, 0x41, 10);
+		len = 10;
+		r = (*oc)->encrypt(oc, 23, 0x0303, buf + 5, &len);
+		if (u == 0) {
+			r[len - 1] ^= 0x01;
+		}
+		len -= 5;
+		r = (*ic)->decrypt(ic, u == 2 ? 22 : 23,
+			u == 1 ? 0x0302 : 0x0303, buf + 5, &len);
+		if (r != NULL) {
+			fprintf(stderr, "%s: bad record %u accepted\n",
+				name, (unsigned)u);
+			exit(EXIT_FAILURE);
+		}
+	}
+
+	/*
+	 * An inner plaintext made only of zeros (no content type) must be
+	 * rejected: encrypt with content type 0 and no content. The first
+	 * pair is out of sync after the failures above: use the second.
+	 */
+	len = 0;
+	(*oc2)->encrypt(oc2, 0, 0x0303, buf + 5, &len);
+	len -= 5;
+	if ((*ic2)->decrypt(ic2, 23, 0x0303, buf + 5, &len) != NULL) {
+		fprintf(stderr, "%s: all-zero inner plaintext accepted\n",
+			name);
+		exit(EXIT_FAILURE);
+	}
+
+	/* Length limits. */
+	if ((*ic)->check_length(ic, 16) || !(*ic)->check_length(ic, 17)
+		|| !(*ic)->check_length(ic, 16384 + 256)
+		|| (*ic)->check_length(ic, 16384 + 257))
+	{
+		fprintf(stderr, "%s: wrong length limits\n", name);
+		exit(EXIT_FAILURE);
+	}
+}
+
+static const unsigned char tls13_test_key[32] = { 1, 2, 3, 4, 5, 6, 7, 8 };
+static const unsigned char tls13_test_iv[12] = { 9, 10, 11, 12 };
+
+static void
+test_TLS13_records_gcm(void)
+{
+	br_sslrec_gcm13_context o1, i1, o2, i2;
+
+	printf("Test TLS 1.3 GCM records: ");
+	fflush(stdout);
+
+	tls13_gcm_pair(&o1, &i1, tls13_test_key, 16, tls13_test_iv);
+	tls13_gcm_pair(&o2, &i2, tls13_test_key, 16, tls13_test_iv);
+	tls13_record_edge_cases("GCM13", OC(o1), IC(i1), OC(o2), IC(i2));
+
+	printf("done.\n");
+	fflush(stdout);
+}
+
 #define STU(x)   { &test_ ## x, #x }
 
 static const struct {
@@ -9552,6 +9741,8 @@ static const struct {
 	STU(HKDF),
 	STU(SHAKE),
 	STU(TLS13_keysched),
+	STU(TLS13_RFC8448_records),
+	STU(TLS13_records_gcm),
 	STU(HMAC_DRBG),
 	STU(AESCTR_DRBG),
 	STU(PRF),

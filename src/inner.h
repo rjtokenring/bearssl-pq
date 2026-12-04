@@ -2410,6 +2410,54 @@ void br_tls13_derive_secret_empty(const br_hash_class *dig,
 void br_tls13_finished(const br_hash_class *dig, const void *base_key,
 	const void *transcript_hash, void *out);
 
+/*
+ * TLS 1.3 record helpers, shared by the record engines.
+ *
+ * br_tls13_rec_header() writes the 5-byte outer header of a protected
+ * record (also its additional data): type 23, 'version', 'len'.
+ *
+ * br_tls13_rec_nonce() computes the per-record nonce: the 12-byte
+ * static IV XORed with the big-endian sequence number.
+ *
+ * br_tls13_rec_unpad() takes a decrypted TLSInnerPlaintext and returns
+ * its length without the padding zeros, the inner content type being
+ * the last byte; it returns 0 if the record is invalid (no non-zero
+ * byte, or content longer than 2^14 bytes). Not constant-time: it
+ * leaks the padding length, as allowed by RFC 8446, section 5.4.
+ */
+static inline void
+br_tls13_rec_header(unsigned char *hdr, unsigned version, size_t len)
+{
+	hdr[0] = 23;
+	br_enc16be(hdr + 1, version);
+	br_enc16be(hdr + 3, (unsigned)len);
+}
+
+static inline void
+br_tls13_rec_nonce(unsigned char *nonce, const unsigned char *iv,
+	uint64_t seq)
+{
+	int u;
+
+	memcpy(nonce, iv, 12);
+	for (u = 0; u < 8; u ++) {
+		nonce[11 - u] ^= (unsigned char)seq;
+		seq >>= 8;
+	}
+}
+
+static inline size_t
+br_tls13_rec_unpad(const unsigned char *buf, size_t len)
+{
+	while (len > 0 && buf[len - 1] == 0) {
+		len --;
+	}
+	if (len == 0 || len > 16385) {
+		return 0;
+	}
+	return len;
+}
+
 /* ==================================================================== */
 
 /*
