@@ -863,6 +863,18 @@ extern const br_sslrec_in_gcm_class br_sslrec_in_gcm13_vtable;
  */
 extern const br_sslrec_out_gcm_class br_sslrec_out_gcm13_vtable;
 
+/**
+ * \brief Static, constant vtable for TLS 1.3 record decryption with
+ * ChaCha20+Poly1305 (context: `br_sslrec_chapol_context`).
+ */
+extern const br_sslrec_in_chapol_class br_sslrec_in_chapol13_vtable;
+
+/**
+ * \brief Static, constant vtable for TLS 1.3 record encryption with
+ * ChaCha20+Poly1305 (context: `br_sslrec_chapol_context`).
+ */
+extern const br_sslrec_out_chapol_class br_sslrec_out_chapol13_vtable;
+
 /* ===================================================================== */
 
 /**

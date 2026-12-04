@@ -9723,6 +9723,88 @@ test_TLS13_records_gcm(void)
 	fflush(stdout);
 }
 
+/*
+ * Initialise a pair of TLS 1.3 ChaCha20+Poly1305 engines (output,
+ * input) with the same key and IV.
+ */
+static void
+tls13_chapol_pair(br_sslrec_chapol_context *out,
+	br_sslrec_chapol_context *in,
+	const unsigned char *key, const unsigned char *iv)
+{
+	br_sslrec_out_chapol13_vtable.init(&out->vtable.out,
+		&br_chacha20_ct_run, &br_poly1305_ctmul_run, key, iv);
+	br_sslrec_in_chapol13_vtable.init(&in->vtable.in,
+		&br_chacha20_ct_run, &br_poly1305_ctmul_run, key, iv);
+}
+
+/*
+ * TLS 1.3 record protection with ChaCha20+Poly1305. RFC 8448 has no
+ * ChaCha20 trace: the exact encoding is covered by interoperability
+ * tests; here, edge cases and a round trip over many sizes up to the
+ * maximum plaintext, with the inner type preserved.
+ */
+static void
+test_TLS13_records_chapol(void)
+{
+	br_sslrec_chapol_context o1, i1, o2, i2;
+	unsigned char buf[16384 + 256 + 5];
+	unsigned char *r;
+	size_t len, u, start, end;
+
+	printf("Test TLS 1.3 ChaCha20 records: ");
+	fflush(stdout);
+
+	tls13_chapol_pair(&o1, &i1, tls13_test_key, tls13_test_iv);
+	tls13_chapol_pair(&o2, &i2, tls13_test_key, tls13_test_iv);
+	tls13_record_edge_cases("ChaPol13", OC(o1), IC(i1), OC(o2), IC(i2));
+
+	tls13_chapol_pair(&o1, &i1, tls13_test_key, tls13_test_iv);
+	start = 5;
+	end = sizeof buf;
+	(*OC(o1))->max_plaintext(OC(o1), &start, &end);
+	if (end - start != 16384) {
+		fprintf(stderr, "ChaPol13: max plaintext %lu\n",
+			(unsigned long)(end - start));
+		exit(EXIT_FAILURE);
+	}
+	for (u = 0; u <= 16384; u += (u < 64) ? 1 : 4093) {
+		size_t v;
+		int type;
+
+		type = (u & 1) ? 23 : 22;
+		for (v = 0; v < u; v ++) {
+			buf[5 + v] = (unsigned char)(v * 7 + u);
+		}
+		len = u;
+		r = (*OC(o1))->encrypt(OC(o1), type, 0x0303, buf + 5, &len);
+		if (r != buf || len != u + 22 || buf[0] != 23
+			|| buf[1] != 3 || buf[2] != 3
+			|| (size_t)((buf[3] << 8) | buf[4]) != u + 17)
+		{
+			fprintf(stderr, "ChaPol13: bad record header (%lu)\n",
+				(unsigned long)u);
+			exit(EXIT_FAILURE);
+		}
+		len -= 5;
+		r = (*IC(i1))->decrypt(IC(i1), 23, 0x0303, buf + 5, &len);
+		if (r == NULL || len != u + 1 || r[u] != type) {
+			fprintf(stderr, "ChaPol13: round trip failed (%lu)\n",
+				(unsigned long)u);
+			exit(EXIT_FAILURE);
+		}
+		for (v = 0; v < u; v ++) {
+			if (r[v] != (unsigned char)(v * 7 + u)) {
+				fprintf(stderr, "ChaPol13: wrong plaintext\n");
+				exit(EXIT_FAILURE);
+			}
+		}
+	}
+
+	printf("done.\n");
+	fflush(stdout);
+}
+
 #define STU(x)   { &test_ ## x, #x }
 
 static const struct {
@@ -9743,6 +9825,7 @@ static const struct {
 	STU(TLS13_keysched),
 	STU(TLS13_RFC8448_records),
 	STU(TLS13_records_gcm),
+	STU(TLS13_records_chapol),
 	STU(HMAC_DRBG),
 	STU(AESCTR_DRBG),
 	STU(PRF),
