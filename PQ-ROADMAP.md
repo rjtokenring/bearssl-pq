@@ -94,7 +94,9 @@ validation).
   net8.0 rolling forward). `tools/t0comp/regen.sh` regenerates the C files
   from the `.t0` sources; `--check` verifies the committed ones are up to
   date. Regeneration is byte-identical to upstream.
-- [ ] CI: build + tests + `regen.sh --check` on Linux and macOS.
+- [ ] CI: build + tests + `regen.sh --check` on Linux and macOS. Done:
+  `.github/workflows/mqtt.yml` (build, then `test/mqtt/mqtt.sh` against
+  public MQTT brokers; also daily).
 - [ ] Cross-builds for the targets above: `arm-none-eabi-gcc` (Cortex-M0+,
   M33), `xtensa-esp32-elf` / `riscv32-esp-elf`. First target running:
   Arduino UNO Q MCU through Zephyr (`test/mcu/unoq/run.sh`).
@@ -285,6 +287,16 @@ keeping the removal.
   selected group is not visible). Mutants caught: shared secrets in the
   wrong order, ciphertext pieces written at the same offset (only the
   fragmented cases).
+- [x] Real MQTT brokers (`test/mqtt/mqtt.sh`, MQTT 3.1.1 over TLS:
+  connect, subscribe, publish, the message comes back; the client
+  reports the group, `br_ssl_engine_get_tls13_group()`). 2026-12-18:
+  test.mosquitto.org (OpenSSL) and shiftr.io select X25519MLKEM768;
+  EMQX (Erlang/OTP) TLS 1.3 with X25519 (it supports the hybrid, but
+  prefers X25519 when both key shares are sent); HiveMQ TLS 1.2 only.
+  VerneMQ (Erlang/OTP as well): TLS 1.2 only by default
+  (`listener.ssl.tls_version`), no `supported_groups` setting; the
+  hybrid needs OTP 28.3 or later (2.2.x binaries are built with OTP 27),
+  and only OTP 29 prefers it over X25519.
 - [ ] BoringSSL directly; a server that sends a HelloRetryRequest with a
   cookie and no key share (the client then changes its key shares).
 - [x] The decapsulation key moved from the client context (+2400 B
