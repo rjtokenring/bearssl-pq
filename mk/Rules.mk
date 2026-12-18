@@ -72,6 +72,7 @@ OBJ = $(OBJSETTINGS) \
  $(OBJDIR)$Psha1$O \
  $(OBJDIR)$Psha2big$O \
  $(OBJDIR)$Psha2small$O \
+ $(OBJDIR)$Psha3$O \
  $(OBJDIR)$Pi15_add$O \
  $(OBJDIR)$Pi15_bitlen$O \
  $(OBJDIR)$Pi15_decmod$O \
@@ -130,6 +131,7 @@ OBJ = $(OBJSETTINGS) \
  $(OBJDIR)$Pi62_modpow2$O \
  $(OBJDIR)$Phkdf$O \
  $(OBJDIR)$Pshake$O \
+ $(OBJDIR)$Pmlkem768$O \
  $(OBJDIR)$Phmac$O \
  $(OBJDIR)$Phmac_ct$O \
  $(OBJDIR)$Paesctr_drbg$O \
@@ -324,9 +326,11 @@ OBJTESTSPEED = \
  $(OBJDIR)$Ptest_speed$O
 OBJTESTX509 = \
  $(OBJDIR)$Ptest_x509$O
-HEADERSPUB = inc$Pbearssl.h inc$Pbearssl_aead.h inc$Pbearssl_block.h inc$Pbearssl_ec.h inc$Pbearssl_hash.h inc$Pbearssl_hmac.h inc$Pbearssl_kdf.h inc$Pbearssl_pem.h inc$Pbearssl_prf.h inc$Pbearssl_rand.h inc$Pbearssl_rsa.h inc$Pbearssl_ssl.h inc$Pbearssl_x509.h
+HEADERSPUB = inc$Pbearssl.h inc$Pbearssl_aead.h inc$Pbearssl_block.h inc$Pbearssl_ec.h inc$Pbearssl_hash.h inc$Pbearssl_hmac.h inc$Pbearssl_kdf.h inc$Pbearssl_kem.h inc$Pbearssl_pem.h inc$Pbearssl_prf.h inc$Pbearssl_rand.h inc$Pbearssl_rsa.h inc$Pbearssl_ssl.h inc$Pbearssl_x509.h
 HEADERSPRIV = $(HEADERSPUB) src$Pconfig.h src$Pinner.h
 HEADERSTOOLS = $(HEADERSPUB) tools$Pbrssl.h
+TESTCRYPTODEPS = test$Pmlkem_vectors.h test$Ptls13_rfc8448.h
+MLKEMDEPS = src$Pkem$Pmlkem_config.h src$Pkem$Pmlkem_fips202.h src$Pkem$Pmlkem-native$Pmlkem_native.c src$Pkem$Pmlkem-native$Pmlkem_native.h src$Pkem$Pmlkem-native$Psrc$Pcapability.h src$Pkem$Pmlkem-native$Psrc$Pcbmc.h src$Pkem$Pmlkem-native$Psrc$Pcommon.h src$Pkem$Pmlkem-native$Psrc$Pcompress.c src$Pkem$Pmlkem-native$Psrc$Pcompress.h src$Pkem$Pmlkem-native$Psrc$Pcontext.h src$Pkem$Pmlkem-native$Psrc$Pdebug.c src$Pkem$Pmlkem-native$Psrc$Pdebug.h src$Pkem$Pmlkem-native$Psrc$Pindcpa.c src$Pkem$Pmlkem-native$Psrc$Pindcpa.h src$Pkem$Pmlkem-native$Psrc$Pkem.c src$Pkem$Pmlkem-native$Psrc$Pkem.h src$Pkem$Pmlkem-native$Psrc$Pparams.h src$Pkem$Pmlkem-native$Psrc$Ppoly.c src$Pkem$Pmlkem-native$Psrc$Ppoly.h src$Pkem$Pmlkem-native$Psrc$Ppoly_k.c src$Pkem$Pmlkem-native$Psrc$Ppoly_k.h src$Pkem$Pmlkem-native$Psrc$Prandombytes.h src$Pkem$Pmlkem-native$Psrc$Psampling.c src$Pkem$Pmlkem-native$Psrc$Psampling.h src$Pkem$Pmlkem-native$Psrc$Psymmetric.h src$Pkem$Pmlkem-native$Psrc$Psys.h src$Pkem$Pmlkem-native$Psrc$Pverify.c src$Pkem$Pmlkem-native$Psrc$Pverify.h src$Pkem$Pmlkem-native$Psrc$Pzetas.inc
 T0SRC = T0$PBlobWriter.cs T0$PCPU.cs T0$PCodeElement.cs T0$PCodeElementJump.cs T0$PCodeElementUInt.cs T0$PCodeElementUIntExpr.cs T0$PCodeElementUIntInt.cs T0$PCodeElementUIntUInt.cs T0$PConstData.cs T0$POpcode.cs T0$POpcodeCall.cs T0$POpcodeConst.cs T0$POpcodeGetLocal.cs T0$POpcodeJump.cs T0$POpcodeJumpIf.cs T0$POpcodeJumpIfNot.cs T0$POpcodeJumpUncond.cs T0$POpcodePutLocal.cs T0$POpcodeRet.cs T0$PSType.cs T0$PT0Comp.cs T0$PTPointerBase.cs T0$PTPointerBlob.cs T0$PTPointerExpr.cs T0$PTPointerNull.cs T0$PTPointerXT.cs T0$PTValue.cs T0$PWord.cs T0$PWordBuilder.cs T0$PWordData.cs T0$PWordInterpreted.cs T0$PWordNative.cs
 T0KERN =
 
@@ -588,6 +592,9 @@ $(OBJDIR)$Psha2big$O: src$Phash$Psha2big.c $(HEADERSPRIV) $(OBJSETTINGS)
 $(OBJDIR)$Psha2small$O: src$Phash$Psha2small.c $(HEADERSPRIV) $(OBJSETTINGS)
 	$(CC) $(CFLAGS) $(INCFLAGS) $(CCOUT)$(OBJDIR)$Psha2small$O src$Phash$Psha2small.c
 
+$(OBJDIR)$Psha3$O: src$Phash$Psha3.c $(HEADERSPRIV) $(OBJSETTINGS)
+	$(CC) $(CFLAGS) $(INCFLAGS) $(CCOUT)$(OBJDIR)$Psha3$O src$Phash$Psha3.c
+
 $(OBJDIR)$Pi15_add$O: src$Pint$Pi15_add.c $(HEADERSPRIV) $(OBJSETTINGS)
 	$(CC) $(CFLAGS) $(INCFLAGS) $(CCOUT)$(OBJDIR)$Pi15_add$O src$Pint$Pi15_add.c
 
@@ -761,6 +768,9 @@ $(OBJDIR)$Phkdf$O: src$Pkdf$Phkdf.c $(HEADERSPRIV) $(OBJSETTINGS)
 
 $(OBJDIR)$Pshake$O: src$Pkdf$Pshake.c $(HEADERSPRIV) $(OBJSETTINGS)
 	$(CC) $(CFLAGS) $(INCFLAGS) $(CCOUT)$(OBJDIR)$Pshake$O src$Pkdf$Pshake.c
+
+$(OBJDIR)$Pmlkem768$O: src$Pkem$Pmlkem768.c $(HEADERSPRIV) $(MLKEMDEPS) $(OBJSETTINGS)
+	$(CC) $(CFLAGS) $(INCFLAGS) $(CCOUT)$(OBJDIR)$Pmlkem768$O src$Pkem$Pmlkem768.c
 
 $(OBJDIR)$Phmac$O: src$Pmac$Phmac.c $(HEADERSPRIV) $(OBJSETTINGS)
 	$(CC) $(CFLAGS) $(INCFLAGS) $(CCOUT)$(OBJDIR)$Phmac$O src$Pmac$Phmac.c
@@ -1323,7 +1333,7 @@ $(OBJDIR)$Pverify$O: tools$Pverify.c $(HEADERSTOOLS) $(OBJSETTINGS)
 $(OBJDIR)$Pxmem$O: tools$Pxmem.c $(HEADERSTOOLS) $(OBJSETTINGS)
 	$(CC) $(CFLAGS) $(INCFLAGS) $(CCOUT)$(OBJDIR)$Pxmem$O tools$Pxmem.c
 
-$(OBJDIR)$Ptest_crypto$O: test$Ptest_crypto.c $(HEADERSPRIV) $(OBJSETTINGS)
+$(OBJDIR)$Ptest_crypto$O: test$Ptest_crypto.c $(HEADERSPRIV) $(TESTCRYPTODEPS) $(OBJSETTINGS)
 	$(CC) $(CFLAGS) $(INCFLAGS) $(CCOUT)$(OBJDIR)$Ptest_crypto$O test$Ptest_crypto.c
 
 $(OBJDIR)$Ptest_speed$O: test$Ptest_speed.c $(HEADERSPRIV) $(OBJSETTINGS)

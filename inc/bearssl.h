@@ -46,6 +46,7 @@
  * | bearssl_aead.h  | AEAD algorithms (combined encryption + MAC)       |
  * | bearssl_rsa.h   | RSA encryption and signatures                     |
  * | bearssl_ec.h    | Elliptic curves support (including ECDSA)         |
+ * | bearssl_kem.h   | Key encapsulation (ML-KEM)                        |
  * | bearssl_ssl.h   | SSL/TLS engine interface                          |
  * | bearssl_x509.h  | X.509 certificate decoding and validation         |
  * | bearssl_pem.h   | Base64/PEM decoding support functions             |
@@ -133,6 +134,7 @@
 #include "bearssl_aead.h"
 #include "bearssl_rsa.h"
 #include "bearssl_ec.h"
+#include "bearssl_kem.h"
 #include "bearssl_ssl.h"
 #include "bearssl_x509.h"
 #include "bearssl_pem.h"

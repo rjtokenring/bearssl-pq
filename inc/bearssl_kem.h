@@ -1,0 +1,137 @@
+/*
+ * Copyright (c) 2026 bearssl-pq contributors
+ *
+ * Permission is hereby granted, free of charge, to any person obtaining
+ * a copy of this software and associated documentation files (the
+ * "Software"), to deal in the Software without restriction, including
+ * without limitation the rights to use, copy, modify, merge, publish,
+ * distribute, sublicense, and/or sell copies of the Software, and to
+ * permit persons to whom the Software is furnished to do so, subject to
+ * the following conditions:
+ *
+ * The above copyright notice and this permission notice shall be
+ * included in all copies or substantial portions of the Software.
+ *
+ * THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND,
+ * EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF
+ * MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND
+ * NONINFRINGEMENT. IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT HOLDERS
+ * BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN
+ * ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN
+ * CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+ * SOFTWARE.
+ */
+
+#ifndef BR_BEARSSL_KEM_H__
+#define BR_BEARSSL_KEM_H__
+
+#include <stddef.h>
+#include <stdint.h>
+
+#ifdef __cplusplus
+extern "C" {
+#endif
+
+/** \file bearssl_kem.h
+ *
+ * # Key Encapsulation Mechanisms
+ *
+ * ## ML-KEM-768
+ *
+ * ML-KEM is the module-lattice-based key encapsulation mechanism of
+ * [FIPS 203](https://csrc.nist.gov/pubs/fips/203/final). ML-KEM-768 is
+ * the parameter set used by the hybrid TLS 1.3 key exchange
+ * X25519MLKEM768. The implementation is
+ * [mlkem-native](https://github.com/pq-code-package/mlkem-native),
+ * portable C backend, with BearSSL's SHA-3 and SHAKE.
+ *
+ * The functions are deterministic: the caller provides the random
+ * values, which must come from a cryptographically secure source (for
+ * instance `br_hmac_drbg_generate()`) and must be kept secret:
+ *
+ *  - `br_mlkem768_keygen()`: compute the encapsulation key `ek` and the
+ *    decapsulation key `dk` from a 64-byte seed `d || z`
+ *    (ML-KEM.KeyGen_internal). The seed alone is enough to compute
+ *    both keys again.
+ *
+ *  - `br_mlkem768_encaps()`: compute a ciphertext and a 32-byte shared
+ *    secret from an encapsulation key and 32 random bytes `m`
+ *    (ML-KEM.Encaps_internal). The encapsulation key is checked first
+ *    (FIPS 203, section 7.2).
+ *
+ *  - `br_mlkem768_decaps()`: compute the shared secret from a
+ *    ciphertext and the decapsulation key (ML-KEM.Decaps). An invalid
+ *    ciphertext is not reported: it yields an unrelated, pseudorandom
+ *    shared secret ("implicit rejection"), and the key exchange then
+ *    fails at a later step.
+ *
+ * No dynamic allocation is performed; all temporary values are on the
+ * stack and are cleared before returning.
+ */
+
+/** \brief ML-KEM-768 key generation seed size (`d || z`, in bytes). */
+#define BR_MLKEM768_SEED_SIZE   64
+
+/** \brief ML-KEM-768 encapsulation key size (in bytes). */
+#define BR_MLKEM768_EK_SIZE     1184
+
+/** \brief ML-KEM-768 decapsulation key size (in bytes). */
+#define BR_MLKEM768_DK_SIZE     2400
+
+/** \brief ML-KEM-768 ciphertext size (in bytes). */
+#define BR_MLKEM768_CT_SIZE     1088
+
+/** \brief ML-KEM-768 encapsulation randomness size (`m`, in bytes). */
+#define BR_MLKEM768_RAND_SIZE   32
+
+/** \brief ML-KEM-768 shared secret size (in bytes). */
+#define BR_MLKEM768_SS_SIZE     32
+
+/**
+ * \brief ML-KEM-768 key pair generation from a seed.
+ *
+ * \param ek     destination for the encapsulation key
+ *               (`BR_MLKEM768_EK_SIZE` bytes).
+ * \param dk     destination for the decapsulation key
+ *               (`BR_MLKEM768_DK_SIZE` bytes).
+ * \param seed   random seed `d || z` (`BR_MLKEM768_SEED_SIZE` bytes).
+ * \return  1 on success, 0 on error (both keys are then cleared).
+ */
+uint32_t br_mlkem768_keygen(void *ek, void *dk, const void *seed);
+
+/**
+ * \brief ML-KEM-768 encapsulation.
+ *
+ * \param ct    destination for the ciphertext (`BR_MLKEM768_CT_SIZE`
+ *              bytes).
+ * \param ss    destination for the shared secret (`BR_MLKEM768_SS_SIZE`
+ *              bytes).
+ * \param ek    encapsulation key (`BR_MLKEM768_EK_SIZE` bytes).
+ * \param rnd   random bytes `m` (`BR_MLKEM768_RAND_SIZE` bytes).
+ * \return  1 on success, 0 if the encapsulation key is invalid (`ct` and
+ *          `ss` are then not written).
+ */
+uint32_t br_mlkem768_encaps(void *ct, void *ss,
+	const void *ek, const void *rnd);
+
+/**
+ * \brief ML-KEM-768 decapsulation.
+ *
+ * An invalid ciphertext is not an error: the shared secret is then a
+ * pseudorandom value derived from the ciphertext and the secret value
+ * `z` of the key.
+ *
+ * \param ss   destination for the shared secret (`BR_MLKEM768_SS_SIZE`
+ *             bytes).
+ * \param ct   ciphertext (`BR_MLKEM768_CT_SIZE` bytes).
+ * \param dk   decapsulation key (`BR_MLKEM768_DK_SIZE` bytes).
+ * \return  1 on success, 0 if the decapsulation key is invalid (its
+ *          hash check fails; `ss` is then not written).
+ */
+uint32_t br_mlkem768_decaps(void *ss, const void *ct, const void *dk);
+
+#ifdef __cplusplus
+}
+#endif
+
+#endif

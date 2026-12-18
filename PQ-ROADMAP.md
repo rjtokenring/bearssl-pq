@@ -96,7 +96,8 @@ validation).
   date. Regeneration is byte-identical to upstream.
 - [ ] CI: build + tests + `regen.sh --check` on Linux and macOS.
 - [ ] Cross-builds for the targets above: `arm-none-eabi-gcc` (Cortex-M0+,
-  M33), `xtensa-esp32-elf` / `riscv32-esp-elf`.
+  M33), `xtensa-esp32-elf` / `riscv32-esp-elf`. First target running:
+  Arduino UNO Q MCU through Zephyr (`test/mcu/unoq/run.sh`).
 - [ ] Footprint report: flash and RAM of a minimal TLS client sample, per
   target, tracked per commit. **Measure the baseline before phase 2**, so
   that every removal is backed by numbers.
@@ -148,19 +149,55 @@ Conflicts with future upstream fixes in removed code are resolved by
 keeping the removal.
 
 ### 3. Primitives
-- **SHA3-256 / SHA3-512**: reuse the Keccak core in `src/kdf/shake.c`
-  (only the domain-separation byte differs: `0x06` vs SHAKE's `0x1F`).
-- **ML-KEM-768** (FIPS 203): import from
-  [mlkem-native](https://github.com/pq-code-package/mlkem-native),
-  wired to BearSSL's Keccak instead of its own FIPS 202 backend.
-  Expose a `br_mlkem768_*` API in BearSSL style (no malloc, context struct).
-- RAM strategy for the client: keep only the 64-byte seed (`d || z`) between
-  ClientHello and ServerHello and re-derive the decapsulation key at
-  decaps time (trades CPU for ~2.4 KB of RAM). Make it a compile-time option.
-- Known-answer tests from the NIST / mlkem-native vectors in `testcrypto`.
-- Measure stack usage and cycles on RP2040 and on a Cortex-M33 (reference
-  implementation is ~14 KB of stack for ML-KEM-768 decaps; target well
-  below that).
+- [x] **SHA3-224/256/384/512** (`src/hash/sha3.c`, API in `bearssl_kdf.h`
+  next to SHAKE): the Keccak sponge of `src/kdf/shake.c` with the SHA-3
+  domain byte (`br_shake_pad()`). Not a `br_hash_class` (the rate is not a
+  power of two). Tests: `testcrypto SHA3`, FIPS 202 "abc" examples and
+  lengths around one and two blocks, checked against Python's hashlib.
+- [x] **ML-KEM-768** (FIPS 203 final): mlkem-native v2.1.0 imported
+  unmodified in `src/kem/mlkem-native/` (`tools/mlkem/import.sh`),
+  portable C backend, compiled as one unit by `src/kem/mlkem768.c` with
+  every upstream symbol static; configuration in `src/kem/mlkem_config.h`,
+  FIPS 202 from BearSSL (`src/kem/mlkem_fips202.h`, serial Keccak, no 4-way
+  state). API `br_mlkem768_keygen/encaps/decaps()` in `bearssl_kem.h`,
+  deterministic (the caller provides `d || z` and `m`), no allocation.
+- [x] Tests (`testcrypto MLKEM768`): 10 000 accumulated vectors
+  (procedure and hash of Go's `crypto/mlkem` TestAccumulated); key
+  generation against OpenSSL 3.5+; C2SP/CCTV "unlucky" (Encaps/Decaps)
+  and "strcmp" vectors; modulus check of `ek`, hash check of `dk`,
+  implicit rejection value. Vectors: `tools/mlkem/vectors.py` →
+  `test/mlkem_vectors.h`. The CCTV accumulated hashes and intermediate
+  values predate FIPS 203 final (K-PKE.KeyGen uses G(d), not G(d || k)):
+  they do not apply to key generation.
+- [x] On target, Arduino UNO Q MCU (STM32U585, Cortex-M33 160 MHz, Zephyr,
+  arduino:zephyr 1.1.1, sketch linked as LLEXT, GCC 14.3
+  `-Os`): `test/mcu/unoq/run.sh` compiles and flashes a test
+  sketch from the board and reads its report. All checks pass (SHA-3,
+  fixed vectors, 100 accumulated vectors). Measured 2026-12-18, n=100:
+
+  | ML-KEM-768 | cycles p50 | p95 | time p50 | stack (measured) |
+  |---|---|---|---|---|
+  | keygen | 1.43 M | 1.45 M | 8.9 ms | 12.0 KB |
+  | encaps | 1.63 M | 1.65 M | 10.2 ms | 15.2 KB |
+  | decaps | 1.98 M | 2.00 M | 12.4 ms | 20.0 KB |
+
+  Code size (clang 23 `-Os`, objects): ML-KEM 5.3 KB (Cortex-M0+) /
+  5.2 KB (M33), BearSSL Keccak 4.9 KB. Static stack estimate on Cortex-M0+
+  (clang): decaps 20.1 KB, encaps 17.9 KB, keygen 12.1 KB.
+- [ ] RP2040 (Cortex-M0+) on hardware: cycles and stack.
+- [ ] Stack reduction: decaps needs ~20 KB (measured), above the ~14 KB
+  of the reference implementation. Not measured, from the clang frame
+  sizes: the largest frames are K-PKE.Encrypt (13.2 KB, with the full
+  matrix A of 4.6 KB) and decaps itself (5 KB, which seems to hold the
+  inlined K-PKE.Decrypt buffers during the re-encryption). Options, gain
+  to be measured: mlkem-native's `MLK_CONFIG_CUSTOM_ALLOC_FREE` with a
+  caller-provided workspace (would free the Decrypt buffers before
+  Encrypt), or upstream work on generating A row by row.
+- [ ] RAM strategy for the client (phase 5): keep only the 64-byte seed
+  (`d || z`) between ClientHello and ServerHello and re-derive `dk` at
+  decaps time. Weigh it against the measured stack: re-deriving needs
+  `ek` and `dk` buffers (3.5 KB) on top of the decaps stack, so it only
+  saves RAM if the engine context, not the stack peak, is the limit.
 
 ### 4. TLS 1.3 client
 - [x] Key schedule (`src/ssl/tls13_kdf.c`): HKDF-Extract,
@@ -250,8 +287,9 @@ absent from the binary, C code **and** T0 bytecode.
 | TLS record buffer, mono (unchanged) | 16 709 B |
 | TLS record buffers, bidirectional | 33 178 B |
 | ML-KEM-768 seed kept between flights | 64 B |
+| ML-KEM-768 decapsulation key, if kept instead | 2400 B |
 | Client key share sent | 1216 B (written straight into the output buffer) |
-| ML-KEM-768 decaps stack (reference impl.) | ~14 KB — to be reduced and measured |
+| ML-KEM-768 decaps stack (mlkem-native, measured on Cortex-M33) | 20.0 KB — to be reduced |
 
 ## Upstream relationship
 

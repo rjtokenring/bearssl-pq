@@ -105,6 +105,25 @@ extern "C" {
  *
  *  - `br_shake_produce()`: get the next bytes of output. This function
  *    may be called several times to obtain the full output by chunks.
+ *
+ * ## SHA-3
+ *
+ * The SHA-3 hash functions (SHA3-224, SHA3-256, SHA3-384 and SHA3-512),
+ * also defined in FIPS 202, use the same Keccak sponge as SHAKE with a
+ * different domain separation and a fixed output length. They are
+ * provided here, next to SHAKE, with three functions:
+ *
+ *  - `br_sha3_init()`: initialize a SHA-3 context for a given output
+ *    size (224, 256, 384 or 512 bits).
+ *
+ *  - `br_sha3_update()`: inject more input bytes.
+ *
+ *  - `br_sha3_out()`: compute the hash value. This ends the computation;
+ *    the context must be initialized again before being reused.
+ *
+ * The SHA-3 functions are not exposed as `br_hash_class` implementations:
+ * their block size (the sponge rate) is not a power of two, and they are
+ * not used in TLS or X.509 signatures.
  */
 
 /**
@@ -276,6 +295,60 @@ void br_shake_flip(br_shake_context *hc);
  * \param len   the length of the requested output (in bytes).
  */
 void br_shake_produce(br_shake_context *sc, void *out, size_t len);
+
+/**
+ * \brief SHA-3 context.
+ *
+ * A SHA-3 context is a Keccak sponge, as for SHAKE. Contents are
+ * opaque. The caller is responsible for allocating the context where
+ * appropriate; there is no dynamic allocation and no release function.
+ */
+typedef br_shake_context br_sha3_context;
+
+/** \brief SHA3-224 output size (in bytes). */
+#define br_sha3_224_SIZE   28
+/** \brief SHA3-256 output size (in bytes). */
+#define br_sha3_256_SIZE   32
+/** \brief SHA3-384 output size (in bytes). */
+#define br_sha3_384_SIZE   48
+/** \brief SHA3-512 output size (in bytes). */
+#define br_sha3_512_SIZE   64
+
+/**
+ * \brief SHA-3 context initialization.
+ *
+ * The context is initialized for the provided output size, in bits:
+ * 224, 256, 384 or 512 (other values are not supported).
+ *
+ * \param cc     SHA-3 context to initialize.
+ * \param size   output size (in bits).
+ */
+void br_sha3_init(br_sha3_context *cc, int size);
+
+/**
+ * \brief SHA-3 input injection.
+ *
+ * This function may be called several times, after `br_sha3_init()`
+ * and before `br_sha3_out()`.
+ *
+ * \param cc     SHA-3 context.
+ * \param data   extra input bytes.
+ * \param len    number of extra input bytes.
+ */
+void br_sha3_update(br_sha3_context *cc, const void *data, size_t len);
+
+/**
+ * \brief SHA-3 output.
+ *
+ * The hash value of the injected data is written in `out`; its length
+ * is the output size chosen at initialization (from 28 to 64 bytes).
+ * The context is consumed: it must be initialized again before any
+ * other use.
+ *
+ * \param cc    SHA-3 context.
+ * \param out   destination buffer for the hash output.
+ */
+void br_sha3_out(br_sha3_context *cc, void *out);
 
 #ifdef __cplusplus
 }

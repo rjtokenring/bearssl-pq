@@ -1583,6 +1583,152 @@ test_SHAKE(void)
 	fflush(stdout);
 }
 
+/*
+ * SHA-3 test vectors: the message of length 'len' is the byte sequence
+ * (j * 0x2F + 0x11) mod 256, for j = 0 to len-1. Lengths cover the
+ * empty message and each side of one and two blocks (the rate is 144,
+ * 136, 104 and 72 bytes for SHA3-224, -256, -384 and -512). Reference
+ * values computed with Python's hashlib.
+ */
+struct sha3_kat {
+	size_t len;
+	const char *ref;
+};
+
+static const struct sha3_kat KAT_SHA3_224[] = {
+	{ 0, "6b4e03423667dbb73b6e15454f0eb1abd4597f9a1b078e3f5b5a6bc7" },
+	{ 1, "3dfe6ff99b7cefc1756c533af4ddc0426ce1279b5bc79931174ca15f" },
+	{ 143, "76741e7752b4143c71f4a7373f06da6b7fa620d383946f4e7a274716" },
+	{ 144, "50bcb30a9009b949fcec08e2817ec3a48c5105aae769894670932963" },
+	{ 145, "ae8316b1f57263ab1929a5064b3659700a09fc6d34bf6776588b8b85" },
+	{ 287, "9271c698afaaa16649fa94d396fe0af6040dea880c712d3edec377bb" },
+	{ 288, "2723fee27d09d91ed75ba94b7f84e929f3281c9f7ce2eb945cd3d865" },
+	{ 289, "392265a6a9835f401ef56cbd60ebd97ee624d06380e2df441c027c38" },
+	{ 300, "9aa7e386864202677a52c76c5911588565da467145d2ce43702b522c" },
+	{ 0, NULL }
+};
+
+static const struct sha3_kat KAT_SHA3_256[] = {
+	{ 0, "a7ffc6f8bf1ed76651c14756a061d662f580ff4de43b49fa82d80a4b80f8434a" },
+	{ 1, "8d5cc459ce36eda1a075fb2a80696f455c96693ca7e619d1ebaa384c56ce4436" },
+	{ 135, "dccfad067b3d792213a73e1fc4a409ed8853c81f824f098d814b814b5b38f37b" },
+	{ 136, "1d7a92a74b3d6f160054413e9aabff8d24297131b7d1c1540865f76701f6c9d8" },
+	{ 137, "d9df76b97c63b57ce912764c011f3279d650ef63a579a3d11cb07ccf32ec36f1" },
+	{ 271, "07bf1ce7d874c83bafe81ea4cdcf376560e3108e9f019cf5d92a2f74b6eeed1d" },
+	{ 272, "183dd74f8a422f3db94851bed60bf302b16ee1b9a37ffd2daa2ddf2ec655269a" },
+	{ 273, "d0e733c1efe25920c63df870c6ea65e2f7223ad436aca410031e55009eb80636" },
+	{ 300, "5f81ffa8e68440dee3aa6c99aa5b6a03586882ba1e9e737cc49da7849d4ddbcb" },
+	{ 0, NULL }
+};
+
+static const struct sha3_kat KAT_SHA3_384[] = {
+	{ 0, "0c63a75b845e4f7d01107d852e4c2485c51a50aaaa94fc61995e71bbee983a2ac3713831264adb47fb6bd1e058d5f004" },
+	{ 1, "d2c9ab5282eedfde289f49e3af745509ec742cffa9ffe7069512acc3aae82889185ed4f7513686e8fb199cb7151d5e75" },
+	{ 103, "0409b02b6d95681692817eb1cc17bfb3f212b080a1d25ec6f3824b397f8f33920a87f5205c79637f1c88d7b6281cbd6b" },
+	{ 104, "826bb8b19b19056b3eb67ec7e404db9494ed298e8159daaab5b0a7b945ad72ee685bc28b2fc503a389e1a591a31f4d74" },
+	{ 105, "91fab590fb8396d184ad7a87e2a7e9a8feeb4a50944df0d7f9bd07a57f95c190480a8aabe4188e7c9d4f0d008eabcdef" },
+	{ 207, "a5fd0184a496899aa77bdd3593704a17b4dfc60b6fdcd065b59e947b1ec39532f04f32f779331feb5cf205d66d417f87" },
+	{ 208, "56eff441ec43192a962f5158aa9a7f97d5c3011e0e5a7cac646363ee56a3d147a2e2c2a3bcd56812dcd9efd163fbac19" },
+	{ 209, "b7d45bbe6ecffc2c7f8b5234206aa5f2472c126e86dbb87504b999fcce973bd7322d5597aa3ef00af2b7791a69779346" },
+	{ 300, "6c74dd2ffe4def61d253e0c1c766f3364910525adc4d94c085271d73bcd9485dcf7d2dfb249178aabcaf372f9841c229" },
+	{ 0, NULL }
+};
+
+static const struct sha3_kat KAT_SHA3_512[] = {
+	{ 0, "a69f73cca23a9ac5c8b567dc185a756e97c982164fe25859e0d1dcc1475c80a615b2123af1f5f94c11e3e9402c3ac558f500199d95b6d3e301758586281dcd26" },
+	{ 1, "c53ccfbba4f3c48a789117ce0971b52bd971661350e1a68c28abe7ab10572e2c48a5767431bb94b174aea1c735dd2da74690da9de5dbb6bfa32d83516e6a9314" },
+	{ 71, "3e4bd5175157f305029759368172ce594fdb8bcc99356323b8b88ebc4f4d5337a65fe603f5b718649cd6dbdc6249b1ecf9331c762d0df2ebb9a228bc389f9553" },
+	{ 72, "4c5c5d149d8b3880066b4fbfeec4f9d93de02c07faf9e6eaee039e1a5e0601376eea2184b435c541becc3cceed6db3d40fedba5acf171304893bb6b0f48f1a3e" },
+	{ 73, "e664ab503bfb57fabafda08e0ed941cb3e2b2833d736c5492a31128f7dc330fc20491265f35fb7fe115994a2bfa241a36397140b90616bab66e3208a0c244eac" },
+	{ 143, "08c0ed32096f47de5c0e32dbcbbf448f872529cbfb904f3b793cc108a7fddc9aa14d55c4a4bfe7a439fea6790f8ccbe0fa9e217b7dd71f3c51a0197ef8630f69" },
+	{ 144, "0508c1c90ad1a90f3693397f87530c6f76f151927851f90e736ac16c556516a3c6a8d9b1b73f64b86a7f7cf15ac797aa136b0708e0ac0998d2d86e4a4952abab" },
+	{ 145, "da8349a6efcc5acd1da4beee7d906e50222423ed0794865b4a76879f6f46a60d945c1afb71eab957fc1dcff6ebfa669b07bb4391896440b65ada02e7222cc62f" },
+	{ 300, "d5711c605f45bf7296dc20a6885ee39efab7eed0b203587cc6712163d23a7a1d429d0dc59a6662ada725b22d5e8eb777925258cc6cf0a11486b84a39c985b611" },
+	{ 0, NULL }
+};
+
+static void
+test_SHA3_KAT(int size, const struct sha3_kat *kat)
+{
+	size_t u;
+
+	for (u = 0; kat[u].ref != NULL; u ++) {
+		unsigned char msg[300], out[64], ref[64];
+		size_t len, ref_len, v;
+		br_sha3_context cc;
+
+		len = kat[u].len;
+		for (v = 0; v < len; v ++) {
+			msg[v] = (unsigned char)(v * 0x2F + 0x11);
+		}
+		ref_len = hextobin(ref, kat[u].ref);
+		if (ref_len != (size_t)size >> 3) {
+			fprintf(stderr, "SHA3 KAT: bad reference length\n");
+			exit(EXIT_FAILURE);
+		}
+
+		br_sha3_init(&cc, size);
+		br_sha3_update(&cc, msg, len);
+		br_sha3_out(&cc, out);
+		check_equals("SHA3 KAT 1", out, ref, ref_len);
+
+		br_sha3_init(&cc, size);
+		for (v = 0; v < len; v ++) {
+			br_sha3_update(&cc, msg + v, 1);
+		}
+		br_sha3_out(&cc, out);
+		check_equals("SHA3 KAT 2", out, ref, ref_len);
+
+		printf(".");
+		fflush(stdout);
+	}
+}
+
+static void
+test_SHA3_abc(int size, const char *sref)
+{
+	unsigned char out[64], ref[64];
+	size_t ref_len;
+	br_sha3_context cc;
+
+	ref_len = hextobin(ref, sref);
+	br_sha3_init(&cc, size);
+	br_sha3_update(&cc, "abc", 3);
+	br_sha3_out(&cc, out);
+	check_equals("SHA3 abc", out, ref, ref_len);
+	printf(".");
+	fflush(stdout);
+}
+
+static void
+test_SHA3(void)
+{
+	printf("Test SHA3: ");
+	fflush(stdout);
+
+	/* Hash of "abc", from the NIST CSRC FIPS 202 example files. */
+	test_SHA3_abc(224,
+		"e642824c3f8cf24ad09234ee7d3c766fc9a3a5168d0c94ad73b46fdf");
+	test_SHA3_abc(256,
+		"3a985da74fe225b2045c172d6bd390bd855f086e3e9d525b46bfe24511431532");
+	test_SHA3_abc(384,
+		"ec01498288516fc926459f58e2c6ad8df9b473cb0fc08c25"
+		"96da7cf0e49be4b298d88cea927ac7f539f1edf228376d25");
+	test_SHA3_abc(512,
+		"b751850b1a57168a5693cd924b6b096e08f621827444f70d884f5d0240d2712e"
+		"10e116e9192af3c91a7ec57647e3934057340b4cf408d5a56592f8274eec53f0");
+
+	printf(" ");
+	fflush(stdout);
+	test_SHA3_KAT(224, KAT_SHA3_224);
+	test_SHA3_KAT(256, KAT_SHA3_256);
+	test_SHA3_KAT(384, KAT_SHA3_384);
+	test_SHA3_KAT(512, KAT_SHA3_512);
+
+	printf(" done.\n");
+	fflush(stdout);
+}
+
 static void
 test_HMAC_DRBG(void)
 {
@@ -10187,6 +10333,262 @@ test_TLS13_downgrade(void)
 	fflush(stdout);
 }
 
+#include "mlkem_vectors.h"
+
+static void
+check_mlkem_untouched(const char *banner, const unsigned char *buf, size_t len)
+{
+	size_t u;
+
+	for (u = 0; u < len; u ++) {
+		if (buf[u] != 0xA5) {
+			fprintf(stderr, "%s: output written on error\n", banner);
+			exit(EXIT_FAILURE);
+		}
+	}
+}
+
+/*
+ * Accumulated vectors, as in TestAccumulated of Go's crypto/mlkem (FIPS
+ * 203 final; the accumulated hashes of C2SP/CCTV predate it): the inputs
+ * of 10000 tests (d || z, m, then a random ciphertext) are drawn from
+ * SHAKE128 with an empty input, the outputs (ek, ct, K, then K for the
+ * random ciphertext) are hashed with SHAKE128.
+ */
+static void
+test_MLKEM768_accumulated(void)
+{
+	static unsigned char ek[BR_MLKEM768_EK_SIZE];
+	static unsigned char dk[BR_MLKEM768_DK_SIZE];
+	static unsigned char ct[BR_MLKEM768_CT_SIZE];
+	static unsigned char ct_rnd[BR_MLKEM768_CT_SIZE];
+	unsigned char seed[BR_MLKEM768_SEED_SIZE], m[BR_MLKEM768_RAND_SIZE];
+	unsigned char k[32], k_dec[32], k_rnd[32], out[32], ref[32];
+	br_shake_context rng, acc;
+	int i;
+
+	br_shake_init(&rng, 128);
+	br_shake_flip(&rng);
+	br_shake_init(&acc, 128);
+	for (i = 0; i < 10000; i ++) {
+		br_shake_produce(&rng, seed, sizeof seed);
+		br_shake_produce(&rng, m, sizeof m);
+		br_shake_produce(&rng, ct_rnd, sizeof ct_rnd);
+		if (!br_mlkem768_keygen(ek, dk, seed)
+			|| !br_mlkem768_encaps(ct, k, ek, m)
+			|| !br_mlkem768_decaps(k_dec, ct, dk)
+			|| !br_mlkem768_decaps(k_rnd, ct_rnd, dk))
+		{
+			fprintf(stderr, "ML-KEM accumulated: call failed\n");
+			exit(EXIT_FAILURE);
+		}
+		check_equals("ML-KEM accumulated: decaps", k_dec, k, 32);
+		br_shake_inject(&acc, ek, sizeof ek);
+		br_shake_inject(&acc, ct, sizeof ct);
+		br_shake_inject(&acc, k, sizeof k);
+		br_shake_inject(&acc, k_rnd, sizeof k_rnd);
+		if (i % 500 == 499) {
+			printf(".");
+			fflush(stdout);
+		}
+	}
+	br_shake_flip(&acc);
+	br_shake_produce(&acc, out, sizeof out);
+	hextobin(ref,
+		"8a518cc63da366322a8e7a818c7a0d63483cb3528d34a4cf42f35d5ad73f22fc");
+	check_equals("ML-KEM accumulated", out, ref, sizeof ref);
+}
+
+static void
+check_mlkem_sha256(const char *banner, const void *data, size_t len,
+	const unsigned char *ref)
+{
+	br_sha256_context hc;
+	unsigned char out[32];
+
+	br_sha256_init(&hc);
+	br_sha256_update(&hc, data, len);
+	br_sha256_out(&hc, out);
+	check_equals(banner, out, ref, sizeof out);
+}
+
+/*
+ * Fixed vectors (test/mlkem_vectors.h): key generation against OpenSSL;
+ * C2SP/CCTV "unlucky" (SampleNTT needs more than 575 bytes of SHAKE128
+ * output for the matrix of ek) for Encaps and Decaps, and "strcmp" (the
+ * ciphertext matches the re-encrypted one up to a zero byte and must
+ * still be rejected).
+ */
+static void
+test_MLKEM768_vectors(void)
+{
+	static unsigned char ek[BR_MLKEM768_EK_SIZE];
+	static unsigned char dk[BR_MLKEM768_DK_SIZE];
+	static unsigned char ct[BR_MLKEM768_CT_SIZE];
+	unsigned char k[32], k_dec[32];
+
+	if (!br_mlkem768_keygen(ek, dk, mlkem_keygen_seed)) {
+		fprintf(stderr, "ML-KEM keygen: call failed\n");
+		exit(EXIT_FAILURE);
+	}
+	check_mlkem_sha256("ML-KEM keygen: ek", ek, sizeof ek,
+		mlkem_keygen_ek_sha256);
+	check_mlkem_sha256("ML-KEM keygen: dk", dk, sizeof dk,
+		mlkem_keygen_dk_sha256);
+	printf(".");
+	fflush(stdout);
+
+	if (!br_mlkem768_encaps(ct, k, mlkem_unlucky_dk + 1152,
+		mlkem_unlucky_m)
+		|| !br_mlkem768_decaps(k_dec, ct, mlkem_unlucky_dk))
+	{
+		fprintf(stderr, "ML-KEM unlucky: call failed\n");
+		exit(EXIT_FAILURE);
+	}
+	check_mlkem_sha256("ML-KEM unlucky: ct", ct, sizeof ct,
+		mlkem_unlucky_c_sha256);
+	check_equals("ML-KEM unlucky: K", k, mlkem_unlucky_K, 32);
+	check_equals("ML-KEM unlucky: decaps", k_dec, mlkem_unlucky_K, 32);
+	printf(".");
+	fflush(stdout);
+
+	if (!br_mlkem768_decaps(k_dec, mlkem_strcmp_c, mlkem_strcmp_dk)) {
+		fprintf(stderr, "ML-KEM strcmp: call failed\n");
+		exit(EXIT_FAILURE);
+	}
+	check_equals("ML-KEM strcmp", k_dec, mlkem_strcmp_K, 32);
+	printf(".");
+	fflush(stdout);
+}
+
+/*
+ * Input checks: encapsulation key modulus check (FIPS 203, 7.2),
+ * decapsulation key hash check (7.3), and the implicit rejection value
+ * J(z || c) for a modified ciphertext.
+ */
+static void
+test_MLKEM768_checks(void)
+{
+	static unsigned char ek[BR_MLKEM768_EK_SIZE];
+	static unsigned char dk[BR_MLKEM768_DK_SIZE];
+	static unsigned char ct[BR_MLKEM768_CT_SIZE];
+	static unsigned char ek2[BR_MLKEM768_EK_SIZE];
+	static unsigned char dk2[BR_MLKEM768_DK_SIZE];
+	static unsigned char ct2[BR_MLKEM768_CT_SIZE];
+	unsigned char seed[BR_MLKEM768_SEED_SIZE], m[BR_MLKEM768_RAND_SIZE];
+	unsigned char k[32], k2[32], ref[32];
+	br_shake_context sc;
+	size_t u;
+
+	for (u = 0; u < sizeof seed; u ++) {
+		seed[u] = (unsigned char)(u * 7 + 3);
+	}
+	for (u = 0; u < sizeof m; u ++) {
+		m[u] = (unsigned char)(u * 5 + 1);
+	}
+	if (!br_mlkem768_keygen(ek, dk, seed)
+		|| !br_mlkem768_encaps(ct, k, ek, m))
+	{
+		fprintf(stderr, "ML-KEM checks: call failed\n");
+		exit(EXIT_FAILURE);
+	}
+
+	/*
+	 * ek holds 768 coefficients of 12 bits, two per three bytes,
+	 * followed by the 32-byte seed rho. Coefficient 0 = 3329 (q),
+	 * coefficient 767 = 4095: rejected. Coefficient 0 = 3328: valid.
+	 */
+	memcpy(ek2, ek, sizeof ek);
+	ek2[0] = 0x01;
+	ek2[1] = (unsigned char)((ek2[1] & 0xF0) | 0x0D);
+	memset(ct2, 0xA5, sizeof ct2);
+	memset(k2, 0xA5, sizeof k2);
+	if (br_mlkem768_encaps(ct2, k2, ek2, m)) {
+		fprintf(stderr, "ML-KEM checks: coefficient q accepted\n");
+		exit(EXIT_FAILURE);
+	}
+	check_mlkem_untouched("ML-KEM checks: encaps ct", ct2, sizeof ct2);
+	check_mlkem_untouched("ML-KEM checks: encaps ss", k2, sizeof k2);
+
+	memcpy(ek2, ek, sizeof ek);
+	ek2[1150] |= 0xF0;
+	ek2[1151] = 0xFF;
+	if (br_mlkem768_encaps(ct2, k2, ek2, m)) {
+		fprintf(stderr, "ML-KEM checks: coefficient 4095 accepted\n");
+		exit(EXIT_FAILURE);
+	}
+
+	memcpy(ek2, ek, sizeof ek);
+	ek2[0] = 0x00;
+	ek2[1] = (unsigned char)((ek2[1] & 0xF0) | 0x0D);
+	if (!br_mlkem768_encaps(ct2, k2, ek2, m)) {
+		fprintf(stderr, "ML-KEM checks: coefficient q-1 rejected\n");
+		exit(EXIT_FAILURE);
+	}
+	printf(".");
+	fflush(stdout);
+
+	/*
+	 * dk = dk_pke (1152) || ek (1184) || H(ek) (32) || z (32). A
+	 * modified H(ek) is rejected.
+	 */
+	memcpy(dk2, dk, sizeof dk);
+	dk2[sizeof dk2 - 64] ^= 0x01;
+	memset(k2, 0xA5, sizeof k2);
+	if (br_mlkem768_decaps(k2, ct, dk2)) {
+		fprintf(stderr, "ML-KEM checks: bad H(ek) accepted\n");
+		exit(EXIT_FAILURE);
+	}
+	check_mlkem_untouched("ML-KEM checks: decaps ss", k2, sizeof k2);
+	printf(".");
+	fflush(stdout);
+
+	/*
+	 * Implicit rejection: K' = SHAKE256(z || c, 32) for each modified
+	 * ciphertext (first byte, last byte).
+	 */
+	for (u = 0; u < 2; u ++) {
+		memcpy(ct2, ct, sizeof ct);
+		ct2[u == 0 ? 0 : sizeof ct2 - 1] ^= 0x80;
+		if (!br_mlkem768_decaps(k2, ct2, dk)) {
+			fprintf(stderr, "ML-KEM checks: decaps failed\n");
+			exit(EXIT_FAILURE);
+		}
+		br_shake_init(&sc, 256);
+		br_shake_inject(&sc, dk + sizeof dk - 32, 32);
+		br_shake_inject(&sc, ct2, sizeof ct2);
+		br_shake_flip(&sc);
+		br_shake_produce(&sc, ref, sizeof ref);
+		check_equals("ML-KEM checks: implicit rejection",
+			k2, ref, sizeof ref);
+	}
+	if (!br_mlkem768_decaps(k2, ct, dk)) {
+		fprintf(stderr, "ML-KEM checks: decaps failed\n");
+		exit(EXIT_FAILURE);
+	}
+	check_equals("ML-KEM checks: decaps", k2, k, sizeof k);
+	printf(".");
+	fflush(stdout);
+}
+
+static void
+test_MLKEM768(void)
+{
+	printf("Test ML-KEM-768: ");
+	fflush(stdout);
+
+	test_MLKEM768_checks();
+	printf(" ");
+	fflush(stdout);
+	test_MLKEM768_accumulated();
+	printf(" ");
+	fflush(stdout);
+	test_MLKEM768_vectors();
+
+	printf(" done.\n");
+	fflush(stdout);
+}
+
 #define STU(x)   { &test_ ## x, #x }
 
 static const struct {
@@ -10204,6 +10606,8 @@ static const struct {
 	STU(HMAC),
 	STU(HKDF),
 	STU(SHAKE),
+	STU(SHA3),
+	STU(MLKEM768),
 	STU(TLS13_keysched),
 	STU(TLS13_RFC8448_records),
 	STU(TLS13_records_gcm),

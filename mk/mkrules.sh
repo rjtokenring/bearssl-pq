@@ -121,6 +121,7 @@ coresrc=" \
 	src/hash/sha1.c \
 	src/hash/sha2big.c \
 	src/hash/sha2small.c \
+	src/hash/sha3.c \
 	src/int/i15_add.c \
 	src/int/i15_bitlen.c \
 	src/int/i15_decmod.c \
@@ -179,6 +180,7 @@ coresrc=" \
 	src/int/i62_modpow2.c \
 	src/kdf/hkdf.c \
 	src/kdf/shake.c \
+	src/kem/mlkem768.c \
 	src/mac/hmac.c \
 	src/mac/hmac_ct.c \
 	src/rand/aesctr_drbg.c \
@@ -374,6 +376,11 @@ toolssrc=" \
 testcryptosrc=" \
 	test/test_crypto.c"
 
+# Generated test vectors included by test/test_crypto.c.
+testcryptodeps=" \
+	test/mlkem_vectors.h \
+	test/tls13_rfc8448.h"
+
 # Source files the the 'testspeed' command-line tool.
 testspeedsrc=" \
 	test/test_speed.c"
@@ -391,6 +398,7 @@ headerspub=" \
 	inc/bearssl_hash.h \
 	inc/bearssl_hmac.h \
 	inc/bearssl_kdf.h \
+	inc/bearssl_kem.h \
 	inc/bearssl_pem.h \
 	inc/bearssl_prf.h \
 	inc/bearssl_rand.h \
@@ -402,6 +410,13 @@ headerspub=" \
 headerspriv=" \
 	src/config.h \
 	src/inner.h"
+
+# Files included by src/kem/mlkem768.c: the mlkem-native sources
+# (imported with tools/mlkem/import.sh) and their configuration.
+mlkemdeps="src/kem/mlkem_config.h src/kem/mlkem_fips202.h $(cd .. && echo \
+	src/kem/mlkem-native/*.[ch] \
+	src/kem/mlkem-native/src/*.[ch] \
+	src/kem/mlkem-native/src/*.inc)"
 
 # Header files for the 'brssl' command-line tool.
 headerstools=" \
@@ -489,6 +504,14 @@ printf "\nHEADERSTOOLS = %s" '$(HEADERSPUB)'
 for f in $headerstools ; do
 	printf " %s" "$(escsep "$f")"
 done
+printf "\nTESTCRYPTODEPS ="
+for f in $testcryptodeps ; do
+	printf " %s" "$(escsep "$f")"
+done
+printf "\nMLKEMDEPS ="
+for f in $mlkemdeps ; do
+	printf " %s" "$(escsep "$f")"
+done
 printf "\nT0SRC ="
 for f in $t0compsrc ; do
 	printf " %s" "$(escsep "$f")"
@@ -556,7 +579,11 @@ EOF
 (for f in $coresrc ; do
 	b="$(basename "$f" .c)\$O"
 	g="$(escsep "$f")"
-	printf '\n$(OBJDIR)$P%s: %s $(HEADERSPRIV) $(OBJSETTINGS)\n\t$(CC) $(CFLAGS) $(INCFLAGS) $(CCOUT)$(OBJDIR)$P%s %s\n' "$b" "$g" "$b" "$g"
+	d=""
+	if [ "$f" = "src/kem/mlkem768.c" ] ; then
+		d=" \$(MLKEMDEPS)"
+	fi
+	printf '\n$(OBJDIR)$P%s: %s $(HEADERSPRIV)%s $(OBJSETTINGS)\n\t$(CC) $(CFLAGS) $(INCFLAGS) $(CCOUT)$(OBJDIR)$P%s %s\n' "$b" "$g" "$d" "$b" "$g"
 done
 
 for f in $toolssrc ; do
@@ -565,7 +592,13 @@ for f in $toolssrc ; do
 	printf '\n$(OBJDIR)$P%s: %s $(HEADERSTOOLS) $(OBJSETTINGS)\n\t$(CC) $(CFLAGS) $(INCFLAGS) $(CCOUT)$(OBJDIR)$P%s %s\n' "$b" "$g" "$b" "$g"
 done
 
-for f in $testcryptosrc $testspeedsrc ; do
+for f in $testcryptosrc ; do
+	b="$(basename "$f" .c)\$O"
+	g="$(escsep "$f")"
+	printf '\n$(OBJDIR)$P%s: %s $(HEADERSPRIV) $(TESTCRYPTODEPS) $(OBJSETTINGS)\n\t$(CC) $(CFLAGS) $(INCFLAGS) $(CCOUT)$(OBJDIR)$P%s %s\n' "$b" "$g" "$b" "$g"
+done
+
+for f in $testspeedsrc ; do
 	b="$(basename "$f" .c)\$O"
 	g="$(escsep "$f")"
 	printf '\n$(OBJDIR)$P%s: %s $(HEADERSPRIV) $(OBJSETTINGS)\n\t$(CC) $(CFLAGS) $(INCFLAGS) $(CCOUT)$(OBJDIR)$P%s %s\n' "$b" "$g" "$b" "$g"

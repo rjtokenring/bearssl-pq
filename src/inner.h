@@ -709,6 +709,13 @@ void br_sha1_round(const unsigned char *buf, uint32_t *val);
 void br_sha2small_round(const unsigned char *buf, uint32_t *val);
 
 /*
+ * Terminate the input of a Keccak sponge (SHAKE or SHA-3) and switch
+ * the context to output production. 'ds' holds the domain separation
+ * bits followed by the first padding bit: 0x1F for SHAKE, 0x06 for SHA-3.
+ */
+void br_shake_pad(br_shake_context *sc, unsigned ds);
+
+/*
  * The core function for the TLS PRF. It computes
  * P_hash(secret, label + seed), and XORs the result into the dst buffer.
  */

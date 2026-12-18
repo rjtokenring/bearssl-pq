@@ -1561,6 +1561,64 @@ test_speed_moddiv(void)
 }
 #endif
 
+static void
+test_speed_mlkem768_inner(const char *name, int op)
+{
+	static unsigned char ek[BR_MLKEM768_EK_SIZE];
+	static unsigned char dk[BR_MLKEM768_DK_SIZE];
+	static unsigned char ct[BR_MLKEM768_CT_SIZE];
+	unsigned char seed[BR_MLKEM768_SEED_SIZE], m[BR_MLKEM768_RAND_SIZE];
+	unsigned char ss[BR_MLKEM768_SS_SIZE];
+	long num;
+	int i;
+
+	memset(seed, 'T', sizeof seed);
+	memset(m, 'M', sizeof m);
+	br_mlkem768_keygen(ek, dk, seed);
+	br_mlkem768_encaps(ct, ss, ek, m);
+	num = 10;
+	for (i = 0;; i ++) {
+		clock_t begin, end;
+		double tt;
+		long k;
+
+		begin = clock();
+		for (k = (i == 0) ? 10 : num; k > 0; k --) {
+			switch (op) {
+			case 0:
+				br_mlkem768_keygen(ek, dk, seed);
+				break;
+			case 1:
+				br_mlkem768_encaps(ct, ss, ek, m);
+				break;
+			default:
+				br_mlkem768_decaps(ss, ct, dk);
+				break;
+			}
+		}
+		end = clock();
+		if (i == 0) {
+			/* warm-up round */
+			continue;
+		}
+		tt = (double)(end - begin) / CLOCKS_PER_SEC;
+		if (tt >= 2.0) {
+			printf("%-30s %8.2f ops/s\n", name, (double)num / tt);
+			fflush(stdout);
+			break;
+		}
+		num <<= 1;
+	}
+}
+
+static void
+test_speed_mlkem768(void)
+{
+	test_speed_mlkem768_inner("ML-KEM-768 keygen", 0);
+	test_speed_mlkem768_inner("ML-KEM-768 encaps", 1);
+	test_speed_mlkem768_inner("ML-KEM-768 decaps", 2);
+}
+
 #define STU(x)   { test_speed_ ## x, #x }
 
 static const struct {
@@ -1694,6 +1752,7 @@ static const struct {
 	STU(ec_c25519_m31),
 	STU(ec_c25519_m62),
 	STU(ec_c25519_m64),
+	STU(mlkem768),
 	STU(ecdsa_p256_m15),
 	STU(ecdsa_p256_m31),
 	STU(ecdsa_p256_m62),

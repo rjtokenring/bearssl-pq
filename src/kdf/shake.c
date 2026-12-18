@@ -510,9 +510,9 @@ br_shake_inject(br_shake_context *sc, const void *data, size_t len)
 	sc->dptr = dptr;
 }
 
-/* see bearssl_kdf.h */
+/* see inner.h */
 void
-br_shake_flip(br_shake_context *sc)
+br_shake_pad(br_shake_context *sc, unsigned ds)
 {
 	/*
 	 * We apply padding and pre-XOR the value into the state. We
@@ -520,14 +520,21 @@ br_shake_flip(br_shake_context *sc)
 	 * shake_extract() will process the block.
 	 */
 	if ((sc->dptr + 1) == sc->rate) {
-		sc->dbuf[sc->dptr ++] = 0x9F;
+		sc->dbuf[sc->dptr ++] = (unsigned char)(ds | 0x80);
 	} else {
-		sc->dbuf[sc->dptr ++] = 0x1F;
+		sc->dbuf[sc->dptr ++] = (unsigned char)ds;
 		memset(sc->dbuf + sc->dptr, 0x00, sc->rate - sc->dptr - 1);
 		sc->dbuf[sc->rate - 1] = 0x80;
 		sc->dptr = sc->rate;
 	}
 	xor_block(sc->A, sc->dbuf, sc->rate);
+}
+
+/* see bearssl_kdf.h */
+void
+br_shake_flip(br_shake_context *sc)
+{
+	br_shake_pad(sc, 0x1F);
 }
 
 /* see bearssl_kdf.h */

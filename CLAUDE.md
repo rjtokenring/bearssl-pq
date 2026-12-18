@@ -37,8 +37,17 @@ The history must stay clean and reviewable.
   maximum stack depth (`ds`/`rs`), which must stay within 32.
 - New source files: add them to `mk/mkrules.sh`, then run `sh mkrules.sh`
   from `mk/` to regenerate `mk/Rules.mk`.
-- `build/obj/test_crypto.o` does not depend on `test/tls13_rfc8448.h` in
-  the Makefile: remove the object after regenerating the vectors.
+- `src/kem/mlkem-native/` is mlkem-native imported unmodified
+  (`tools/mlkem/import.sh`, version in `VERSION`): never edit it, adapt
+  through `src/kem/mlkem_config.h` and `src/kem/mlkem_fips202.h`. Only
+  `src/kem/mlkem768.c` compiles it (one unit, all upstream symbols static).
+- ML-KEM test vectors must follow FIPS 203 final: C2SP/CCTV intermediate,
+  unlucky and accumulated values are from the draft for key generation
+  (G(d) instead of G(d || k)). Cross-check with Go's `crypto/mlkem` or
+  OpenSSL 3.5+.
+- On-target tests: `test/mcu/unoq/run.sh` (UNO Q over USB, adb). It
+  flashes the MCU of the board; the bridge baud rate must match the
+  board's `arduino-router` (the script reads it).
 - No dynamic allocation, constant-time handling of secrets, C99, no new
   dependencies, MIT-compatible code only.
 - `make` on macOS compares modification times to the second: after a
