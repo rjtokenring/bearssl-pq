@@ -113,17 +113,75 @@ make_pms_rsa(br_ssl_client_context *ctx, int prf_id)
 }
 
 /*
+ * TLS 1.3, X25519MLKEM768: clear the decapsulation key, and forget the
+ * key share and the server choice (the supported_groups bit is kept).
+ */
+static void
+tls13_mlkem_clear(br_ssl_client_context *ctx)
+{
+	memset(ctx->tls13_mlkem_dk, 0, sizeof ctx->tls13_mlkem_dk);
+	ctx->tls13_kem &= 1;
+}
+
+/*
+ * TLS 1.3, X25519MLKEM768, first ClientHello: the hybrid is offered if
+ * there is an ML-KEM implementation, the key share is for X25519, and
+ * the output buffer is idle (hence separate from the input buffer) and
+ * large enough; otherwise, X25519 is offered alone. The key pair is
+ * generated with the output buffer as work buffer (and the
+ * encapsulation key at its end); the decapsulation key goes to
+ * tls13_mlkem_dk, which also contains the encapsulation key (FIPS 203:
+ * dk = dk_PKE || ek || H(ek) || z), written from there in the key share.
+ * After a HelloRetryRequest, the key share is for the requested group
+ * only. Returned value is 1 on success, 0 on error.
+ */
+static int
+tls13_mlkem_keygen(br_ssl_client_context *ctx, int curve)
+{
+	unsigned char seed[BR_MLKEM768_SEED_SIZE];
+	unsigned char *buf;
+	size_t len;
+	uint32_t r;
+
+	tls13_mlkem_clear(ctx);
+	if (ctx->tls13_hrr != 0) {
+		return 1;
+	}
+	ctx->tls13_kem = 0;
+	if (ctx->eng.imlkem == NULL || curve != BR_EC_curve25519) {
+		return 1;
+	}
+	buf = br_ssl_engine_idle_obuf(&ctx->eng, &len);
+	if (buf == NULL || len < BR_SSL_TLS13_MLKEM768_OBUF_SIZE) {
+		return 1;
+	}
+	ctx->tls13_kem = 1;
+	len -= BR_MLKEM768_EK_SIZE;
+	br_hmac_drbg_generate(&ctx->eng.rng, seed, sizeof seed);
+	r = ctx->eng.imlkem->keygen(buf + len, ctx->tls13_mlkem_dk, seed,
+		buf, len);
+	memset(seed, 0, sizeof seed);
+	if (!r) {
+		return 0;
+	}
+	ctx->tls13_kem |= 2;
+	return 1;
+}
+
+/*
  * TLS 1.3: generate the key share for 'curve' (X25519 or a NIST curve
  * with an order of at most 32 bytes). The private key goes to
- * tls13_kx_priv, the public value to the pad, the curve to ecdhe_curve.
- * Returned value is the public value length, or 0 on error.
+ * tls13_kx_priv, the public value to the pad, the curve to ecdhe_curve;
+ * with X25519, the ML-KEM key pair of X25519MLKEM768 may be generated
+ * too (tls13_mlkem_keygen()). Returned value is the public value
+ * length, or 0 on error.
  */
 static size_t
 tls13_make_key_share(br_ssl_client_context *ctx, int curve)
 {
 	const unsigned char *order;
 	unsigned char *priv;
-	size_t olen;
+	size_t olen, len;
 	unsigned char mask;
 
 	if (ctx->eng.iec == NULL || curve <= 0 || curve > 31
@@ -150,7 +208,11 @@ tls13_make_key_share(br_ssl_client_context *ctx, int curve)
 	priv[0] &= mask;
 	priv[olen - 1] |= 0x01;
 	ctx->eng.ecdhe_curve = (unsigned char)curve;
-	return ctx->eng.iec->mulgen(ctx->eng.pad, priv, olen, curve);
+	len = ctx->eng.iec->mulgen(ctx->eng.pad, priv, olen, curve);
+	if (len == 0 || !tls13_mlkem_keygen(ctx, curve)) {
+		return 0;
+	}
+	return len;
 }
 
 /*
@@ -159,8 +221,11 @@ tls13_make_key_share(br_ssl_client_context *ctx, int curve)
  * schedule (RFC 8446, section 7.1) up to the handshake traffic secrets
  * (tls13_c_secret, tls13_s_secret) and the master secret (kept in
  * session.master_secret), and switch the input to the server handshake
- * keys. The private key is erased. Returned value is 0 on success, or
- * an error code.
+ * keys. With X25519MLKEM768, the shared secret is the ML-KEM shared
+ * secret (decapsulation of the ciphertext at the start of the output
+ * buffer) followed by the X25519 shared secret (RFC 10024, section
+ * 4.3). The private keys are erased. Returned value is 0 on success,
+ * or an error code.
  */
 static int
 tls13_handshake_keys(br_ssl_client_context *ctx)
@@ -168,10 +233,13 @@ tls13_handshake_keys(br_ssl_client_context *ctx)
 	br_ssl_engine_context *eng;
 	const br_hash_class *dig;
 	unsigned char point[133], zeros[48], early[48], tmp[48], hs[48];
-	unsigned char th[64];
+	unsigned char th[64], ss[BR_MLKEM768_SS_SIZE + 32];
+	const unsigned char *ikm;
+	unsigned char *buf;
 	unsigned suite, z;
-	size_t olen, glen, xoff, xlen, hlen, u;
-	int curve, hash_id;
+	size_t olen, glen, xoff, xlen, hlen, len, u;
+	int curve, hash_id, hybrid;
+	uint32_t r;
 
 	eng = &ctx->eng;
 	suite = eng->session.cipher_suite;
@@ -182,6 +250,24 @@ tls13_handshake_keys(br_ssl_client_context *ctx)
 	hlen = br_digest_size(dig);
 	hash_id = (int)((dig->desc >> BR_HASHDESC_ID_OFF)
 		& BR_HASHDESC_ID_MASK);
+
+	/*
+	 * X25519MLKEM768: ML-KEM shared secret, at the start of ss. The
+	 * decapsulation key is cleared in all cases.
+	 */
+	hybrid = (ctx->tls13_kem & 4) != 0;
+	r = 1;
+	if (hybrid) {
+		buf = br_ssl_engine_idle_obuf(eng, &len);
+		r = buf != NULL && len >= BR_MLKEM768_CT_SIZE
+			&& eng->imlkem->decaps(ss, buf, ctx->tls13_mlkem_dk,
+				buf + BR_MLKEM768_CT_SIZE,
+				len - BR_MLKEM768_CT_SIZE);
+	}
+	tls13_mlkem_clear(ctx);
+	if (!r) {
+		return BR_ERR_INVALID_ALGORITHM;
+	}
 
 	/*
 	 * (EC)DHE. For X25519, an all-zero shared secret must be
@@ -208,13 +294,29 @@ tls13_handshake_keys(br_ssl_client_context *ctx)
 	}
 
 	/*
+	 * Input of the handshake secret: the (EC)DHE shared secret, or
+	 * for X25519MLKEM768 the ML-KEM shared secret followed by the
+	 * X25519 shared secret (RFC 10024, section 4.3).
+	 */
+	ikm = point + xoff;
+	if (hybrid) {
+		if (xlen != sizeof ss - BR_MLKEM768_SS_SIZE) {
+			return BR_ERR_INVALID_ALGORITHM;
+		}
+		memcpy(ss + BR_MLKEM768_SS_SIZE, ikm, xlen);
+		ikm = ss;
+		xlen = sizeof ss;
+	}
+
+	/*
 	 * Early secret (no PSK), handshake secret, handshake traffic
 	 * secrets (transcript ClientHello..ServerHello), master secret.
 	 */
 	memset(zeros, 0, sizeof zeros);
 	br_tls13_hkdf_extract(dig, NULL, 0, zeros, hlen, early);
 	br_tls13_derive_secret_empty(dig, early, "derived", tmp);
-	br_tls13_hkdf_extract(dig, tmp, hlen, point + xoff, xlen, hs);
+	br_tls13_hkdf_extract(dig, tmp, hlen, ikm, xlen, hs);
+	memset(ss, 0, sizeof ss);
 	br_multihash_out(&eng->mhash, hash_id, th);
 	br_tls13_derive_secret(dig, hs, "c hs traffic", th,
 		eng->tls13_c_secret);
@@ -751,6 +853,13 @@ addr-ctx: auth_type
 addr-ctx: hash_id
 addr-ctx: tls13_hrr
 addr-ctx: tls13_cookie_len
+addr-ctx: tls13_kem
+addr-ctx: tls13_mlkem_dk
+
+\ Test bits of the X25519MLKEM768 state (tls13_kem): 1 = advertised,
+\ 2 = key share sent, 4 = selected by the server.
+: tls13-kem? ( mask -- bool )
+	addr-tls13_kem get8 and ;
 
 \ Length of the Secure Renegotiation extension. This is 5 for the
 \ first handshake, 17 for a renegotiation (if the server supports the
@@ -813,6 +922,7 @@ addr-ctx: tls13_cookie_len
 			1 >>
 		repeat
 		drop x 1 << 6 +
+		1 tls13-kem? if 2+ then
 	then ;
 
 \ Length of Supported Point Formats extension.
@@ -854,9 +964,13 @@ cc: tls13-make-key-share ( curve -- len ) {
 }
 
 \ Length of Key Share extension (TLS 1.3 only). The public value length
-\ is kept in ecdhe_point_len while the ClientHello is written.
+\ is kept in ecdhe_point_len while the ClientHello is written; the
+\ X25519MLKEM768 entry, if any, reuses the X25519 public value.
 : ext-key-share-length ( -- len )
-	tls13-enabled? if addr-ecdhe_point_len get8 10 + else 0 then ;
+	tls13-enabled? ifnot 0 ret then
+	addr-ecdhe_point_len get8 10 +
+	\ X25519MLKEM768 entry: group, length, ek (1184) and X25519 (32).
+	2 tls13-kem? if 1220 + then ;
 
 \ Length of Cookie extension (TLS 1.3, after a HelloRetryRequest).
 : ext-cookie-length ( -- len )
@@ -1001,6 +1115,7 @@ cc: ext-ALPN-length ( -- len ) {
 			0x000A write16          \ extension type (10)
 			4 - dup write16         \ extension length
 			2- write16              \ list length
+			1 tls13-kem? if 0x11EC write16 then  \ X25519MLKEM768
 			supported-curves
 			dup 0x20000000 and if
 				0xDFFFFFFF and 29 write16
@@ -1036,6 +1151,13 @@ cc: ext-ALPN-length ( -- len ) {
 			0x0033 write16          \ extension type (51)
 			4 - dup write16         \ extension length
 			2- write16              \ client_shares length
+			2 tls13-kem? if
+				\ X25519MLKEM768: ek (in dk, after dk_PKE),
+				\ then the X25519 public value.
+				0x11EC write16 1216 write16
+				addr-tls13_mlkem_dk 1152 + 1184 write-blob
+				addr-pad 32 write-blob
+			then
 			addr-ecdhe_curve get8 write16   \ group
 			addr-ecdhe_point_len get8 dup write16
 			addr-pad swap write-blob        \ key_exchange
@@ -1190,12 +1312,74 @@ cc: tls13-hrr-transcript ( lim suite -- lim ) {
 	addr-pad 256 + swap read-blob
 	close-elt ;
 
+\ X25519MLKEM768 selected by the server: our key share must have been
+\ sent, and the output buffer must be idle (the ciphertext is read into
+\ it).
+cc: tls13-kem-select ( -- ) {
+	size_t len;
+
+	if ((CTX->tls13_kem & 2) == 0) {
+		br_ssl_engine_fail(ENG, BR_ERR_INVALID_ALGORITHM);
+		T0_CO();
+	}
+	if (br_ssl_engine_idle_obuf(ENG, &len) == NULL
+		|| len < BR_MLKEM768_CT_SIZE)
+	{
+		br_ssl_engine_fail(ENG, BR_ERR_BAD_STATE);
+		T0_CO();
+	}
+	CTX->tls13_kem |= 4;
+}
+
+\ Read some bytes of the ML-KEM ciphertext into the output buffer, at
+\ offset 'off'.
+cc: read-mlkem-ct-chunk ( off len -- off len ) {
+	size_t clen = ENG->hlen_in;
+	if (clen > 0) {
+		uint32_t off, len;
+
+		len = T0_POP();
+		off = T0_POP();
+		if ((size_t)len < clen) {
+			clen = (size_t)len;
+		}
+		memcpy(ENG->obuf + off, ENG->hbuf_in, clen);
+		if (ENG->record_type_in == BR_SSL_HANDSHAKE) {
+			br_multihash_update(&ENG->mhash, ENG->hbuf_in, clen);
+		}
+		T0_PUSH(off + (uint32_t)clen);
+		T0_PUSH(len - (uint32_t)clen);
+		ENG->hbuf_in += clen;
+		ENG->hlen_in -= clen;
+	}
+}
+
+\ Read the ML-KEM ciphertext (1088 bytes) into the start of the output
+\ buffer, where it stays until the key schedule.
+: read-mlkem-ct ( lim -- lim )
+	1088 check-len
+	0 1088
+	begin
+		read-mlkem-ct-chunk
+		dup 0 = if 2drop ret then
+		wait-for-handshake
+	again ;
+
 \ Read the Key Share extension of a TLS 1.3 ServerHello: a single
-\ entry, for the group of our key share; the value goes to ecdhe_point.
+\ entry, for the group of one of our key shares; the (EC)DHE value goes
+\ to ecdhe_point. For X25519MLKEM768 (1120 bytes: ML-KEM ciphertext,
+\ then X25519), the ciphertext goes to the output buffer.
 : read-server-key-share ( lim -- lim )
 	read16 open-elt
-	read16 addr-ecdhe_curve get8 = ifnot ERR_INVALID_ALGORITHM fail then
-	read16 dup 133 > if ERR_INVALID_ALGORITHM fail then
+	read16 dup 0x11EC = if
+		drop tls13-kem-select
+		read16 1120 = ifnot ERR_INVALID_ALGORITHM fail then
+		read-mlkem-ct
+		32
+	else
+		addr-ecdhe_curve get8 = ifnot ERR_INVALID_ALGORITHM fail then
+		read16 dup 133 > if ERR_INVALID_ALGORITHM fail then
+	then
 	dup addr-ecdhe_point_len set8
 	addr-ecdhe_point swap read-blob
 	close-elt ;
@@ -1845,6 +2029,11 @@ cc: do-client-sign ( -- sig_len ) {
 \ =======================================================================
 \ TLS 1.3 client handshake (after the ServerHello).
 
+\ Clear the X25519MLKEM768 decapsulation key (TLS 1.2 selected).
+cc: tls13-mlkem-clear ( -- ) {
+	tls13_mlkem_clear(CTX);
+}
+
 \ Key schedule up to the handshake keys; input switches to the server
 \ handshake keys.
 cc: tls13-handshake-keys ( -- ) {
@@ -2156,6 +2345,7 @@ cc: tls13-client-sign ( -- scheme sig-len ) {
 
 	0 addr-tls13_hrr set8
 	0 addr-tls13_cookie_len set16
+	0 addr-tls13_kem set8
 	write-ClientHello
 	flush-record
 	tls13-enabled? if tls13-save-ch1-hashes then
@@ -2176,6 +2366,7 @@ cc: tls13-client-sign ( -- scheme sig-len ) {
 	addr-tls13 get8 if
 		drop tls13-handshake
 	else
+	tls13-mlkem-clear
 	if
 		\ Session resumption.
 		-1 read-CCS-Finished

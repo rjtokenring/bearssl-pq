@@ -2853,6 +2853,15 @@ struct br_ssl_client_context_ {
 	uint16_t tls13_cookie_len;
 
 	/*
+	 * TLS 1.3 hybrid key exchange X25519MLKEM768: bit 0 = advertised
+	 * in supported_groups, bit 1 = key share sent (the decapsulation
+	 * key is in tls13_mlkem_dk), bit 2 = selected by the server (the
+	 * ciphertext is at the start of the output buffer).
+	 */
+	unsigned char tls13_kem;
+	unsigned char tls13_mlkem_dk[BR_MLKEM768_DK_SIZE];
+
+	/*
 	 * Bit field for algoithms (hash + signature) supported by the
 	 * server when requesting a client certificate.
 	 */

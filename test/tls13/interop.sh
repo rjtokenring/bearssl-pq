@@ -255,15 +255,41 @@ run_case tls13-mtls-hrr 'Client certificate' \
 	"$EC_SRV $T13 -groups P-256 -Verify 1 -CAfile $S/cert-root-ec.pem" \
 	"$EC_CA -vmax tls13 $EC_CLI"
 
-# Supported groups: X25519 first (the preferred curve), then the other
-# curves in increasing ID values.
-run_case tls13-groups-order 'Supported groups: x25519:secp256r1:' \
+# Supported groups: X25519MLKEM768 first, then X25519 (the preferred
+# curve), then the other curves in increasing ID values.
+run_case tls13-groups-order 'Supported groups: X25519MLKEM768:x25519:secp256r1:' \
 	"$EC_SRV $T13" "$EC_CA -vmax tls13"
 
-# The server's plaintext handshake records cut to 7 bytes: the
-# HelloRetryRequest and the ServerHello arrive in many records.
+# Hybrid key exchange X25519MLKEM768. The server accepts only that group
+# (it cannot ask for it with a HelloRetryRequest: the client sent that
+# key share), or X25519 only (the client drops its ML-KEM key). With
+# both, OpenSSL prefers the hybrid, as in the cases above.
+run_case tls13-mlkem 'Shared groups: X25519MLKEM768$' \
+	"$EC_SRV $T13 -groups X25519MLKEM768" "$EC_CA -vmax tls13"
+run_case tls13-mlkem-aes256 'Cipher is TLS_AES_256_GCM_SHA384' \
+	"$EC_SRV $T13 -groups X25519MLKEM768" \
+	"$EC_CA -vmax tls13 -cs AES_256_GCM_SHA384"
+run_case tls13-mlkem-rsa 'Protocol +: TLSv1\.3' \
+	"$RSA_SRV $T13 -groups X25519MLKEM768" "$RSA_CA -vmax tls13"
+run_case tls13-mlkem-mtls 'Client certificate' \
+	"$EC_SRV $T13 -groups X25519MLKEM768 -Verify 1 -CAfile $S/cert-root-ec.pem" \
+	"$EC_CA -vmax tls13 $EC_CLI"
+run_case tls13-mlkem-server-x25519 'Shared groups: x25519$' \
+	"$EC_SRV $T13 -groups X25519" "$EC_CA -vmax tls13"
+# The server's plaintext handshake records cut to 7 bytes, or 1 byte:
+# the ML-KEM ciphertext arrives in many pieces.
+run_case tls13-mlkem-frag7 'Shared groups: X25519MLKEM768$' \
+	"$EC_SRV $T13 -groups X25519MLKEM768" "$EC_CA -vmax tls13" 7
+run_case tls13-mlkem-frag1 'Shared groups: X25519MLKEM768$' \
+	"$EC_SRV $T13 -groups X25519MLKEM768" "$EC_CA -vmax tls13" 1
 run_case tls13-hrr-frag7 'Shared groups: secp256r1$' \
 	"$EC_SRV $T13 -groups P-256" "$EC_CA -vmax tls13" 7
+# No room for ML-KEM in the I/O buffers: shared buffer (-mono), or an
+# output buffer of 597 bytes (-buf 20000). The client offers X25519 only.
+run_case tls13-mlkem-mono 'Supported groups: x25519:secp256r1:' \
+	"$EC_SRV $T13" "$EC_CA -vmax tls13 -mono"
+run_case tls13-mlkem-small-obuf 'Supported groups: x25519:secp256r1:' \
+	"$EC_SRV $T13" "$EC_CA -vmax tls13 -buf 20000"
 
 # Post-handshake KeyUpdate from the server.
 ku_case tls13-keyupdate-requested K
