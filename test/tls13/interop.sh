@@ -13,7 +13,7 @@
 # page (application data). Exit status is the number of failed cases.
 
 ROOT=$(cd "$(dirname "$0")/../.." && pwd)
-BRSSL="$ROOT/build/brssl"
+BRSSL="${BRSSL:-$ROOT/build/brssl}"
 OPENSSL=${OPENSSL:-openssl}
 S="$ROOT/samples"
 WORK=$(mktemp -d)
@@ -32,11 +32,60 @@ limit() {
 	perl -e 'alarm shift; exec @ARGV' "$@"
 }
 
-# case NAME EXPECTED-REGEX "SERVER-ARGS" "CLIENT-ARGS"
+# Relay between the client and the server: listens on port $1, connects
+# to the server on port $2, and splits each plaintext handshake record
+# of the server (before its change_cipher_spec or first encrypted record)
+# into records of at most $3 bytes. The client then receives the
+# ServerHello in many records, with its key share spread over them.
+cat > "$WORK/relay.pl" <<'EOF'
+use strict;
+use IO::Socket::INET;
+use IO::Select;
+my ($lport, $sport, $frag) = @ARGV;
+my $l = IO::Socket::INET->new(LocalAddr => '127.0.0.1',
+	LocalPort => $lport, Listen => 1, ReuseAddr => 1) or die "listen";
+print "ACCEPT\n";
+STDOUT->flush;
+my $c = $l->accept or die "accept";
+my $s = IO::Socket::INET->new(PeerAddr => '127.0.0.1',
+	PeerPort => $sport) or die "connect";
+my $sel = IO::Select->new($c, $s);
+my ($buf, $plain) = ('', 1);
+LOOP: while (1) {
+	for my $h ($sel->can_read) {
+		my $n = sysread($h, my $d, 65536);
+		last LOOP unless $n;
+		if ($h == $c) {
+			syswrite($s, $d);
+			next;
+		}
+		$buf .= $d;
+		while (length($buf) >= 5) {
+			my ($t, $v, $len) = unpack('C n n', $buf);
+			last if length($buf) < 5 + $len;
+			my $p = substr($buf, 5, $len);
+			$buf = substr($buf, 5 + $len);
+			$plain = 0 if $t != 22;
+			if ($plain) {
+				for (my $o = 0; $o < $len; $o += $frag) {
+					my $f = substr($p, $o, $frag);
+					syswrite($c, pack('C n n', $t, $v,
+						length $f) . $f);
+				}
+			} else {
+				syswrite($c, pack('C n n', $t, $v, $len) . $p);
+			}
+		}
+	}
+}
+EOF
+
+# case NAME EXPECTED-REGEX "SERVER-ARGS" "CLIENT-ARGS" [FRAGMENT]
+# With FRAGMENT, the client goes through the relay above.
 FAILED=0
 PASSED=0
 run_case() {
-	name=$1; expect=$2; sargs=$3; cargs=$4
+	name=$1; expect=$2; sargs=$3; cargs=$4; frag=$5
 	if [ -n "$ONLY" ] && ! echo " $ONLY " | grep -q " $name "; then
 		return
 	fi
@@ -52,14 +101,31 @@ run_case() {
 		if [ $i -gt 50 ]; then break; fi
 		perl -e 'select(undef, undef, undef, 0.1)'
 	done
+	cport=$port
+	if [ -n "$frag" ]; then
+		cport=$((port + 1))
+		limit 20 perl "$WORK/relay.pl" $cport $port "$frag" \
+			> "$WORK/$name.relay" 2>&1 &
+		rpid=$!
+		i=0
+		while ! grep -q ACCEPT "$WORK/$name.relay" 2>/dev/null; do
+			i=$((i + 1))
+			if [ $i -gt 50 ]; then break; fi
+			perl -e 'select(undef, undef, undef, 0.1)'
+		done
+	fi
 	# shellcheck disable=SC2086
 	# Keep stdin open for a moment, so that the server page (sent
 	# with the application keys) is received.
 	(printf 'GET / HTTP/1.0\r\n\r\n'; perl -e 'select(undef, undef, undef, 1)') \
 		| limit 10 "$BRSSL" client \
-		"127.0.0.1:$port" -sni localhost $cargs > "$WORK/$name.cli" 2>&1
+		"127.0.0.1:$cport" -sni localhost $cargs > "$WORK/$name.cli" 2>&1
 	kill $spid 2>/dev/null
 	wait $spid 2>/dev/null
+	if [ -n "$frag" ]; then
+		kill $rpid 2>/dev/null
+		wait $rpid 2>/dev/null
+	fi
 	if grep -E -q "$expect" "$WORK/$name.cli"; then
 		echo "PASS  $name"
 		PASSED=$((PASSED + 1))
@@ -193,6 +259,11 @@ run_case tls13-mtls-hrr 'Client certificate' \
 # curves in increasing ID values.
 run_case tls13-groups-order 'Supported groups: x25519:secp256r1:' \
 	"$EC_SRV $T13" "$EC_CA -vmax tls13"
+
+# The server's plaintext handshake records cut to 7 bytes: the
+# HelloRetryRequest and the ServerHello arrive in many records.
+run_case tls13-hrr-frag7 'Shared groups: secp256r1$' \
+	"$EC_SRV $T13 -groups P-256" "$EC_CA -vmax tls13" 7
 
 # Post-handshake KeyUpdate from the server.
 ku_case tls13-keyupdate-requested K
