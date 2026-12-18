@@ -203,7 +203,7 @@ keeping the removal.
   (outputs cleared). Decaps: 2.0 KB of stack + 14.0 KB of work buffer,
   instead of 20.0 KB of stack: the K-PKE.Decrypt buffers are released
   before the re-encryption, and the work buffer can be memory the
-  caller has idle (phase 5: part of the TLS buffer, to be verified).
+  caller has idle (the TLS client uses its output buffer, phase 5).
   Cycles: decaps +0.4 %, keygen and encaps within +0.2 % (separate
   builds, not interleaved). Code: +0.8 KB.
   - Measured on the host over 12 000 calls, error paths included:
@@ -219,11 +219,11 @@ keeping the removal.
 - [ ] Further, upstream: K-PKE.Encrypt holds the whole matrix A (4.6 KB
   of the 14 KB); generating it row by row would save ~3 KB. Needs a
   change in mlkem-native, to propose upstream.
-- [ ] RAM strategy for the client (phase 5): keep only the 64-byte seed
-  (`d || z`) between ClientHello and ServerHello and re-derive `dk` at
-  decaps time. Re-deriving needs `ek` and `dk` buffers (3.5 KB) on top
-  of the work buffer, so it only saves RAM if they can share idle
-  memory too.
+- [x] RAM strategy for the client (phase 5): the client keeps `dk`
+  (2400 B) in its context between ClientHello and ServerHello. Keeping
+  only the 64-byte seed does not fit: decapsulation after re-deriving
+  `dk` needs `dk` + ciphertext + work buffer = 17 856 B, more than the
+  default output buffer (16 469 B), the only memory idle at that point.
 
 ### 4. TLS 1.3 client
 - [x] Key schedule (`src/ssl/tls13_kdf.c`): HKDF-Extract,
@@ -254,13 +254,30 @@ keeping the removal.
 - TLS 1.2 keeps working alongside; version negotiated at runtime.
 
 ### 5. Hybrid key exchange
-- `key_share` entry X25519MLKEM768: client share = ML-KEM ek (1184) ‖ X25519
-  (32) = 1216 bytes; server share = ciphertext (1088) ‖ X25519 (32) = 1120
-  bytes; shared secret = ML-KEM ss ‖ X25519 ss (order per RFC 10024).
-- Replace the fixed `ecdhe_point[133]` with a share buffer sized by the
-  enabled groups.
-- Interop tests against OpenSSL 3.5+, BoringSSL, Cloudflare and Google
-  endpoints.
+- [x] Client (done 2026-12-18, details in `docs/tls13-client-design.md`):
+  `key_share` entries X25519MLKEM768 (ek ‖ X25519 = 1216 bytes) and
+  X25519 (32 bytes, same X25519 key, RFC 9954 section 3.2); server share
+  = ciphertext (1088) ‖ X25519 (32); handshake secret input = ML-KEM ss
+  ‖ X25519 ss (RFC 10024). Enabled by `br_ssl_engine_set_mlkem768()`.
+- [x] Memory: no new buffer. ML-KEM works in the output buffer while it
+  is idle (ClientHello, ServerHello); the ciphertext is gathered there
+  from the ServerHello records. `ecdhe_point[133]` is unchanged (it
+  only holds the X25519 part). The decapsulation key stays in the
+  client context (+2400 B). Without a separate output buffer of at least
+  15 552 B (mono buffer, small output buffer), X25519 is offered alone.
+- [x] Interop: OpenSSL 4.1.1 (`test/tls13/interop.sh`: server limited to
+  X25519MLKEM768 or to X25519, SHA-384 suite, RSA chain, mTLS, records
+  cut to 7 or 1 bytes, buffers too small), Cloudflare (`kex=
+  X25519MLKEM768` in `/cdn-cgi/trace`), Google (handshake only: the
+  selected group is not visible). Mutants caught: shared secrets in the
+  wrong order, ciphertext pieces written at the same offset (only the
+  fragmented cases).
+- [ ] BoringSSL directly; a server that sends a HelloRetryRequest with a
+  cookie and no key share (the client then changes its key shares).
+- [ ] The decapsulation key is in every client context, also when no
+  ML-KEM implementation is set (TLS 1.2-only builds too): phase 6, or a
+  caller-provided buffer.
+- [ ] On target: time and stack of a whole hybrid handshake.
 
 ### 6. Compile-time algorithm selection (ROM size)
 Goal: a board firmware contains only the algorithms it uses. A
@@ -333,10 +350,9 @@ keygen / encaps / decaps (counted on the host) times the permutation
 cost measured on the target. Derived, not measured directly.
 
 **Client handshake crypto**: sums of the measured p50, not a measured
-handshake (the hybrid is wired in phase 5; transcript hashing, HKDF and
-record encryption are left out). The X25519MLKEM768 client adds ML-KEM
-keygen + decaps = 21.3 ms, assuming the same X25519 key in the hybrid and
-in the plain X25519 share (separate keys: +16.6 ms more). Certificate
+handshake (transcript hashing, HKDF and record encryption are left out).
+The X25519MLKEM768 client adds ML-KEM keygen + decaps = 21.3 ms: the
+hybrid and the plain X25519 share use the same X25519 key. Certificate
 checks do not change:
 
 | Server chain | Classic (X25519) | X25519MLKEM768 |
@@ -353,9 +369,13 @@ with `-mlong-calls` and comes out somewhat larger):
 | Build | code | constants | total | Δ |
 |---|---|---|---|---|
 | upstream BearSSL, TLS 1.2 | 33.5 | 10.9 | 44.4 | |
-| bearssl-pq, TLS 1.2 only | 36.6 | 13.2 | 49.9 | +5.5: the TLS 1.3 handshake code is always linked (T0, phase 6) |
-| bearssl-pq, TLS 1.3 + 1.2 | 38.4 | 13.3 | 51.8 | +1.9: TLS 1.3 records, RSA-PSS |
-| + ML-KEM-768 client (keygen, decaps) | 47.5 | 13.7 | 61.3 | +9.5: ML-KEM 4.8, Keccak 4.6 |
+| bearssl-pq, TLS 1.2 only | 37.1 | 13.4 | 50.5 | +6.1: the TLS 1.3 handshake code, hybrid included, is always linked (T0, phase 6) |
+| bearssl-pq, TLS 1.3 + 1.2 | 38.9 | 13.4 | 52.4 | +1.9: TLS 1.3 records, RSA-PSS |
+| + X25519MLKEM768 | 48.7 | 13.9 | 62.6 | +10.2: ML-KEM 4.8, Keccak 4.6, encapsulation 0.4 (linked through `br_mlkem768_portable`, unused by the client) |
+
+The bearssl-pq rows were measured after phase 5 (2026-12-18, same
+toolchain); the hybrid handshake code in T0 and C adds 0.7 KiB to every
+bearssl-pq profile.
 
 **Against the chip and what a sketch gets.** The Zephyr loader of
 arduino:zephyr 1.1.1 takes ~262 KiB of flash and ~335 KiB of SRAM; the
@@ -366,30 +386,25 @@ counts the code too), and the 32 KiB stack of `setup()`/`loop()`.
 
 | | Classic TLS 1.2 | TLS 1.3 + X25519MLKEM768 |
 |---|---|---|
-| Code + constants | 44.4 KiB | 61.3 KiB |
-| — of chip flash (2048 KiB) | 2.2 % | 3.0 % |
-| Contexts + bidirectional I/O buffer (mono buffer: −16 KiB) | 38.8 KiB | 39.0 KiB + 0.1-2.3 KiB (phase 5, projected) |
+| Code + constants | 44.4 KiB | 62.6 KiB |
+| — of chip flash (2048 KiB) | 2.2 % | 3.1 % |
+| Contexts + bidirectional I/O buffer (mono buffer: −16 KiB, but no hybrid) | 38.8 KiB | 41.3 KiB (client context +2.3 KiB: the decapsulation key) |
 | Crypto stack peak | 4.1 KiB | 4.1 KiB (ML-KEM: 2.0 KiB) |
-| ML-KEM work buffer (caller-provided) | | 14.0 KiB, or 0 in idle TLS buffer memory (phase 5, to verify) |
-| — of chip SRAM (784 KiB), with the lines above | 5.5 % | 5.5-7.6 % |
-| Sketch heap (256 KiB): code + contexts + buffers | 72.2 KiB, 28 % | 86.5-102.8 KiB, 34-40 % |
+| ML-KEM work buffer | | 0: the output buffer, idle during the key exchange |
+| — of chip SRAM (784 KiB), with the lines above | 5.5 % | 5.8 % |
+| Sketch heap (256 KiB): code + contexts + buffers | 72.2 KiB, 28 % | 90.0 KiB, 35 % |
 | Sketch stack (32 KiB): crypto peak | 13 % | 13 % (was 61 % before the work buffer) |
 | Key shares on the wire (client / server) | 32 / 32 B | 1216 / 1120 B (+ 32 / 0 with a plain X25519 share too) |
 
-Phase 5 projection: the client keeps `dk` (2400 B) or only the seed
-(64 B) between ClientHello and ServerHello; `ek` can be written straight
-into the output buffer and the ciphertext read in place from the input
-buffer. Re-deriving `dk` from the seed would need ~3.5 KiB of transient
-buffers next to the work buffer.
+The hybrid costs 2.3 KiB of RAM (the decapsulation key) and 10 KiB of
+code; its 14 KiB of temporary memory come from the output buffer, idle
+during the key exchange. The ciphertext cannot be read in place from
+the input buffer: unencrypted records reach the handshake code in
+pieces, as the transport delivers them.
 
-With the work buffer the stack is no longer the issue (decaps took 61 %
-of a sketch's stack before). What remains is 14 KiB of temporary memory,
-which phase 5 should take from TLS buffer space idle during the key
-exchange. Time and flash grow little.
-
-Not measured yet: the stack of a whole handshake (only primitives), the
-wired hybrid (phase 5), Cortex-M0+ (RP2040), a static-link sketch (code
-in flash).
+Not measured yet: the time and stack of a whole handshake on the target
+(only primitives), Cortex-M0+ (RP2040), a static-link sketch (code in
+flash).
 
 ## Upstream relationship
 

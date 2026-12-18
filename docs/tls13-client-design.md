@@ -43,8 +43,10 @@ fits into the BearSSL engine, so that work can resume from here.
     handshake; at the server Finished it is replaced by the client
     application secret until the client Finished is sent;
   - `tls13_kx_priv[32]`: private key of the key share sent in the
-    ClientHello (X25519, or P-256 after HelloRetryRequest). ML-KEM adds a
-    64-byte seed later;
+    ClientHello (X25519, or P-256 after HelloRetryRequest);
+  - `imlkem`: ML-KEM-768 implementation, set by
+    `br_ssl_engine_set_mlkem768()`; without it the client offers no
+    hybrid and ML-KEM is not linked;
   - record engine vtables `igcm13_in/out`, `ichapol13_in/out`, set by
     `br_ssl_engine_set_gcm13()` / `set_chapol13()` (so TLS 1.2-only
     builds do not link the 1.3 engines).
@@ -66,7 +68,8 @@ ClientHello (when `version_max >= 0x0304`):
 - `legacy_version` 0x0303, 32-byte random `legacy_session_id`
   (compatibility mode), TLS 1.3 suites first, then the 1.2 suites;
 - extensions: `supported_versions` (0x0304 and 0x0303 if allowed),
-  `supported_groups` (x25519, secp256r1, ...), `key_share` (x25519),
+  `supported_groups` (X25519MLKEM768 if offered, x25519, secp256r1,
+  ...), `key_share` (X25519MLKEM768 if offered, then x25519),
   `signature_algorithms` (ECDSA, RSA-PSS rsae, RSA PKCS#1 for
   certificates), SNI, ALPN.
 
@@ -102,6 +105,44 @@ After the handshake: NewSessionTicket is read and ignored (no PSK);
 KeyUpdate updates the receiving keys and, if requested, the sending
 keys with a KeyUpdate reply. No renegotiation in TLS 1.3.
 
+### Hybrid key exchange X25519MLKEM768 (RFC 10024)
+
+- Offered in the first ClientHello when the engine has an ML-KEM
+  implementation, the key share is for X25519 and the output buffer is
+  idle and at least `BR_SSL_TLS13_MLKEM768_OBUF_SIZE` bytes (15 552):
+  no shared (mono) buffer, no small output buffer. Otherwise X25519 is
+  offered alone. The decision is taken once per handshake, so the
+  second ClientHello after a HelloRetryRequest keeps the same
+  `supported_groups`.
+- Two key shares: X25519MLKEM768 (ek || X25519, 1216 bytes) first,
+  then X25519 (32 bytes), with the same X25519 key (allowed by RFC 9954,
+  section 3.2). After a HelloRetryRequest, only the requested group
+  (which cannot be X25519MLKEM768: we sent that share).
+- Memory, no new buffer: ML-KEM works in the output buffer, idle at
+  both points.
+  - ClientHello: key generation with the output buffer as work buffer
+    (and `ek` at its end); the decapsulation key (2400 bytes) goes to
+    the client context (`tls13_mlkem_dk`). It contains `ek` (FIPS 203:
+    dk = dk_PKE || ek || H(ek) || z), written from there into the
+    key share.
+  - ServerHello (1120 bytes: ciphertext, then X25519): the ciphertext
+    is read into the start of the output buffer, in as many pieces as
+    the records bring (unencrypted records are handed over in chunks,
+    so it cannot be read in place from the input buffer); the server
+    X25519 value goes to `ecdhe_point`.
+  - Key schedule: decapsulation with the rest of the output buffer as
+    work buffer; the decapsulation key is cleared, also when X25519 or
+    TLS 1.2 is selected, or after a HelloRetryRequest. The handshake
+    secret takes the ML-KEM shared secret followed by the X25519 one
+    (64 bytes).
+  - The seed alone (64 bytes) would not fit: decapsulation after
+    re-deriving the key needs dk + ciphertext + work buffer = 17 856
+    bytes, more than the default output buffer (16 469).
+- Limitation, also for X25519: a HelloRetryRequest with a cookie and no
+  `key_share` should leave the key shares unchanged; the second
+  ClientHello carries a new X25519 share and no hybrid. Not covered by
+  interop (OpenSSL sends no cookie).
+
 ### Constraint: compile-time profiles
 
 Phase 6 of the roadmap removes unused algorithms from the binary,
@@ -116,7 +157,9 @@ separate from the TLS 1.2 ones, with the version decision in one place
 - Interoperability (`test/tls13/`): `openssl s_server -tls1_3` with the
   certificates of `samples/` (EC and RSA chains), driven by `brssl
   client`; every suite, both key types, HelloRetryRequest (server limited
-  to secp256r1), mTLS, KeyUpdate, TLS 1.2 fallback.
+  to secp256r1), mTLS, KeyUpdate, TLS 1.2 fallback; X25519MLKEM768
+  (server limited to it, or to X25519), the server's handshake records
+  cut to 7 or 1 bytes by a relay, and buffers too small for the hybrid.
 
 ## Commit plan
 
@@ -144,5 +187,9 @@ separate from the TLS 1.2 ones, with the version decision in one place
 - [x] 6 HelloRetryRequest (group change, cookie echo). The cookie path is not covered by interop: OpenSSL s_server sends no cookie
 - [x] 7 mTLS: CertificateRequest, client Certificate and CertificateVerify (ECDSA with the curve hash, RSA-PSS)
 - [x] 8 downgrade protection: BR_ERR_DOWNGRADE when TLS 1.3 was offered and the server signals it in a TLS 1.2 or older ServerHello
+
+Hybrid key exchange (roadmap phase 5): X25519MLKEM768 in the client,
+done 2026-12-18; interop with OpenSSL 4.1.1, Cloudflare
+(`/cdn-cgi/trace`: `kex=X25519MLKEM768`) and Google.
 
 The TLS 1.3 client milestone is complete. Known gaps: HelloRetryRequest cookie not covered by interop tests; no PSK / resumption / 0-RTT (by design).
