@@ -31,6 +31,7 @@
 #include "bearssl_block.h"
 #include "bearssl_hash.h"
 #include "bearssl_hmac.h"
+#include "bearssl_kem.h"
 #include "bearssl_prf.h"
 #include "bearssl_rand.h"
 #include "bearssl_x509.h"
@@ -70,6 +71,16 @@ extern "C" {
 /** \brief Optimal buffer size for bidirectional engine
     (single buffer split into two separate input/output buffers). */
 #define BR_SSL_BUFSIZE_BIDI     (BR_SSL_BUFSIZE_INPUT + BR_SSL_BUFSIZE_OUTPUT)
+
+/**
+ * \brief Minimum output buffer size for the X25519MLKEM768 key exchange.
+ *
+ * ML-KEM works in the idle output buffer: its work buffer, with the
+ * encapsulation key at the end of the output buffer (key generation),
+ * or after the ciphertext (decapsulation).
+ */
+#define BR_SSL_TLS13_MLKEM768_OBUF_SIZE   (BR_MLKEM768_EK_SIZE \
+	+ BR_MLKEM768_TMP_WORK_BUFFER_SIZE)
 
 /*
  * Constants for known SSL/TLS protocol versions (SSL 3.0, TLS 1.0, TLS 1.1
@@ -1223,6 +1234,7 @@ typedef struct {
 	br_rsa_pkcs1_vrfy irsavrfy;
 	br_ecdsa_vrfy iecdsa;
 	br_rsa_pss_vrfy irsapssvrfy;
+	const br_mlkem768_impl *imlkem;
 #endif
 } br_ssl_engine_context;
 
@@ -1845,6 +1857,50 @@ static inline const br_ec_impl *
 br_ssl_engine_get_ec(br_ssl_engine_context *cc)
 {
 	return cc->iec;
+}
+
+/**
+ * \brief Set the ML-KEM-768 implementation.
+ *
+ * With an implementation set, a TLS 1.3 client offers the hybrid key
+ * exchange X25519MLKEM768 (RFC 10024) in its first ClientHello, next
+ * to a plain X25519 key share with the same X25519 key. It needs:
+ *
+ *  - X25519 in the EC implementation;
+ *
+ *  - separate input and output buffers, with an output buffer of at
+ *    least `BR_SSL_TLS13_MLKEM768_OBUF_SIZE` bytes (the default
+ *    `BR_SSL_BUFSIZE_OUTPUT` is enough). ML-KEM works in the output
+ *    buffer while it is idle: when the ClientHello is written, and when
+ *    the ServerHello is read. With a shared (mono) buffer, a smaller
+ *    output buffer, or data still to be sent when the ClientHello is
+ *    written, the client offers X25519 only. The ClientHello must be
+ *    sent before the ServerHello is processed.
+ *
+ * The client context keeps the ML-KEM decapsulation key (2400 bytes)
+ * from the ClientHello to the ServerHello, and clears it afterwards.
+ *
+ * \param cc       SSL engine context.
+ * \param imlkem   ML-KEM-768 implementation (or `NULL`).
+ */
+static inline void
+br_ssl_engine_set_mlkem768(br_ssl_engine_context *cc,
+	const br_mlkem768_impl *imlkem)
+{
+	cc->imlkem = imlkem;
+}
+
+/**
+ * \brief Get the ML-KEM-768 implementation configured in the provided
+ * engine.
+ *
+ * \param cc   SSL engine context.
+ * \return  the ML-KEM-768 implementation (or `NULL`).
+ */
+static inline const br_mlkem768_impl *
+br_ssl_engine_get_mlkem768(br_ssl_engine_context *cc)
+{
+	return cc->imlkem;
 }
 
 /**

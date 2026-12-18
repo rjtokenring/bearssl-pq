@@ -1045,10 +1045,12 @@ do_client(int argc, char *argv[])
 		}
 		if ((req & REQ_TLS13) != 0) {
 			/*
-			 * TLS 1.3: key share, both signature types, and
-			 * the TLS 1.3 record engines.
+			 * TLS 1.3: key share (X25519MLKEM768 too), both
+			 * signature types, and the TLS 1.3 record engines.
 			 */
 			br_ssl_engine_set_default_ec(&cc.eng);
+			br_ssl_engine_set_mlkem768(&cc.eng,
+				&br_mlkem768_portable);
 			br_ssl_engine_set_default_rsavrfy(&cc.eng);
 			br_ssl_engine_set_default_ecdsa(&cc.eng);
 			br_ssl_engine_set_rsapssvrfy(&cc.eng,
