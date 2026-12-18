@@ -3,7 +3,7 @@
 # Flash and static RAM of the minimal TLS client (client_min.c), built
 # from a BearSSL tree with a cross compiler, for each profile the tree
 # supports: tls12; tls13 (TLS 1.3 + 1.2); tls13-mlkem (plus the
-# ML-KEM-768 client operations).
+# X25519MLKEM768 hybrid key exchange).
 #
 #   test/footprint/footprint.sh [tree]           (default: this tree)
 #

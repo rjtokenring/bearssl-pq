@@ -5,8 +5,7 @@
  * the br_sslio API. It also builds against upstream BearSSL.
  *
  *   FP_TLS13   also offer TLS 1.3 (TLS 1.2 stays as fallback)
- *   FP_MLKEM   also link the ML-KEM-768 client operations (keygen and
- *              decaps), as the X25519MLKEM768 key share will need
+ *   FP_MLKEM   also offer the X25519MLKEM768 hybrid key exchange
  *
  * Network I/O, the trust anchors and the entry point are left to
  * client_stubs.c.
@@ -76,6 +75,9 @@ fp_client(const char *host, unsigned char *data, size_t len)
 	br_ssl_engine_set_chapol13(&cc->eng,
 		&br_sslrec_in_chapol13_vtable, &br_sslrec_out_chapol13_vtable);
 #endif
+#ifdef FP_MLKEM
+	br_ssl_engine_set_mlkem768(&cc->eng, &br_mlkem768_portable);
+#endif
 
 	br_ssl_engine_set_buffer(&cc->eng, fp_iobuf, sizeof fp_iobuf, 1);
 	if (!br_ssl_client_reset(cc, host, 0)) {
@@ -90,25 +92,5 @@ fp_client(const char *host, unsigned char *data, size_t len)
 	}
 	br_sslio_close(&ioc);
 
-#ifdef FP_MLKEM
-	/*
-	 * Client side of ML-KEM-768. The key share, the decapsulation key
-	 * and the work buffer go in the I/O buffer here: only the code size
-	 * is measured.
-	 */
-	{
-		unsigned char *ek = fp_iobuf;
-		unsigned char *dk = ek + BR_MLKEM768_EK_SIZE;
-		unsigned char *work = dk + BR_MLKEM768_DK_SIZE;
-
-		if (!br_mlkem768_keygen(ek, dk, data,
-				work, BR_MLKEM768_TMP_WORK_BUFFER_SIZE)
-			|| !br_mlkem768_decaps(data, ek, dk,
-					work, BR_MLKEM768_TMP_WORK_BUFFER_SIZE))
-		{
-			return -1;
-		}
-	}
-#endif
 	return 0;
 }
