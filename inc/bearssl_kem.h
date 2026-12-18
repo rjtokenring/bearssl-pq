@@ -172,6 +172,34 @@ uint32_t br_mlkem768_encaps(void *ct, void *ss,
 uint32_t br_mlkem768_decaps(void *ss, const void *ct, const void *dk,
 	void *tmp_work_buffer, size_t tmp_work_len);
 
+/**
+ * \brief An ML-KEM-768 implementation, as a set of function pointers.
+ *
+ * The functions have the parameters and behaviour of
+ * `br_mlkem768_keygen()`, `br_mlkem768_encaps()` and
+ * `br_mlkem768_decaps()`. A TLS engine reaches ML-KEM only through such
+ * a structure, so that the code is not linked in when it is not set.
+ */
+typedef struct {
+	/** \brief Key pair generation from a seed. */
+	uint32_t (*keygen)(void *ek, void *dk, const void *seed,
+		void *tmp_work_buffer, size_t tmp_work_len);
+	/** \brief Encapsulation. */
+	uint32_t (*encaps)(void *ct, void *ss,
+		const void *ek, const void *rnd,
+		void *tmp_work_buffer, size_t tmp_work_len);
+	/** \brief Decapsulation. */
+	uint32_t (*decaps)(void *ss, const void *ct, const void *dk,
+		void *tmp_work_buffer, size_t tmp_work_len);
+} br_mlkem768_impl;
+
+/**
+ * \brief The ML-KEM-768 implementation of `br_mlkem768_keygen()`,
+ * `br_mlkem768_encaps()` and `br_mlkem768_decaps()` (mlkem-native,
+ * portable C).
+ */
+extern const br_mlkem768_impl br_mlkem768_portable;
+
 #ifdef __cplusplus
 }
 #endif

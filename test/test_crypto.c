@@ -10423,17 +10423,19 @@ check_mlkem_sha256(const char *banner, const void *data, size_t len,
  * C2SP/CCTV "unlucky" (SampleNTT needs more than 575 bytes of SHAKE128
  * output for the matrix of ek) for Encaps and Decaps, and "strcmp" (the
  * ciphertext matches the re-encrypted one up to a zero byte and must
- * still be rejected).
+ * still be rejected). The calls go through br_mlkem768_portable, which
+ * checks its function pointers too.
  */
 static void
 test_MLKEM768_vectors(void)
 {
+	const br_mlkem768_impl *impl = &br_mlkem768_portable;
 	static unsigned char ek[BR_MLKEM768_EK_SIZE];
 	static unsigned char dk[BR_MLKEM768_DK_SIZE];
 	static unsigned char ct[BR_MLKEM768_CT_SIZE];
 	unsigned char k[32], k_dec[32];
 
-	if (!br_mlkem768_keygen(ek, dk, mlkem_keygen_seed,
+	if (!impl->keygen(ek, dk, mlkem_keygen_seed,
 			mlkem_work, sizeof mlkem_work)) {
 		fprintf(stderr, "ML-KEM keygen: call failed\n");
 		exit(EXIT_FAILURE);
@@ -10445,9 +10447,9 @@ test_MLKEM768_vectors(void)
 	printf(".");
 	fflush(stdout);
 
-	if (!br_mlkem768_encaps(ct, k, mlkem_unlucky_dk + 1152,
+	if (!impl->encaps(ct, k, mlkem_unlucky_dk + 1152,
 		mlkem_unlucky_m, mlkem_work, sizeof mlkem_work)
-		|| !br_mlkem768_decaps(k_dec, ct, mlkem_unlucky_dk,
+		|| !impl->decaps(k_dec, ct, mlkem_unlucky_dk,
 				mlkem_work, sizeof mlkem_work))
 	{
 		fprintf(stderr, "ML-KEM unlucky: call failed\n");
@@ -10460,7 +10462,7 @@ test_MLKEM768_vectors(void)
 	printf(".");
 	fflush(stdout);
 
-	if (!br_mlkem768_decaps(k_dec, mlkem_strcmp_c, mlkem_strcmp_dk,
+	if (!impl->decaps(k_dec, mlkem_strcmp_c, mlkem_strcmp_dk,
 			mlkem_work, sizeof mlkem_work))
 	{
 		fprintf(stderr, "ML-KEM strcmp: call failed\n");

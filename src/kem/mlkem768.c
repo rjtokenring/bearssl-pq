@@ -175,3 +175,10 @@ br_mlkem768_decaps(void *ss, const void *ct, const void *dk,
 	return mlkem_work_result(&w, MLK768(dec)(ss, ct, dk, &w),
 		ss, BR_MLKEM768_SS_SIZE, NULL, 0);
 }
+
+/* see bearssl_kem.h */
+const br_mlkem768_impl br_mlkem768_portable = {
+	&br_mlkem768_keygen,
+	&br_mlkem768_encaps,
+	&br_mlkem768_decaps
+};
