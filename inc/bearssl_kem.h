@@ -65,8 +65,14 @@ extern "C" {
  *    shared secret ("implicit rejection"), and the key exchange then
  *    fails at a later step.
  *
- * No dynamic allocation is performed; all temporary values are on the
- * stack and are cleared before returning.
+ * No dynamic allocation is performed. The large temporary values
+ * (polynomial vectors, the public matrix, a copy of the ciphertext) go
+ * in a work buffer of `BR_MLKEM768_TMP_WORK_BUFFER_SIZE` bytes that the
+ * caller provides: static, on the stack, or memory that is idle at that
+ * point. The functions then use about 2 kB of stack themselves (1.9 to
+ * 2.0 kB measured on a Cortex-M33). The work buffer needs no alignment
+ * and no initialisation, must not overlap the other arguments, and is
+ * cleared before the function returns.
  */
 
 /** \brief ML-KEM-768 key generation seed size (`d || z`, in bytes). */
@@ -88,6 +94,14 @@ extern "C" {
 #define BR_MLKEM768_SS_SIZE     32
 
 /**
+ * \brief Size of the work buffer of the ML-KEM-768 functions (in bytes).
+ *
+ * Decapsulation needs the most: 14336 bytes, plus up to 31 bytes lost to
+ * the alignment of the buffer.
+ */
+#define BR_MLKEM768_TMP_WORK_BUFFER_SIZE   14368
+
+/**
  * \brief ML-KEM-768 key pair generation from a seed.
  *
  * \param ek     destination for the encapsulation key
@@ -95,9 +109,12 @@ extern "C" {
  * \param dk     destination for the decapsulation key
  *               (`BR_MLKEM768_DK_SIZE` bytes).
  * \param seed   random seed `d || z` (`BR_MLKEM768_SEED_SIZE` bytes).
+ * \param tmp_work_buffer   work buffer
+ *                          (`BR_MLKEM768_TMP_WORK_BUFFER_SIZE` bytes).
  * \return  1 on success, 0 on error (both keys are then cleared).
  */
-uint32_t br_mlkem768_keygen(void *ek, void *dk, const void *seed);
+uint32_t br_mlkem768_keygen(void *ek, void *dk, const void *seed,
+	void *tmp_work_buffer);
 
 /**
  * \brief ML-KEM-768 encapsulation.
@@ -108,11 +125,13 @@ uint32_t br_mlkem768_keygen(void *ek, void *dk, const void *seed);
  *              bytes).
  * \param ek    encapsulation key (`BR_MLKEM768_EK_SIZE` bytes).
  * \param rnd   random bytes `m` (`BR_MLKEM768_RAND_SIZE` bytes).
+ * \param tmp_work_buffer   work buffer
+ *                          (`BR_MLKEM768_TMP_WORK_BUFFER_SIZE` bytes).
  * \return  1 on success, 0 if the encapsulation key is invalid (`ct` and
  *          `ss` are then not written).
  */
 uint32_t br_mlkem768_encaps(void *ct, void *ss,
-	const void *ek, const void *rnd);
+	const void *ek, const void *rnd, void *tmp_work_buffer);
 
 /**
  * \brief ML-KEM-768 decapsulation.
@@ -125,10 +144,13 @@ uint32_t br_mlkem768_encaps(void *ct, void *ss,
  *             bytes).
  * \param ct   ciphertext (`BR_MLKEM768_CT_SIZE` bytes).
  * \param dk   decapsulation key (`BR_MLKEM768_DK_SIZE` bytes).
+ * \param tmp_work_buffer   work buffer
+ *                          (`BR_MLKEM768_TMP_WORK_BUFFER_SIZE` bytes).
  * \return  1 on success, 0 if the decapsulation key is invalid (its
  *          hash check fails; `ss` is then not written).
  */
-uint32_t br_mlkem768_decaps(void *ss, const void *ct, const void *dk);
+uint32_t br_mlkem768_decaps(void *ss, const void *ct, const void *dk,
+	void *tmp_work_buffer);
 
 #ifdef __cplusplus
 }

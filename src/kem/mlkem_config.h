@@ -55,4 +55,20 @@
 #define MLK_CONFIG_FIPS202_CUSTOM_HEADER   "kem/mlkem_fips202.h"
 #define MLK_CONFIG_SERIAL_FIPS202_ONLY
 
+/*
+ * Large temporaries (polynomial vectors, the matrix, the ciphertext
+ * copy) come from the caller's work buffer instead of the stack. Every
+ * function receives the buffer as its context parameter; allocations
+ * are freed in reverse order and cleared by mlkem-native before their
+ * release, so a stack-like allocator is enough (src/kem/mlkem768.c).
+ */
+struct br_mlkem768_work;
+#define MLK_CONFIG_CONTEXT_PARAMETER
+#define MLK_CONFIG_CONTEXT_PARAMETER_TYPE   struct br_mlkem768_work *
+#define MLK_CONFIG_CUSTOM_ALLOC_FREE
+#define MLK_CUSTOM_ALLOC(v, T, N, work) \
+	T *v = (T *)mlkem_work_alloc(work, sizeof(T) * (N))
+#define MLK_CUSTOM_FREE(v, T, N, work) \
+	mlkem_work_free(work, v)
+
 #endif

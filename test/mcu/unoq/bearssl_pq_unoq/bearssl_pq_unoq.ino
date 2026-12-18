@@ -64,6 +64,7 @@ static void report()
 			(unsigned long)v[NSAMP - 1], (unsigned long)(v[NSAMP / 2] / 160));
 		Monitor.println(line);
 	}
+	Monitor.println("=== end ===");
 }
 
 void setup()

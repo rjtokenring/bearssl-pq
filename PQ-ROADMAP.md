@@ -17,7 +17,7 @@ unchanged; development happens on topic branches.
 
 ## Hardware targets
 
-The PQ handshake needs more RAM than classic TLS 1.2 (see the memory budget
+The PQ handshake needs more RAM than classic TLS 1.2 (see the measured cost
 below), so the first targets are MCUs with **at least ~256 KB of SRAM**.
 
 | Family | Core | SRAM | Boards |
@@ -100,7 +100,10 @@ validation).
   Arduino UNO Q MCU through Zephyr (`test/mcu/unoq/run.sh`).
 - [ ] Footprint report: flash and RAM of a minimal TLS client sample, per
   target, tracked per commit. **Measure the baseline before phase 2**, so
-  that every removal is backed by numbers.
+  that every removal is backed by numbers. Done: `test/footprint/
+  footprint.sh` (any tree, upstream included, with a cross compiler);
+  Cortex-M33 numbers in the cost section below. Missing: other targets,
+  tracking per commit.
 
 ### 2. Remove obsolete and insecure code
 Goal: less attack surface, less code to carry into TLS 1.3, smaller
@@ -160,7 +163,9 @@ keeping the removal.
   every upstream symbol static; configuration in `src/kem/mlkem_config.h`,
   FIPS 202 from BearSSL (`src/kem/mlkem_fips202.h`, serial Keccak, no 4-way
   state). API `br_mlkem768_keygen/encaps/decaps()` in `bearssl_kem.h`,
-  deterministic (the caller provides `d || z` and `m`), no allocation.
+  deterministic (the caller provides `d || z` and `m`), no allocation:
+  the large temporaries go in a caller-provided work buffer
+  (`tmp_work_buffer`, `BR_MLKEM768_TMP_WORK_BUFFER_SIZE` = 14 368 B).
 - [x] Tests (`testcrypto MLKEM768`): 10 000 accumulated vectors
   (procedure and hash of Go's `crypto/mlkem` TestAccumulated); key
   generation against OpenSSL 3.5+; C2SP/CCTV "unlucky" (Encaps/Decaps)
@@ -173,31 +178,40 @@ keeping the removal.
   arduino:zephyr 1.1.1, sketch linked as LLEXT, GCC 14.3
   `-Os`): `test/mcu/unoq/run.sh` compiles and flashes a test
   sketch from the board and reads its report. All checks pass (SHA-3,
-  fixed vectors, 100 accumulated vectors). Measured 2026-12-18, n=100:
+  fixed vectors, 100 accumulated vectors). Measured 2026-12-18, n=100;
+  stack with the work buffer outside of it, and before (all on the
+  stack):
 
-  | ML-KEM-768 | cycles p50 | p95 | time p50 | stack (measured) |
-  |---|---|---|---|---|
-  | keygen | 1.43 M | 1.45 M | 8.9 ms | 12.0 KB |
-  | encaps | 1.63 M | 1.65 M | 10.2 ms | 15.2 KB |
-  | decaps | 1.98 M | 2.00 M | 12.4 ms | 20.0 KB |
+  | ML-KEM-768 | cycles p50 | p95 | time p50 | stack | before |
+  |---|---|---|---|---|---|
+  | keygen | 1.43 M | 1.45 M | 8.9 ms | 1912 B | 12 008 B |
+  | encaps | 1.64 M | 1.66 M | 10.2 ms | 1980 B | 15 180 B |
+  | decaps | 1.99 M | 2.01 M | 12.4 ms | 1972 B | 19 988 B |
 
-  Code size (clang 23 `-Os`, objects): ML-KEM 5.3 KB (Cortex-M0+) /
-  5.2 KB (M33), BearSSL Keccak 4.9 KB. Static stack estimate on Cortex-M0+
-  (clang): decaps 20.1 KB, encaps 17.9 KB, keygen 12.1 KB.
+  Code size: see the cost section below (GCC, linked). Before the work
+  buffer, clang 23 `-Os` objects: ML-KEM 5.3 KB (Cortex-M0+) / 5.2 KB
+  (M33), BearSSL Keccak 4.9 KB; static stack estimate on Cortex-M0+:
+  decaps 20.1 KB, encaps 17.9 KB, keygen 12.1 KB (not redone since).
 - [ ] RP2040 (Cortex-M0+) on hardware: cycles and stack.
-- [ ] Stack reduction: decaps needs ~20 KB (measured), above the ~14 KB
-  of the reference implementation. Not measured, from the clang frame
-  sizes: the largest frames are K-PKE.Encrypt (13.2 KB, with the full
-  matrix A of 4.6 KB) and decaps itself (5 KB, which seems to hold the
-  inlined K-PKE.Decrypt buffers during the re-encryption). Options, gain
-  to be measured: mlkem-native's `MLK_CONFIG_CUSTOM_ALLOC_FREE` with a
-  caller-provided workspace (would free the Decrypt buffers before
-  Encrypt), or upstream work on generating A row by row.
+- [x] Stack reduction: mlkem-native's `MLK_CONFIG_CUSTOM_ALLOC_FREE` and
+  `MLK_CONFIG_CONTEXT_PARAMETER` take the large temporaries from the
+  caller's work buffer, through a stack-like allocator in
+  `src/kem/mlkem768.c` (mlkem-native frees in reverse order and clears
+  each block). Decaps: 2.0 KB of stack + 14.0 KB of work buffer, instead
+  of 20.0 KB of stack: the K-PKE.Decrypt buffers are released before the
+  re-encryption, and the work buffer can be memory the caller has idle
+  (phase 5: part of the TLS buffer, to be verified). Cycles: decaps
+  +0.4 %, keygen and encaps within +0.2 % (separate builds, not
+  interleaved). Code: +0.8 KB. Test `MLKEM768` (work buffer): any alignment, any
+  initial content, no write outside of it, cleared on return.
+- [ ] Further, upstream: K-PKE.Encrypt holds the whole matrix A (4.6 KB
+  of the 14 KB); generating it row by row would save ~3 KB. Needs a
+  change in mlkem-native, to propose upstream.
 - [ ] RAM strategy for the client (phase 5): keep only the 64-byte seed
   (`d || z`) between ClientHello and ServerHello and re-derive `dk` at
-  decaps time. Weigh it against the measured stack: re-deriving needs
-  `ek` and `dk` buffers (3.5 KB) on top of the decaps stack, so it only
-  saves RAM if the engine context, not the stack peak, is the limit.
+  decaps time. Re-deriving needs `ek` and `dk` buffers (3.5 KB) on top
+  of the work buffer, so it only saves RAM if they can share idle
+  memory too.
 
 ### 4. TLS 1.3 client
 - [x] Key schedule (`src/ssl/tls13_kdf.c`): HKDF-Extract,
@@ -280,16 +294,90 @@ absent from the binary, C code **and** T0 bytecode.
   (`BR_X509_BUFSIZE_KEY`/`_SIG` are 520/512 today; ML-DSA-65 needs
   1952/3309).
 
-## Memory budget (indicative, to be measured)
+## Cost of the PQ key exchange on the UNO Q MCU (measured 2026-12-18)
 
-| Item | Size |
-|---|---|
-| TLS record buffer, mono (unchanged) | 16 709 B |
-| TLS record buffers, bidirectional | 33 178 B |
-| ML-KEM-768 seed kept between flights | 64 B |
-| ML-KEM-768 decapsulation key, if kept instead | 2400 B |
-| Client key share sent | 1216 B (written straight into the output buffer) |
-| ML-KEM-768 decaps stack (mlkem-native, measured on Cortex-M33) | 20.0 KB — to be reduced |
+STM32U585, Cortex-M33 160 MHz, GCC 14.3 `-Os`. Sizes in KiB (1024 B).
+"Classic" is the TLS 1.2 ECDHE client this fork must not get worse than;
+its key exchange crypto is the same as TLS 1.3 with X25519.
+
+**Time and stack of the primitives** (`test/mcu/unoq/run.sh
+bearssl_pq_bench`; n = 100 interleaved rounds after one warm-up, p95 at
+most 1.6 % above p50). Defaults on this target: `ec_all_m31`,
+`ecdsa_i31`, `rsa_i31`. Stack: high-water mark minus the 408 B of the
+benchmark's own frames (ML-KEM: measured directly by the test sketch).
+
+| Operation | p50 | stack |
+|---|---|---|
+| X25519 keygen / shared secret | 16.6 / 16.6 ms | 1092 / 1096 B |
+| P-256 keygen / shared secret | 39.4 / 56.9 ms | 1400 / 1452 B |
+| ECDSA P-256 verify | 104 ms | 2664 B |
+| ECDSA P-384 verify | 561 ms | 4152 B |
+| RSA-2048 PKCS#1 verify | 29.5 ms | 3104 B |
+| ML-KEM-768 keygen / encaps / decaps | 8.9 / 10.2 / 12.4 ms | 1912 / 1980 / 1972 B, + 14 368 B work buffer |
+| Keccak-f[1600], one permutation | 0.13 ms (21.5 k cycles) | |
+
+Keccak takes 57-65 % of ML-KEM time: 43 / 44 / 53 permutations per
+keygen / encaps / decaps (counted on the host) times the permutation
+cost measured on the target. Derived, not measured directly.
+
+**Client handshake crypto**: sums of the measured p50, not a measured
+handshake (the hybrid is wired in phase 5; transcript hashing, HKDF and
+record encryption are left out). The X25519MLKEM768 client adds ML-KEM
+keygen + decaps = 21.3 ms, assuming the same X25519 key in the hybrid and
+in the plain X25519 share (separate keys: +16.6 ms more). Certificate
+checks do not change:
+
+| Server chain | Classic (X25519) | X25519MLKEM768 |
+|---|---|---|
+| RSA-2048 (3 RSA verifies) | 122 ms | 143 ms (+18 %) |
+| ECDSA P-256 (3 P-256 verifies) | 345 ms | 366 ms (+6 %) |
+| P-256 key, P-384 CA chain (1 P-256 + 2 P-384 verifies) | 1.26 s | 1.28 s (+2 %) |
+
+**Code size** (`test/footprint/footprint.sh`: the client of
+`client_min.c`, ECDHE-ECDSA/RSA, AES-GCM, ChaCha20, SHA-256/384, minimal
+X.509, bare static link with `--gc-sections`; an Arduino sketch is built
+with `-mlong-calls` and comes out somewhat larger):
+
+| Build | code | constants | total | Δ |
+|---|---|---|---|---|
+| upstream BearSSL, TLS 1.2 | 33.5 | 10.9 | 44.4 | |
+| bearssl-pq, TLS 1.2 only | 36.6 | 13.2 | 49.9 | +5.5: the TLS 1.3 handshake code is always linked (T0, phase 6) |
+| bearssl-pq, TLS 1.3 + 1.2 | 38.4 | 13.3 | 51.8 | +1.9: TLS 1.3 records, RSA-PSS |
+| + ML-KEM-768 client (keygen, decaps) | 47.5 | 13.7 | 61.3 | +9.5: ML-KEM 4.8, Keccak 4.6 |
+
+**Against the chip and what a sketch gets.** The Zephyr loader of
+arduino:zephyr 1.1.1 takes ~262 KiB of flash and ~335 KiB of SRAM; the
+SRAM part includes the 256 KiB LLEXT heap, where a sketch (dynamic link
+mode, the default) gets its **code**, data and bss (only constants
+without relocations stay in flash; arduino-cli's "Global variables"
+counts the code too), and the 32 KiB stack of `setup()`/`loop()`.
+
+| | Classic TLS 1.2 | TLS 1.3 + X25519MLKEM768 |
+|---|---|---|
+| Code + constants | 44.4 KiB | 61.3 KiB |
+| — of chip flash (2048 KiB) | 2.2 % | 3.0 % |
+| Contexts + bidirectional I/O buffer (mono buffer: −16 KiB) | 38.8 KiB | 39.0 KiB + 0.1-2.3 KiB (phase 5, projected) |
+| Crypto stack peak | 4.1 KiB | 4.1 KiB (ML-KEM: 1.9 KiB) |
+| ML-KEM work buffer (caller-provided) | | 14.0 KiB, or 0 in idle TLS buffer memory (phase 5, to verify) |
+| — of chip SRAM (784 KiB), with the lines above | 5.5 % | 5.5-7.6 % |
+| Sketch heap (256 KiB): code + contexts + buffers | 72.2 KiB, 28 % | 86.5-102.8 KiB, 34-40 % |
+| Sketch stack (32 KiB): crypto peak | 13 % | 13 % (was 61 % before the work buffer) |
+| Key shares on the wire (client / server) | 32 / 32 B | 1216 / 1120 B (+ 32 / 0 with a plain X25519 share too) |
+
+Phase 5 projection: the client keeps `dk` (2400 B) or only the seed
+(64 B) between ClientHello and ServerHello; `ek` can be written straight
+into the output buffer and the ciphertext read in place from the input
+buffer. Re-deriving `dk` from the seed would need ~3.5 KiB of transient
+buffers next to the work buffer.
+
+With the work buffer the stack is no longer the issue (decaps took 61 %
+of a sketch's stack before). What remains is 14 KiB of temporary memory,
+which phase 5 should take from TLS buffer space idle during the key
+exchange. Time and flash grow little.
+
+Not measured yet: the stack of a whole handshake (only primitives), the
+wired hybrid (phase 5), Cortex-M0+ (RP2040), a static-link sketch (code
+in flash).
 
 ## Upstream relationship
 

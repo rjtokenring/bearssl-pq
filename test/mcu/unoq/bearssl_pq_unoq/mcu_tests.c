@@ -11,6 +11,12 @@
 
 #define STACK_SIZE   32768
 
+/*
+ * Stack bound of one ML-KEM operation, the work buffer being elsewhere
+ * (about 2 kB measured; 12 to 20 kB when everything was on the stack).
+ */
+#define MLKEM_STACK_MAX   4096
+
 K_THREAD_STACK_DEFINE(job_stack, STACK_SIZE);
 static struct k_thread job_thread;
 
@@ -20,6 +26,8 @@ static unsigned char ek[BR_MLKEM768_EK_SIZE];
 static unsigned char dk[BR_MLKEM768_DK_SIZE];
 static unsigned char ct[BR_MLKEM768_CT_SIZE];
 static unsigned char ct_rnd[BR_MLKEM768_CT_SIZE];
+/* Outside of the job stacks: their high-water mark is the stack alone. */
+static unsigned char mlkem_work[BR_MLKEM768_TMP_WORK_BUFFER_SIZE];
 
 static int
 hexval(int c)
@@ -128,10 +136,10 @@ job_accumulated(void)
 		br_shake_produce(&rng, seed, sizeof seed);
 		br_shake_produce(&rng, m, sizeof m);
 		br_shake_produce(&rng, ct_rnd, sizeof ct_rnd);
-		if (!br_mlkem768_keygen(ek, dk, seed)
-			|| !br_mlkem768_encaps(ct, k, ek, m)
-			|| !br_mlkem768_decaps(k_dec, ct, dk)
-			|| !br_mlkem768_decaps(k_rnd, ct_rnd, dk))
+		if (!br_mlkem768_keygen(ek, dk, seed, mlkem_work)
+			|| !br_mlkem768_encaps(ct, k, ek, m, mlkem_work)
+			|| !br_mlkem768_decaps(k_dec, ct, dk, mlkem_work)
+			|| !br_mlkem768_decaps(k_rnd, ct_rnd, dk, mlkem_work))
 		{
 			fail("accumulated: call failed");
 			return;
@@ -155,20 +163,23 @@ job_vectors(void)
 {
 	unsigned char k[32], k_dec[32];
 
-	if (!br_mlkem768_keygen(ek, dk, mlkem_keygen_seed)) {
+	if (!br_mlkem768_keygen(ek, dk, mlkem_keygen_seed, mlkem_work)) {
 		fail("keygen vector: call failed");
 	}
 	sha256_check("keygen vector: ek", ek, sizeof ek, mlkem_keygen_ek_sha256);
 	sha256_check("keygen vector: dk", dk, sizeof dk, mlkem_keygen_dk_sha256);
-	if (!br_mlkem768_encaps(ct, k, mlkem_unlucky_dk + 1152, mlkem_unlucky_m)
-		|| !br_mlkem768_decaps(k_dec, ct, mlkem_unlucky_dk))
+	if (!br_mlkem768_encaps(ct, k, mlkem_unlucky_dk + 1152, mlkem_unlucky_m,
+		mlkem_work)
+		|| !br_mlkem768_decaps(k_dec, ct, mlkem_unlucky_dk, mlkem_work))
 	{
 		fail("unlucky: call failed");
 	}
 	sha256_check("unlucky: ct", ct, sizeof ct, mlkem_unlucky_c_sha256);
 	check("unlucky: K", k, mlkem_unlucky_K, 32);
 	check("unlucky: decaps", k_dec, mlkem_unlucky_K, 32);
-	if (!br_mlkem768_decaps(k_dec, mlkem_strcmp_c, mlkem_strcmp_dk)) {
+	if (!br_mlkem768_decaps(k_dec, mlkem_strcmp_c, mlkem_strcmp_dk,
+		mlkem_work))
+	{
 		fail("strcmp: call failed");
 	}
 	check("strcmp: K", k_dec, mlkem_strcmp_K, 32);
@@ -184,19 +195,19 @@ job_timing(void)
 
 	memset(seed, 'T', sizeof seed);
 	memset(m, 'M', sizeof m);
-	br_mlkem768_keygen(ek, dk, seed);
-	br_mlkem768_encaps(ct, k, ek, m);
+	br_mlkem768_keygen(ek, dk, seed, mlkem_work);
+	br_mlkem768_encaps(ct, k, ek, m, mlkem_work);
 	for (i = 0; i < NSAMP; i ++) {
 		uint32_t t0, t1, t2, t3;
 
 		seed[0] = (unsigned char)i;
 		m[0] = (unsigned char)i;
 		t0 = k_cycle_get_32();
-		br_mlkem768_keygen(ek, dk, seed);
+		br_mlkem768_keygen(ek, dk, seed, mlkem_work);
 		t1 = k_cycle_get_32();
-		br_mlkem768_encaps(ct, k, ek, m);
+		br_mlkem768_encaps(ct, k, ek, m, mlkem_work);
 		t2 = k_cycle_get_32();
-		br_mlkem768_decaps(k, ct, dk);
+		br_mlkem768_decaps(k, ct, dk, mlkem_work);
 		t3 = k_cycle_get_32();
 		R.cyc[0][i] = t1 - t0;
 		R.cyc[1][i] = t2 - t1;
@@ -211,7 +222,7 @@ job_keygen(void)
 	unsigned char seed[64];
 
 	memset(seed, 1, sizeof seed);
-	br_mlkem768_keygen(ek, dk, seed);
+	br_mlkem768_keygen(ek, dk, seed, mlkem_work);
 }
 
 static void
@@ -220,7 +231,7 @@ job_encaps(void)
 	unsigned char m[32], k[32];
 
 	memset(m, 2, sizeof m);
-	br_mlkem768_encaps(ct, k, ek, m);
+	br_mlkem768_encaps(ct, k, ek, m, mlkem_work);
 }
 
 static void
@@ -228,7 +239,7 @@ job_decaps(void)
 {
 	unsigned char k[32];
 
-	br_mlkem768_decaps(k, ct, dk);
+	br_mlkem768_decaps(k, ct, dk, mlkem_work);
 }
 
 static void (*const jobs[])(void) = {
@@ -267,6 +278,11 @@ mcu_run_job(int idx)
 	R.job_cycles[idx] = k_cycle_get_32() - t0;
 	for (unused = 0; unused < size && buf[unused] == 0xAA; unused ++);
 	R.stack_used[idx] = (uint32_t)(size - unused);
+	if ((jobs[idx] == job_keygen || jobs[idx] == job_encaps
+		|| jobs[idx] == job_decaps) && R.stack_used[idx] > MLKEM_STACK_MAX)
+	{
+		fail("mlkem stack over 4096 B");
+	}
 	return unused > 0 ? 0 : -1;
 }
 
