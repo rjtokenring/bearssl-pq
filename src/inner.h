@@ -2225,6 +2225,17 @@ int br_ssl_engine_recvrec_finished(const br_ssl_engine_context *rc);
 void br_ssl_engine_flush_record(br_ssl_engine_context *cc);
 
 /*
+ * Get the output buffer as scratch memory, when nothing in it is in
+ * use: separate from the input buffer, no record waiting to be sent, no
+ * payload gathered, and nothing written by the handshake processor in
+ * its current run. Otherwise, NULL is returned. The buffer stays idle
+ * until the handshake processor writes to it. This is meant to be
+ * called from the handshake processor only.
+ */
+unsigned char *br_ssl_engine_idle_obuf(const br_ssl_engine_context *cc,
+	size_t *len);
+
+/*
  * Test whether there is some accumulated payload to send.
  */
 static inline int

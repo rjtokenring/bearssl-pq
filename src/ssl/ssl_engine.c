@@ -1167,6 +1167,20 @@ br_ssl_engine_flush_record(br_ssl_engine_context *cc)
 	cc->saved_hbuf_out = cc->hbuf_out = sendpld_buf(cc, &cc->hlen_out);
 }
 
+/* see inner.h */
+unsigned char *
+br_ssl_engine_idle_obuf(const br_ssl_engine_context *cc, size_t *len)
+{
+	if (cc->obuf == cc->ibuf || cc->hlen_out == 0
+		|| cc->hbuf_out != cc->saved_hbuf_out || cc->oxa != cc->oxc)
+	{
+		*len = 0;
+		return NULL;
+	}
+	*len = cc->obuf_len;
+	return cc->obuf;
+}
+
 /* see bearssl_ssl.h */
 unsigned char *
 br_ssl_engine_sendapp_buf(const br_ssl_engine_context *cc, size_t *len)
