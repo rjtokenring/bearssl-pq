@@ -281,6 +281,14 @@ run_case tls13-mlkem-mtls 'Client certificate' \
 	"$EC_CA -vmax tls13 $EC_CLI"
 run_case tls13-mlkem-server-x25519 'Shared groups: x25519$' \
 	"$EC_SRV $T13 -groups X25519" "$EC_CA -vmax tls13"
+# The key exchange group the client reports
+# (br_ssl_engine_get_tls13_group()).
+run_case tls13-group-mlkem 'key exchange group: +X25519MLKEM768$' \
+	"$EC_SRV $T13 -groups X25519MLKEM768" "$EC_CA -vmax tls13"
+run_case tls13-group-x25519 'key exchange group: +Curve25519$' \
+	"$EC_SRV $T13 -groups X25519" "$EC_CA -vmax tls13"
+run_case tls13-group-hrr-p256 'key exchange group: +secp256r1' \
+	"$EC_SRV $T13 -groups P-256" "$EC_CA -vmax tls13"
 # The server's plaintext handshake records cut to 7 bytes, or 1 byte:
 # the ML-KEM ciphertext arrives in many pieces.
 run_case tls13-mlkem-frag7 'Shared groups: X25519MLKEM768$' \

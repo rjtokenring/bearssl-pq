@@ -1419,11 +1419,13 @@ cc: read-mlkem-ct-chunk ( off len -- off len ) {
 	read16 open-elt
 	read16 dup 0x11EC = if
 		drop tls13-kem-select
+		0x11EC addr-tls13_group set16
 		read16 1120 = ifnot ERR_INVALID_ALGORITHM fail then
 		read-mlkem-ct
 		32
 	else
 		addr-ecdhe_curve get8 = ifnot ERR_INVALID_ALGORITHM fail then
+		addr-ecdhe_curve get8 addr-tls13_group set16
 		read16 dup 133 > if ERR_INVALID_ALGORITHM fail then
 	then
 	dup addr-ecdhe_point_len set8
@@ -2391,6 +2393,7 @@ cc: tls13-client-sign ( -- scheme sig-len ) {
 
 	0 addr-tls13_hrr set8
 	0 addr-tls13_cookie_len set16
+	0 addr-tls13_group set16
 	\ A key left by a handshake that failed before the ServerHello
 	\ is cleared now.
 	tls13-mlkem-clear

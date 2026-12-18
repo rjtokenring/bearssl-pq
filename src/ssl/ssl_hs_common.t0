@@ -178,6 +178,7 @@ addr-eng: protocol_names_num
 addr-eng: selected_protocol
 addr-eng: tls13
 addr-eng: tls13_kx_priv
+addr-eng: tls13_group
 addr-eng: tls13_c_secret
 addr-eng: tls13_s_secret
 

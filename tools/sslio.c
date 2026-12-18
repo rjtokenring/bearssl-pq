@@ -462,6 +462,19 @@ run_ssl_engine(br_ssl_engine_context *cc, unsigned long fd, unsigned flags)
 			get_suite_name_ext(
 				cc->session.cipher_suite, csn, sizeof csn);
 			fprintf(stderr, "   cipher suite:          %s\n", csn);
+			if (cc->session.version >= BR_TLS13) {
+				unsigned g;
+
+				g = br_ssl_engine_get_tls13_group(cc);
+				if (g == BR_TLS_GROUP_X25519MLKEM768) {
+					strcpy(csn, "X25519MLKEM768");
+				} else {
+					get_curve_name_ext((int)g,
+						csn, sizeof csn);
+				}
+				fprintf(stderr,
+					"   key exchange group:    %s\n", csn);
+			}
 			if (uses_ecdhe(cc->session.cipher_suite)) {
 				get_curve_name_ext(
 					br_ssl_engine_get_ecdhe_curve(cc),

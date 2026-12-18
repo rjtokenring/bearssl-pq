@@ -82,6 +82,11 @@ extern "C" {
 #define BR_SSL_TLS13_MLKEM768_OBUF_SIZE   (BR_MLKEM768_EK_SIZE \
 	+ BR_MLKEM768_TMP_WORK_BUFFER_SIZE)
 
+/**
+ * \brief TLS group identifier (NamedGroup) of X25519MLKEM768.
+ */
+#define BR_TLS_GROUP_X25519MLKEM768   0x11EC
+
 /*
  * Constants for known SSL/TLS protocol versions (SSL 3.0, TLS 1.0, TLS 1.1
  * and TLS 1.2). Note that though there is a constant for SSL 3.0, that
@@ -976,6 +981,12 @@ typedef struct {
 	 */
 	unsigned char tls13;
 	unsigned char tls13_skip_ccs;
+
+	/*
+	 * TLS 1.3: key exchange group (TLS NamedGroup value), set when
+	 * the ServerHello key share is accepted; 0 otherwise.
+	 */
+	uint16_t tls13_group;
 
 	/*
 	 * Shutdown flag: when set to non-zero, incoming record bytes
@@ -2144,6 +2155,24 @@ static inline int
 br_ssl_engine_get_ecdhe_curve(br_ssl_engine_context *cc)
 {
 	return cc->ecdhe_curve;
+}
+
+/**
+ * \brief Get the key exchange group of a TLS 1.3 handshake.
+ *
+ * After a TLS 1.3 handshake, this returns the group of the key
+ * exchange as a TLS NamedGroup value: `BR_TLS_GROUP_X25519MLKEM768`
+ * for the hybrid key exchange, otherwise the curve identifier (BearSSL
+ * curve identifiers are the TLS values, e.g. `BR_EC_curve25519`).
+ * It returns 0 if the handshake is not TLS 1.3, or not done yet.
+ *
+ * @param cc   SSL engine context.
+ * @return  the TLS 1.3 key exchange group, or 0.
+ */
+static inline unsigned
+br_ssl_engine_get_tls13_group(const br_ssl_engine_context *cc)
+{
+	return cc->tls13_group;
 }
 
 /**
