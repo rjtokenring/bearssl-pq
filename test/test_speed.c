@@ -1576,8 +1576,8 @@ test_speed_mlkem768_inner(const char *name, int op)
 
 	memset(seed, 'T', sizeof seed);
 	memset(m, 'M', sizeof m);
-	br_mlkem768_keygen(ek, dk, seed, mlkem_work);
-	br_mlkem768_encaps(ct, ss, ek, m, mlkem_work);
+	br_mlkem768_keygen(ek, dk, seed, mlkem_work, sizeof mlkem_work);
+	br_mlkem768_encaps(ct, ss, ek, m, mlkem_work, sizeof mlkem_work);
 	num = 10;
 	for (i = 0;; i ++) {
 		clock_t begin, end;
@@ -1588,13 +1588,16 @@ test_speed_mlkem768_inner(const char *name, int op)
 		for (k = (i == 0) ? 10 : num; k > 0; k --) {
 			switch (op) {
 			case 0:
-				br_mlkem768_keygen(ek, dk, seed, mlkem_work);
+				br_mlkem768_keygen(ek, dk, seed,
+					mlkem_work, sizeof mlkem_work);
 				break;
 			case 1:
-				br_mlkem768_encaps(ct, ss, ek, m, mlkem_work);
+				br_mlkem768_encaps(ct, ss, ek, m,
+					mlkem_work, sizeof mlkem_work);
 				break;
 			default:
-				br_mlkem768_decaps(ss, ct, dk, mlkem_work);
+				br_mlkem768_decaps(ss, ct, dk,
+					mlkem_work, sizeof mlkem_work);
 				break;
 			}
 		}

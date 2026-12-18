@@ -10376,10 +10376,14 @@ test_MLKEM768_accumulated(void)
 		br_shake_produce(&rng, seed, sizeof seed);
 		br_shake_produce(&rng, m, sizeof m);
 		br_shake_produce(&rng, ct_rnd, sizeof ct_rnd);
-		if (!br_mlkem768_keygen(ek, dk, seed, mlkem_work)
-			|| !br_mlkem768_encaps(ct, k, ek, m, mlkem_work)
-			|| !br_mlkem768_decaps(k_dec, ct, dk, mlkem_work)
-			|| !br_mlkem768_decaps(k_rnd, ct_rnd, dk, mlkem_work))
+		if (!br_mlkem768_keygen(ek, dk, seed,
+				mlkem_work, sizeof mlkem_work)
+			|| !br_mlkem768_encaps(ct, k, ek, m,
+					mlkem_work, sizeof mlkem_work)
+			|| !br_mlkem768_decaps(k_dec, ct, dk,
+					mlkem_work, sizeof mlkem_work)
+			|| !br_mlkem768_decaps(k_rnd, ct_rnd, dk,
+					mlkem_work, sizeof mlkem_work))
 		{
 			fprintf(stderr, "ML-KEM accumulated: call failed\n");
 			exit(EXIT_FAILURE);
@@ -10429,7 +10433,8 @@ test_MLKEM768_vectors(void)
 	static unsigned char ct[BR_MLKEM768_CT_SIZE];
 	unsigned char k[32], k_dec[32];
 
-	if (!br_mlkem768_keygen(ek, dk, mlkem_keygen_seed, mlkem_work)) {
+	if (!br_mlkem768_keygen(ek, dk, mlkem_keygen_seed,
+			mlkem_work, sizeof mlkem_work)) {
 		fprintf(stderr, "ML-KEM keygen: call failed\n");
 		exit(EXIT_FAILURE);
 	}
@@ -10441,8 +10446,9 @@ test_MLKEM768_vectors(void)
 	fflush(stdout);
 
 	if (!br_mlkem768_encaps(ct, k, mlkem_unlucky_dk + 1152,
-		mlkem_unlucky_m, mlkem_work)
-		|| !br_mlkem768_decaps(k_dec, ct, mlkem_unlucky_dk, mlkem_work))
+		mlkem_unlucky_m, mlkem_work, sizeof mlkem_work)
+		|| !br_mlkem768_decaps(k_dec, ct, mlkem_unlucky_dk,
+				mlkem_work, sizeof mlkem_work))
 	{
 		fprintf(stderr, "ML-KEM unlucky: call failed\n");
 		exit(EXIT_FAILURE);
@@ -10455,7 +10461,7 @@ test_MLKEM768_vectors(void)
 	fflush(stdout);
 
 	if (!br_mlkem768_decaps(k_dec, mlkem_strcmp_c, mlkem_strcmp_dk,
-		mlkem_work))
+			mlkem_work, sizeof mlkem_work))
 	{
 		fprintf(stderr, "ML-KEM strcmp: call failed\n");
 		exit(EXIT_FAILURE);
@@ -10490,8 +10496,9 @@ test_MLKEM768_checks(void)
 	for (u = 0; u < sizeof m; u ++) {
 		m[u] = (unsigned char)(u * 5 + 1);
 	}
-	if (!br_mlkem768_keygen(ek, dk, seed, mlkem_work)
-		|| !br_mlkem768_encaps(ct, k, ek, m, mlkem_work))
+	if (!br_mlkem768_keygen(ek, dk, seed, mlkem_work, sizeof mlkem_work)
+		|| !br_mlkem768_encaps(ct, k, ek, m,
+				mlkem_work, sizeof mlkem_work))
 	{
 		fprintf(stderr, "ML-KEM checks: call failed\n");
 		exit(EXIT_FAILURE);
@@ -10507,7 +10514,8 @@ test_MLKEM768_checks(void)
 	ek2[1] = (unsigned char)((ek2[1] & 0xF0) | 0x0D);
 	memset(ct2, 0xA5, sizeof ct2);
 	memset(k2, 0xA5, sizeof k2);
-	if (br_mlkem768_encaps(ct2, k2, ek2, m, mlkem_work)) {
+	if (br_mlkem768_encaps(ct2, k2, ek2, m,
+			mlkem_work, sizeof mlkem_work)) {
 		fprintf(stderr, "ML-KEM checks: coefficient q accepted\n");
 		exit(EXIT_FAILURE);
 	}
@@ -10517,7 +10525,8 @@ test_MLKEM768_checks(void)
 	memcpy(ek2, ek, sizeof ek);
 	ek2[1150] |= 0xF0;
 	ek2[1151] = 0xFF;
-	if (br_mlkem768_encaps(ct2, k2, ek2, m, mlkem_work)) {
+	if (br_mlkem768_encaps(ct2, k2, ek2, m,
+			mlkem_work, sizeof mlkem_work)) {
 		fprintf(stderr, "ML-KEM checks: coefficient 4095 accepted\n");
 		exit(EXIT_FAILURE);
 	}
@@ -10525,7 +10534,8 @@ test_MLKEM768_checks(void)
 	memcpy(ek2, ek, sizeof ek);
 	ek2[0] = 0x00;
 	ek2[1] = (unsigned char)((ek2[1] & 0xF0) | 0x0D);
-	if (!br_mlkem768_encaps(ct2, k2, ek2, m, mlkem_work)) {
+	if (!br_mlkem768_encaps(ct2, k2, ek2, m,
+			mlkem_work, sizeof mlkem_work)) {
 		fprintf(stderr, "ML-KEM checks: coefficient q-1 rejected\n");
 		exit(EXIT_FAILURE);
 	}
@@ -10539,7 +10549,7 @@ test_MLKEM768_checks(void)
 	memcpy(dk2, dk, sizeof dk);
 	dk2[sizeof dk2 - 64] ^= 0x01;
 	memset(k2, 0xA5, sizeof k2);
-	if (br_mlkem768_decaps(k2, ct, dk2, mlkem_work)) {
+	if (br_mlkem768_decaps(k2, ct, dk2, mlkem_work, sizeof mlkem_work)) {
 		fprintf(stderr, "ML-KEM checks: bad H(ek) accepted\n");
 		exit(EXIT_FAILURE);
 	}
@@ -10554,7 +10564,8 @@ test_MLKEM768_checks(void)
 	for (u = 0; u < 2; u ++) {
 		memcpy(ct2, ct, sizeof ct);
 		ct2[u == 0 ? 0 : sizeof ct2 - 1] ^= 0x80;
-		if (!br_mlkem768_decaps(k2, ct2, dk, mlkem_work)) {
+		if (!br_mlkem768_decaps(k2, ct2, dk,
+				mlkem_work, sizeof mlkem_work)) {
 			fprintf(stderr, "ML-KEM checks: decaps failed\n");
 			exit(EXIT_FAILURE);
 		}
@@ -10566,7 +10577,7 @@ test_MLKEM768_checks(void)
 		check_equals("ML-KEM checks: implicit rejection",
 			k2, ref, sizeof ref);
 	}
-	if (!br_mlkem768_decaps(k2, ct, dk, mlkem_work)) {
+	if (!br_mlkem768_decaps(k2, ct, dk, mlkem_work, sizeof mlkem_work)) {
 		fprintf(stderr, "ML-KEM checks: decaps failed\n");
 		exit(EXIT_FAILURE);
 	}
@@ -10596,8 +10607,10 @@ test_MLKEM768_work_buffer(void)
 		seed[u] = (unsigned char)(u * 7 + 1);
 	}
 	memset(m, 0x5C, sizeof m);
-	if (!br_mlkem768_keygen(ek_ref, dk_ref, seed, mlkem_work)
-		|| !br_mlkem768_encaps(ct_ref, k_ref, ek_ref, m, mlkem_work))
+	if (!br_mlkem768_keygen(ek_ref, dk_ref, seed,
+			mlkem_work, sizeof mlkem_work)
+		|| !br_mlkem768_encaps(ct_ref, k_ref, ek_ref, m,
+				mlkem_work, sizeof mlkem_work))
 	{
 		fprintf(stderr, "ML-KEM work buffer: reference failed\n");
 		exit(EXIT_FAILURE);
@@ -10616,14 +10629,18 @@ test_MLKEM768_work_buffer(void)
 					BR_MLKEM768_TMP_WORK_BUFFER_SIZE);
 				switch (op) {
 				case 0:
-					r = br_mlkem768_keygen(ek, dk, seed, w);
+					r = br_mlkem768_keygen(ek, dk, seed,
+						w,
+						BR_MLKEM768_TMP_WORK_BUFFER_SIZE);
 					break;
 				case 1:
-					r = br_mlkem768_encaps(ct, k, ek, m, w);
+					r = br_mlkem768_encaps(ct, k, ek, m,
+						w,
+						BR_MLKEM768_TMP_WORK_BUFFER_SIZE);
 					break;
 				default:
 					r = br_mlkem768_decaps(k_dec, ct, dk,
-						w);
+						w, BR_MLKEM768_TMP_WORK_BUFFER_SIZE);
 					break;
 				}
 				if (!r) {
@@ -10661,6 +10678,48 @@ test_MLKEM768_work_buffer(void)
 		}
 		printf(".");
 		fflush(stdout);
+	}
+
+	/* One byte short: rejected, nothing written. */
+	for (op = 0; op < 3; op ++) {
+		unsigned char *w = area + 32;
+		uint32_t r;
+
+		memset(area, 0x77, sizeof area);
+		memset(ek, 0xA5, sizeof ek);
+		memset(dk, 0xA5, sizeof dk);
+		memset(ct, 0xA5, sizeof ct);
+		memset(k, 0xA5, sizeof k);
+		switch (op) {
+		case 0:
+			r = br_mlkem768_keygen(ek, dk, seed,
+				w, BR_MLKEM768_TMP_WORK_BUFFER_SIZE - 1);
+			break;
+		case 1:
+			r = br_mlkem768_encaps(ct, k, ek_ref, m,
+				w, BR_MLKEM768_TMP_WORK_BUFFER_SIZE - 1);
+			break;
+		default:
+			r = br_mlkem768_decaps(k, ct_ref, dk_ref,
+				w, BR_MLKEM768_TMP_WORK_BUFFER_SIZE - 1);
+			break;
+		}
+		if (r) {
+			fprintf(stderr, "ML-KEM work buffer: op %d accepted"
+				" a short buffer\n", op);
+			exit(EXIT_FAILURE);
+		}
+		for (u = 0; u < sizeof area; u ++) {
+			if (area[u] != 0x77) {
+				fprintf(stderr, "ML-KEM work buffer: op %d"
+					" wrote a short buffer\n", op);
+				exit(EXIT_FAILURE);
+			}
+		}
+		check_mlkem_untouched("ML-KEM short buffer: ek", ek, sizeof ek);
+		check_mlkem_untouched("ML-KEM short buffer: dk", dk, sizeof dk);
+		check_mlkem_untouched("ML-KEM short buffer: ct", ct, sizeof ct);
+		check_mlkem_untouched("ML-KEM short buffer: K", k, sizeof k);
 	}
 	printf(" ");
 	fflush(stdout);

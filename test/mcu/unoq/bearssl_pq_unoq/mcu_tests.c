@@ -136,10 +136,14 @@ job_accumulated(void)
 		br_shake_produce(&rng, seed, sizeof seed);
 		br_shake_produce(&rng, m, sizeof m);
 		br_shake_produce(&rng, ct_rnd, sizeof ct_rnd);
-		if (!br_mlkem768_keygen(ek, dk, seed, mlkem_work)
-			|| !br_mlkem768_encaps(ct, k, ek, m, mlkem_work)
-			|| !br_mlkem768_decaps(k_dec, ct, dk, mlkem_work)
-			|| !br_mlkem768_decaps(k_rnd, ct_rnd, dk, mlkem_work))
+		if (!br_mlkem768_keygen(ek, dk, seed,
+				mlkem_work, sizeof mlkem_work)
+			|| !br_mlkem768_encaps(ct, k, ek, m,
+					mlkem_work, sizeof mlkem_work)
+			|| !br_mlkem768_decaps(k_dec, ct, dk,
+					mlkem_work, sizeof mlkem_work)
+			|| !br_mlkem768_decaps(k_rnd, ct_rnd, dk,
+					mlkem_work, sizeof mlkem_work))
 		{
 			fail("accumulated: call failed");
 			return;
@@ -163,14 +167,16 @@ job_vectors(void)
 {
 	unsigned char k[32], k_dec[32];
 
-	if (!br_mlkem768_keygen(ek, dk, mlkem_keygen_seed, mlkem_work)) {
+	if (!br_mlkem768_keygen(ek, dk, mlkem_keygen_seed,
+			mlkem_work, sizeof mlkem_work)) {
 		fail("keygen vector: call failed");
 	}
 	sha256_check("keygen vector: ek", ek, sizeof ek, mlkem_keygen_ek_sha256);
 	sha256_check("keygen vector: dk", dk, sizeof dk, mlkem_keygen_dk_sha256);
 	if (!br_mlkem768_encaps(ct, k, mlkem_unlucky_dk + 1152, mlkem_unlucky_m,
-		mlkem_work)
-		|| !br_mlkem768_decaps(k_dec, ct, mlkem_unlucky_dk, mlkem_work))
+			mlkem_work, sizeof mlkem_work)
+		|| !br_mlkem768_decaps(k_dec, ct, mlkem_unlucky_dk,
+				mlkem_work, sizeof mlkem_work))
 	{
 		fail("unlucky: call failed");
 	}
@@ -178,7 +184,7 @@ job_vectors(void)
 	check("unlucky: K", k, mlkem_unlucky_K, 32);
 	check("unlucky: decaps", k_dec, mlkem_unlucky_K, 32);
 	if (!br_mlkem768_decaps(k_dec, mlkem_strcmp_c, mlkem_strcmp_dk,
-		mlkem_work))
+			mlkem_work, sizeof mlkem_work))
 	{
 		fail("strcmp: call failed");
 	}
@@ -195,19 +201,19 @@ job_timing(void)
 
 	memset(seed, 'T', sizeof seed);
 	memset(m, 'M', sizeof m);
-	br_mlkem768_keygen(ek, dk, seed, mlkem_work);
-	br_mlkem768_encaps(ct, k, ek, m, mlkem_work);
+	br_mlkem768_keygen(ek, dk, seed, mlkem_work, sizeof mlkem_work);
+	br_mlkem768_encaps(ct, k, ek, m, mlkem_work, sizeof mlkem_work);
 	for (i = 0; i < NSAMP; i ++) {
 		uint32_t t0, t1, t2, t3;
 
 		seed[0] = (unsigned char)i;
 		m[0] = (unsigned char)i;
 		t0 = k_cycle_get_32();
-		br_mlkem768_keygen(ek, dk, seed, mlkem_work);
+		br_mlkem768_keygen(ek, dk, seed, mlkem_work, sizeof mlkem_work);
 		t1 = k_cycle_get_32();
-		br_mlkem768_encaps(ct, k, ek, m, mlkem_work);
+		br_mlkem768_encaps(ct, k, ek, m, mlkem_work, sizeof mlkem_work);
 		t2 = k_cycle_get_32();
-		br_mlkem768_decaps(k, ct, dk, mlkem_work);
+		br_mlkem768_decaps(k, ct, dk, mlkem_work, sizeof mlkem_work);
 		t3 = k_cycle_get_32();
 		R.cyc[0][i] = t1 - t0;
 		R.cyc[1][i] = t2 - t1;
@@ -222,7 +228,7 @@ job_keygen(void)
 	unsigned char seed[64];
 
 	memset(seed, 1, sizeof seed);
-	br_mlkem768_keygen(ek, dk, seed, mlkem_work);
+	br_mlkem768_keygen(ek, dk, seed, mlkem_work, sizeof mlkem_work);
 }
 
 static void
@@ -231,7 +237,7 @@ job_encaps(void)
 	unsigned char m[32], k[32];
 
 	memset(m, 2, sizeof m);
-	br_mlkem768_encaps(ct, k, ek, m, mlkem_work);
+	br_mlkem768_encaps(ct, k, ek, m, mlkem_work, sizeof mlkem_work);
 }
 
 static void
@@ -239,7 +245,7 @@ job_decaps(void)
 {
 	unsigned char k[32];
 
-	br_mlkem768_decaps(k, ct, dk, mlkem_work);
+	br_mlkem768_decaps(k, ct, dk, mlkem_work, sizeof mlkem_work);
 }
 
 static void (*const jobs[])(void) = {

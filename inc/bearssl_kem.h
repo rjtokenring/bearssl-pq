@@ -67,12 +67,24 @@ extern "C" {
  *
  * No dynamic allocation is performed. The large temporary values
  * (polynomial vectors, the public matrix, a copy of the ciphertext) go
- * in a work buffer of `BR_MLKEM768_TMP_WORK_BUFFER_SIZE` bytes that the
- * caller provides: static, on the stack, or memory that is idle at that
- * point. The functions then use about 2 kB of stack themselves (1.9 to
- * 2.0 kB measured on a Cortex-M33). The work buffer needs no alignment
- * and no initialisation, must not overlap the other arguments, and is
- * cleared before the function returns.
+ * in a work buffer of at least `BR_MLKEM768_TMP_WORK_BUFFER_SIZE` bytes
+ * that the caller provides. The functions then use about 2 kB of stack
+ * themselves (1980 to 2052 bytes measured on a Cortex-M33). The work
+ * buffer:
+ *
+ *  - needs no alignment and no initialisation, and must not overlap the
+ *    other arguments;
+ *
+ *  - holds secret values during the call and is cleared before the
+ *    function returns; nothing in it is kept from one call to the next;
+ *
+ *  - is best a static buffer, or memory that is idle at that point (for
+ *    instance a part of an I/O buffer that is not in use). Allocating it
+ *    from a heap for each call works but can fragment that heap, as
+ *    would any repeated allocation of 14 kB.
+ *
+ * Inside the work buffer, the temporary values are allocated and
+ * released in stack order: the buffer itself does not fragment.
  */
 
 /** \brief ML-KEM-768 key generation seed size (`d || z`, in bytes). */
@@ -97,7 +109,7 @@ extern "C" {
  * \brief Size of the work buffer of the ML-KEM-768 functions (in bytes).
  *
  * Decapsulation needs the most: 14336 bytes, plus up to 31 bytes lost to
- * the alignment of the buffer.
+ * the alignment of the buffer. A shorter buffer is rejected.
  */
 #define BR_MLKEM768_TMP_WORK_BUFFER_SIZE   14368
 
@@ -109,12 +121,15 @@ extern "C" {
  * \param dk     destination for the decapsulation key
  *               (`BR_MLKEM768_DK_SIZE` bytes).
  * \param seed   random seed `d || z` (`BR_MLKEM768_SEED_SIZE` bytes).
- * \param tmp_work_buffer   work buffer
- *                          (`BR_MLKEM768_TMP_WORK_BUFFER_SIZE` bytes).
- * \return  1 on success, 0 on error (both keys are then cleared).
+ * \param tmp_work_buffer   work buffer.
+ * \param tmp_work_len      work buffer length (in bytes), at least
+ *                          `BR_MLKEM768_TMP_WORK_BUFFER_SIZE`.
+ * \return  1 on success, 0 on error: the work buffer is too short (the
+ *          keys are then not written), or an internal error (the keys
+ *          are then cleared).
  */
 uint32_t br_mlkem768_keygen(void *ek, void *dk, const void *seed,
-	void *tmp_work_buffer);
+	void *tmp_work_buffer, size_t tmp_work_len);
 
 /**
  * \brief ML-KEM-768 encapsulation.
@@ -125,13 +140,16 @@ uint32_t br_mlkem768_keygen(void *ek, void *dk, const void *seed,
  *              bytes).
  * \param ek    encapsulation key (`BR_MLKEM768_EK_SIZE` bytes).
  * \param rnd   random bytes `m` (`BR_MLKEM768_RAND_SIZE` bytes).
- * \param tmp_work_buffer   work buffer
- *                          (`BR_MLKEM768_TMP_WORK_BUFFER_SIZE` bytes).
- * \return  1 on success, 0 if the encapsulation key is invalid (`ct` and
- *          `ss` are then not written).
+ * \param tmp_work_buffer   work buffer.
+ * \param tmp_work_len      work buffer length (in bytes), at least
+ *                          `BR_MLKEM768_TMP_WORK_BUFFER_SIZE`.
+ * \return  1 on success, 0 if the encapsulation key is invalid or the
+ *          work buffer too short (`ct` and `ss` are then not written),
+ *          or on an internal error (`ct` and `ss` are then cleared).
  */
 uint32_t br_mlkem768_encaps(void *ct, void *ss,
-	const void *ek, const void *rnd, void *tmp_work_buffer);
+	const void *ek, const void *rnd,
+	void *tmp_work_buffer, size_t tmp_work_len);
 
 /**
  * \brief ML-KEM-768 decapsulation.
@@ -144,13 +162,15 @@ uint32_t br_mlkem768_encaps(void *ct, void *ss,
  *             bytes).
  * \param ct   ciphertext (`BR_MLKEM768_CT_SIZE` bytes).
  * \param dk   decapsulation key (`BR_MLKEM768_DK_SIZE` bytes).
- * \param tmp_work_buffer   work buffer
- *                          (`BR_MLKEM768_TMP_WORK_BUFFER_SIZE` bytes).
+ * \param tmp_work_buffer   work buffer.
+ * \param tmp_work_len      work buffer length (in bytes), at least
+ *                          `BR_MLKEM768_TMP_WORK_BUFFER_SIZE`.
  * \return  1 on success, 0 if the decapsulation key is invalid (its
- *          hash check fails; `ss` is then not written).
+ *          hash check fails) or the work buffer too short (`ss` is then
+ *          not written), or on an internal error (`ss` is then cleared).
  */
 uint32_t br_mlkem768_decaps(void *ss, const void *ct, const void *dk,
-	void *tmp_work_buffer);
+	void *tmp_work_buffer, size_t tmp_work_len);
 
 #ifdef __cplusplus
 }

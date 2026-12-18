@@ -165,7 +165,8 @@ keeping the removal.
   state). API `br_mlkem768_keygen/encaps/decaps()` in `bearssl_kem.h`,
   deterministic (the caller provides `d || z` and `m`), no allocation:
   the large temporaries go in a caller-provided work buffer
-  (`tmp_work_buffer`, `BR_MLKEM768_TMP_WORK_BUFFER_SIZE` = 14 368 B).
+  (`tmp_work_buffer` and `tmp_work_len`, at least
+  `BR_MLKEM768_TMP_WORK_BUFFER_SIZE` = 14 368 B).
 - [x] Tests (`testcrypto MLKEM768`): 10 000 accumulated vectors
   (procedure and hash of Go's `crypto/mlkem` TestAccumulated); key
   generation against OpenSSL 3.5+; C2SP/CCTV "unlucky" (Encaps/Decaps)
@@ -184,9 +185,9 @@ keeping the removal.
 
   | ML-KEM-768 | cycles p50 | p95 | time p50 | stack | before |
   |---|---|---|---|---|---|
-  | keygen | 1.43 M | 1.45 M | 8.9 ms | 1912 B | 12 008 B |
-  | encaps | 1.64 M | 1.66 M | 10.2 ms | 1980 B | 15 180 B |
-  | decaps | 1.99 M | 2.01 M | 12.4 ms | 1972 B | 19 988 B |
+  | keygen | 1.43 M | 1.45 M | 8.9 ms | 1980 B | 12 008 B |
+  | encaps | 1.64 M | 1.66 M | 10.2 ms | 2052 B | 15 180 B |
+  | decaps | 1.99 M | 2.01 M | 12.4 ms | 2052 B | 19 988 B |
 
   Code size: see the cost section below (GCC, linked). Before the work
   buffer, clang 23 `-Os` objects: ML-KEM 5.3 KB (Cortex-M0+) / 5.2 KB
@@ -196,14 +197,25 @@ keeping the removal.
 - [x] Stack reduction: mlkem-native's `MLK_CONFIG_CUSTOM_ALLOC_FREE` and
   `MLK_CONFIG_CONTEXT_PARAMETER` take the large temporaries from the
   caller's work buffer, through a stack-like allocator in
-  `src/kem/mlkem768.c` (mlkem-native frees in reverse order and clears
-  each block). Decaps: 2.0 KB of stack + 14.0 KB of work buffer, instead
-  of 20.0 KB of stack: the K-PKE.Decrypt buffers are released before the
-  re-encryption, and the work buffer can be memory the caller has idle
-  (phase 5: part of the TLS buffer, to be verified). Cycles: decaps
-  +0.4 %, keygen and encaps within +0.2 % (separate builds, not
-  interleaved). Code: +0.8 KB. Test `MLKEM768` (work buffer): any alignment, any
-  initial content, no write outside of it, cleared on return.
+  `src/kem/mlkem768.c`: mlkem-native frees in reverse order and clears
+  each block, so the buffer cannot fragment. The allocator checks the
+  order: a block freed out of order is not released and the call fails
+  (outputs cleared). Decaps: 2.0 KB of stack + 14.0 KB of work buffer,
+  instead of 20.0 KB of stack: the K-PKE.Decrypt buffers are released
+  before the re-encryption, and the work buffer can be memory the
+  caller has idle (phase 5: part of the TLS buffer, to be verified).
+  Cycles: decaps +0.4 %, keygen and encaps within +0.2 % (separate
+  builds, not interleaved). Code: +0.8 KB.
+  - Measured on the host over 12 000 calls, error paths included:
+    134 000 allocations, at most 13 live blocks, no release out of
+    order, every call ends with an empty buffer; peak 10 112 / 13 216 /
+    14 336 B for keygen / encaps / decaps (the last one is
+    mlkem-native's `MLK_TOTAL_ALLOC_768_DECAPS`).
+  - Test `MLKEM768` (work buffer): any alignment, any initial content,
+    no write outside of it, cleared on return; one byte short is
+    rejected with nothing written. Mutants caught: a release out of
+    order in mlkem-native, the length check removed. On target, the
+    test sketch fails if one operation uses more than 4 KB of stack.
 - [ ] Further, upstream: K-PKE.Encrypt holds the whole matrix A (4.6 KB
   of the 14 KB); generating it row by row would save ~3 KB. Needs a
   change in mlkem-native, to propose upstream.
@@ -313,7 +325,7 @@ benchmark's own frames (ML-KEM: measured directly by the test sketch).
 | ECDSA P-256 verify | 104 ms | 2664 B |
 | ECDSA P-384 verify | 561 ms | 4152 B |
 | RSA-2048 PKCS#1 verify | 29.5 ms | 3104 B |
-| ML-KEM-768 keygen / encaps / decaps | 8.9 / 10.2 / 12.4 ms | 1912 / 1980 / 1972 B, + 14 368 B work buffer |
+| ML-KEM-768 keygen / encaps / decaps | 8.9 / 10.2 / 12.4 ms | 1980 / 2052 / 2052 B, + 14 368 B work buffer |
 | Keccak-f[1600], one permutation | 0.13 ms (21.5 k cycles) | |
 
 Keccak takes 57-65 % of ML-KEM time: 43 / 44 / 53 permutations per
@@ -357,7 +369,7 @@ counts the code too), and the 32 KiB stack of `setup()`/`loop()`.
 | Code + constants | 44.4 KiB | 61.3 KiB |
 | — of chip flash (2048 KiB) | 2.2 % | 3.0 % |
 | Contexts + bidirectional I/O buffer (mono buffer: −16 KiB) | 38.8 KiB | 39.0 KiB + 0.1-2.3 KiB (phase 5, projected) |
-| Crypto stack peak | 4.1 KiB | 4.1 KiB (ML-KEM: 1.9 KiB) |
+| Crypto stack peak | 4.1 KiB | 4.1 KiB (ML-KEM: 2.0 KiB) |
 | ML-KEM work buffer (caller-provided) | | 14.0 KiB, or 0 in idle TLS buffer memory (phase 5, to verify) |
 | — of chip SRAM (784 KiB), with the lines above | 5.5 % | 5.5-7.6 % |
 | Sketch heap (256 KiB): code + contexts + buffers | 72.2 KiB, 28 % | 86.5-102.8 KiB, 34-40 % |

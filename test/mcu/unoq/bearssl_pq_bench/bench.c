@@ -129,8 +129,9 @@ bench_setup(void)
 
 	fill(kseed, sizeof kseed, 9);
 	fill(krnd, sizeof krnd, 10);
-	if (!br_mlkem768_keygen(ek, dk, kseed, mlkem_work)
-		|| !br_mlkem768_encaps(ct, kss, ek, krnd, mlkem_work))
+	if (!br_mlkem768_keygen(ek, dk, kseed, mlkem_work, sizeof mlkem_work)
+		|| !br_mlkem768_encaps(ct, kss, ek, krnd,
+				mlkem_work, sizeof mlkem_work))
 	{
 		fail("setup: mlkem");
 	}
@@ -176,11 +177,14 @@ bench_op(int op)
 			BR_HASH_OID_SHA256, sizeof hout, &rsa_pk, hout) == 1
 			&& memcmp(hout, hash256, sizeof hout) == 0;
 	case 7:
-		return br_mlkem768_keygen(ek, dk, kseed, mlkem_work) == 1;
+		return br_mlkem768_keygen(ek, dk, kseed,
+				mlkem_work, sizeof mlkem_work) == 1;
 	case 8:
-		return br_mlkem768_encaps(ct, kss, ek, krnd, mlkem_work) == 1;
+		return br_mlkem768_encaps(ct, kss, ek, krnd,
+				mlkem_work, sizeof mlkem_work) == 1;
 	case 9:
-		return br_mlkem768_decaps(kss, ct, dk, mlkem_work) == 1;
+		return br_mlkem768_decaps(kss, ct, dk,
+				mlkem_work, sizeof mlkem_work) == 1;
 	case 10:
 		/* 10 permutations: the output is exactly 10 blocks. */
 		br_shake_init(&sc, 128);

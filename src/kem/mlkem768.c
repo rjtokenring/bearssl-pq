@@ -28,25 +28,43 @@
  * Work buffer allocator. mlkem-native takes its large temporaries
  * through MLK_CUSTOM_ALLOC / MLK_CUSTOM_FREE (src/kem/mlkem_config.h)
  * and frees them in reverse order, already cleared: the buffer is used
- * as a stack. Blocks are aligned on 32 bytes (MLK_DEFAULT_ALIGN).
+ * as a stack, so it cannot fragment. Blocks are aligned on 32 bytes
+ * (MLK_DEFAULT_ALIGN).
+ *
+ * The order is checked: the offsets of the live blocks are kept, and a
+ * block that is not the last one allocated is not released (the free
+ * space never overlaps a live block). Such a call reports an error, as
+ * does one that returns with blocks still allocated.
  */
+#define MLKEM_WORK_DEPTH   16
+
 struct br_mlkem768_work {
 	unsigned char *buf;
 	size_t len;
 	size_t off;
+	size_t live[MLKEM_WORK_DEPTH];
+	unsigned depth;
+	unsigned bad;
 };
 
-static void
-mlkem_work_init(struct br_mlkem768_work *w, void *tmp_work_buffer)
+static int
+mlkem_work_init(struct br_mlkem768_work *w,
+	void *tmp_work_buffer, size_t tmp_work_len)
 {
 	unsigned char *buf;
 	size_t skip;
 
+	if (tmp_work_len < BR_MLKEM768_TMP_WORK_BUFFER_SIZE) {
+		return 0;
+	}
 	buf = tmp_work_buffer;
 	skip = (size_t)(-(uintptr_t)buf & 31);
 	w->buf = buf + skip;
-	w->len = BR_MLKEM768_TMP_WORK_BUFFER_SIZE - skip;
+	w->len = tmp_work_len - skip;
 	w->off = 0;
+	w->depth = 0;
+	w->bad = 0;
+	return 1;
 }
 
 static void *
@@ -55,9 +73,10 @@ mlkem_work_alloc(struct br_mlkem768_work *w, size_t len)
 	void *p;
 
 	len = (len + 31) & ~(size_t)31;
-	if (len > w->len - w->off) {
+	if (w->depth == MLKEM_WORK_DEPTH || len > w->len - w->off) {
 		return NULL;
 	}
+	w->live[w->depth ++] = w->off;
 	p = w->buf + w->off;
 	w->off += len;
 	return p;
@@ -66,7 +85,37 @@ mlkem_work_alloc(struct br_mlkem768_work *w, size_t len)
 static void
 mlkem_work_free(struct br_mlkem768_work *w, void *p)
 {
-	w->off = (size_t)((unsigned char *)p - w->buf);
+	size_t off;
+
+	off = (size_t)((unsigned char *)p - w->buf);
+	if (w->depth > 0 && w->live[w->depth - 1] == off) {
+		w->depth --;
+		w->off = off;
+	} else {
+		w->bad = 1;
+	}
+}
+
+/*
+ * Result of a call: success of mlkem-native, and every block released
+ * in order. If mlkem-native succeeded but the order check failed, its
+ * outputs (out1 and out2, out2 may be NULL) are cleared.
+ */
+static uint32_t
+mlkem_work_result(const struct br_mlkem768_work *w, int r,
+	void *out1, size_t len1, void *out2, size_t len2)
+{
+	if (r != 0) {
+		return 0;
+	}
+	if (w->bad != 0 || w->depth != 0) {
+		memset(out1, 0, len1);
+		if (out2 != NULL) {
+			memset(out2, 0, len2);
+		}
+		return 0;
+	}
+	return 1;
 }
 
 /*
@@ -86,32 +135,43 @@ typedef char br_mlkem768_work_size_check[
 /* see bearssl_kem.h */
 uint32_t
 br_mlkem768_keygen(void *ek, void *dk, const void *seed,
-	void *tmp_work_buffer)
+	void *tmp_work_buffer, size_t tmp_work_len)
 {
 	struct br_mlkem768_work w;
 
-	mlkem_work_init(&w, tmp_work_buffer);
-	return MLK768(keypair_derand)(ek, dk, seed, &w) == 0;
+	if (!mlkem_work_init(&w, tmp_work_buffer, tmp_work_len)) {
+		return 0;
+	}
+	return mlkem_work_result(&w,
+		MLK768(keypair_derand)(ek, dk, seed, &w),
+		ek, BR_MLKEM768_EK_SIZE, dk, BR_MLKEM768_DK_SIZE);
 }
 
 /* see bearssl_kem.h */
 uint32_t
 br_mlkem768_encaps(void *ct, void *ss, const void *ek, const void *rnd,
-	void *tmp_work_buffer)
+	void *tmp_work_buffer, size_t tmp_work_len)
 {
 	struct br_mlkem768_work w;
 
-	mlkem_work_init(&w, tmp_work_buffer);
-	return MLK768(enc_derand)(ct, ss, ek, rnd, &w) == 0;
+	if (!mlkem_work_init(&w, tmp_work_buffer, tmp_work_len)) {
+		return 0;
+	}
+	return mlkem_work_result(&w,
+		MLK768(enc_derand)(ct, ss, ek, rnd, &w),
+		ct, BR_MLKEM768_CT_SIZE, ss, BR_MLKEM768_SS_SIZE);
 }
 
 /* see bearssl_kem.h */
 uint32_t
 br_mlkem768_decaps(void *ss, const void *ct, const void *dk,
-	void *tmp_work_buffer)
+	void *tmp_work_buffer, size_t tmp_work_len)
 {
 	struct br_mlkem768_work w;
 
-	mlkem_work_init(&w, tmp_work_buffer);
-	return MLK768(dec)(ss, ct, dk, &w) == 0;
+	if (!mlkem_work_init(&w, tmp_work_buffer, tmp_work_len)) {
+		return 0;
+	}
+	return mlkem_work_result(&w, MLK768(dec)(ss, ct, dk, &w),
+		ss, BR_MLKEM768_SS_SIZE, NULL, 0);
 }

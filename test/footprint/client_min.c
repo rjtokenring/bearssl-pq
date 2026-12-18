@@ -101,8 +101,10 @@ fp_client(const char *host, unsigned char *data, size_t len)
 		unsigned char *dk = ek + BR_MLKEM768_EK_SIZE;
 		unsigned char *work = dk + BR_MLKEM768_DK_SIZE;
 
-		if (!br_mlkem768_keygen(ek, dk, data, work)
-			|| !br_mlkem768_decaps(data, ek, dk, work))
+		if (!br_mlkem768_keygen(ek, dk, data,
+				work, BR_MLKEM768_TMP_WORK_BUFFER_SIZE)
+			|| !br_mlkem768_decaps(data, ek, dk,
+					work, BR_MLKEM768_TMP_WORK_BUFFER_SIZE))
 		{
 			return -1;
 		}
