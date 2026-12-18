@@ -37,14 +37,17 @@ br_tls13_hkdf_extract(const br_hash_class *dig,
 	const void *salt, size_t salt_len,
 	const void *ikm, size_t ikm_len, void *prk)
 {
+	static const unsigned char empty[1] = { 0 };
 	br_hmac_key_context kc;
 	br_hmac_context hc;
 
 	/*
 	 * An absent salt is a string of hash-length zeros; HMAC pads
-	 * its key with zeros anyway, so an empty key is equivalent.
+	 * its key with zeros anyway, so an empty key is equivalent. The
+	 * key pointer must not be null, even for an empty key: it goes
+	 * to memcpy().
 	 */
-	br_hmac_key_init(&kc, dig, salt, salt_len);
+	br_hmac_key_init(&kc, dig, salt != NULL ? salt : empty, salt_len);
 	br_hmac_init(&hc, &kc, 0);
 	br_hmac_update(&hc, ikm, ikm_len);
 	br_hmac_out(&hc, prk);
