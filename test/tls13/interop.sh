@@ -189,6 +189,11 @@ run_case tls13-mtls-hrr 'Client certificate' \
 	"$EC_SRV $T13 -groups P-256 -Verify 1 -CAfile $S/cert-root-ec.pem" \
 	"$EC_CA -vmax tls13 $EC_CLI"
 
+# Supported groups: X25519 first (the preferred curve), then the other
+# curves in increasing ID values.
+run_case tls13-groups-order 'Supported groups: x25519:secp256r1:' \
+	"$EC_SRV $T13" "$EC_CA -vmax tls13"
+
 # Post-handshake KeyUpdate from the server.
 ku_case tls13-keyupdate-requested K
 ku_case tls13-keyupdate-not-requested k
