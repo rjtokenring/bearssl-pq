@@ -44,8 +44,9 @@ fits into the BearSSL engine, so that work can resume from here.
     application secret until the client Finished is sent;
   - `tls13_kx_priv[32]`: private key of the key share sent in the
     ClientHello (X25519, or P-256 after HelloRetryRequest);
-  - `imlkem`: ML-KEM-768 implementation, set by
-    `br_ssl_engine_set_mlkem768()`; without it the client offers no
+  - `imlkem`: ML-KEM-768 implementation, set (with a buffer for the
+    decapsulation key, kept in the client context as a pointer) by
+    `br_ssl_client_set_mlkem768()`; without it the client offers no
     hybrid and ML-KEM is not linked;
   - record engine vtables `igcm13_in/out`, `ichapol13_in/out`, set by
     `br_ssl_engine_set_gcm13()` / `set_chapol13()` (so TLS 1.2-only
@@ -122,7 +123,7 @@ keys with a KeyUpdate reply. No renegotiation in TLS 1.3.
   both points.
   - ClientHello: key generation with the output buffer as work buffer
     (and `ek` at its end); the decapsulation key (2400 bytes) goes to
-    the client context (`tls13_mlkem_dk`). It contains `ek` (FIPS 203:
+    the caller's buffer (`tls13_mlkem_dk`). It contains `ek` (FIPS 203:
     dk = dk_PKE || ek || H(ek) || z), written from there into the
     key share.
   - ServerHello (1120 bytes: ciphertext, then X25519): the ciphertext

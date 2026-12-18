@@ -29,6 +29,9 @@ static const uint16_t suites[] = {
 br_ssl_client_context fp_cc;
 br_x509_minimal_context fp_xc;
 unsigned char fp_iobuf[BR_SSL_BUFSIZE_BIDI];
+#ifdef FP_MLKEM
+unsigned char fp_mlkem_dk[BR_MLKEM768_DK_SIZE];
+#endif
 
 int fp_sock_read(void *ctx, unsigned char *buf, size_t len);
 int fp_sock_write(void *ctx, const unsigned char *buf, size_t len);
@@ -76,7 +79,8 @@ fp_client(const char *host, unsigned char *data, size_t len)
 		&br_sslrec_in_chapol13_vtable, &br_sslrec_out_chapol13_vtable);
 #endif
 #ifdef FP_MLKEM
-	br_ssl_engine_set_mlkem768(&cc->eng, &br_mlkem768_portable);
+	br_ssl_client_set_mlkem768(cc, &br_mlkem768_portable,
+		fp_mlkem_dk, sizeof fp_mlkem_dk);
 #endif
 
 	br_ssl_engine_set_buffer(&cc->eng, fp_iobuf, sizeof fp_iobuf, 1);

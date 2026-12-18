@@ -84,8 +84,14 @@ make_pms_rsa(br_ssl_client_context *ctx, int prf_id)
 	/*
 	 * Make PMS.
 	 */
+	/*
+	 * The PMS starts with the version sent in the ClientHello
+	 * (RFC 5246, 7.4.7.1), which is at most TLS 1.2 even when
+	 * TLS 1.3 is enabled.
+	 */
 	pms = ctx->eng.pad + nlen - 48;
-	br_enc16be(pms, ctx->eng.version_max);
+	br_enc16be(pms, ctx->eng.version_max > BR_TLS12
+		? BR_TLS12 : ctx->eng.version_max);
 	br_hmac_drbg_generate(&ctx->eng.rng, pms + 2, 46);
 	br_ssl_engine_compute_master(&ctx->eng, prf_id, pms, 48);
 
@@ -119,19 +125,23 @@ make_pms_rsa(br_ssl_client_context *ctx, int prf_id)
 static void
 tls13_mlkem_clear(br_ssl_client_context *ctx)
 {
-	memset(ctx->tls13_mlkem_dk, 0, sizeof ctx->tls13_mlkem_dk);
+	if (ctx->tls13_mlkem_dk != NULL) {
+		memset(ctx->tls13_mlkem_dk, 0, BR_MLKEM768_DK_SIZE);
+	}
 	ctx->tls13_kem &= 1;
 }
 
 /*
  * TLS 1.3, X25519MLKEM768, first ClientHello: the hybrid is offered if
- * there is an ML-KEM implementation, the key share is for X25519, and
+ * there is an ML-KEM implementation (and a buffer for the decapsulation
+ * key, set with it), the key share is for X25519, and
  * the output buffer is idle (hence separate from the input buffer) and
  * large enough; otherwise, X25519 is offered alone. The key pair is
  * generated with the output buffer as work buffer (and the
- * encapsulation key at its end); the decapsulation key goes to
- * tls13_mlkem_dk, which also contains the encapsulation key (FIPS 203:
- * dk = dk_PKE || ek || H(ek) || z), written from there in the key share.
+ * encapsulation key at its end); the decapsulation key goes to the
+ * caller's buffer (tls13_mlkem_dk), and contains the encapsulation key
+ * (FIPS 203: dk = dk_PKE || ek || H(ek) || z), written from there in
+ * the key share.
  * After a HelloRetryRequest, the key share is for the requested group
  * only. Returned value is 1 on success, 0 on error.
  */
@@ -148,7 +158,9 @@ tls13_mlkem_keygen(br_ssl_client_context *ctx, int curve)
 		return 1;
 	}
 	ctx->tls13_kem = 0;
-	if (ctx->eng.imlkem == NULL || curve != BR_EC_curve25519) {
+	if (ctx->eng.imlkem == NULL || ctx->tls13_mlkem_dk == NULL
+		|| curve != BR_EC_curve25519)
+	{
 		return 1;
 	}
 	buf = br_ssl_engine_idle_obuf(&ctx->eng, &len);
@@ -854,7 +866,6 @@ addr-ctx: hash_id
 addr-ctx: tls13_hrr
 addr-ctx: tls13_cookie_len
 addr-ctx: tls13_kem
-addr-ctx: tls13_mlkem_dk
 
 \ Test bits of the X25519MLKEM768 state (tls13_kem): 1 = advertised,
 \ 2 = key share sent, 4 = selected by the server.
@@ -962,6 +973,38 @@ cc: tls13-make-key-share ( curve -- len ) {
 	}
 	T0_PUSH(len);
 }
+
+\ Write some bytes of the ML-KEM encapsulation key, from offset 'off':
+\ it is in the decapsulation key, after dk_PKE (1152 bytes).
+cc: write-mlkem-ek-chunk ( off len -- off len ) {
+	size_t clen = ENG->hlen_out;
+	if (clen > 0) {
+		uint32_t off, len;
+
+		len = T0_POP();
+		off = T0_POP();
+		if ((size_t)len < clen) {
+			clen = (size_t)len;
+		}
+		memcpy(ENG->hbuf_out, CTX->tls13_mlkem_dk + 1152 + off, clen);
+		if (ENG->record_type_out == BR_SSL_HANDSHAKE) {
+			br_multihash_update(&ENG->mhash, ENG->hbuf_out, clen);
+		}
+		T0_PUSH(off + (uint32_t)clen);
+		T0_PUSH(len - (uint32_t)clen);
+		ENG->hbuf_out += clen;
+		ENG->hlen_out -= clen;
+	}
+}
+
+\ Write the ML-KEM encapsulation key (1184 bytes).
+: write-mlkem-ek ( -- )
+	0 1184
+	begin
+		write-mlkem-ek-chunk
+		dup 0 = if 2drop ret then
+		wait-co drop
+	again ;
 
 \ Length of Key Share extension (TLS 1.3 only). The public value length
 \ is kept in ecdhe_point_len while the ClientHello is written; the
@@ -1155,7 +1198,7 @@ cc: ext-ALPN-length ( -- len ) {
 				\ X25519MLKEM768: ek (in dk, after dk_PKE),
 				\ then the X25519 public value.
 				0x11EC write16 1216 write16
-				addr-tls13_mlkem_dk 1152 + 1184 write-blob
+				write-mlkem-ek
 				addr-pad 32 write-blob
 			then
 			addr-ecdhe_curve get8 write16   \ group

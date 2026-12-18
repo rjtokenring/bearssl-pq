@@ -1860,39 +1860,10 @@ br_ssl_engine_get_ec(br_ssl_engine_context *cc)
 }
 
 /**
- * \brief Set the ML-KEM-768 implementation.
- *
- * With an implementation set, a TLS 1.3 client offers the hybrid key
- * exchange X25519MLKEM768 (RFC 10024) in its first ClientHello, next
- * to a plain X25519 key share with the same X25519 key. It needs:
- *
- *  - X25519 in the EC implementation;
- *
- *  - separate input and output buffers, with an output buffer of at
- *    least `BR_SSL_TLS13_MLKEM768_OBUF_SIZE` bytes (the default
- *    `BR_SSL_BUFSIZE_OUTPUT` is enough). ML-KEM works in the output
- *    buffer while it is idle: when the ClientHello is written, and when
- *    the ServerHello is read. With a shared (mono) buffer, a smaller
- *    output buffer, or data still to be sent when the ClientHello is
- *    written, the client offers X25519 only. The ClientHello must be
- *    sent before the ServerHello is processed.
- *
- * The client context keeps the ML-KEM decapsulation key (2400 bytes)
- * from the ClientHello to the ServerHello, and clears it afterwards.
- *
- * \param cc       SSL engine context.
- * \param imlkem   ML-KEM-768 implementation (or `NULL`).
- */
-static inline void
-br_ssl_engine_set_mlkem768(br_ssl_engine_context *cc,
-	const br_mlkem768_impl *imlkem)
-{
-	cc->imlkem = imlkem;
-}
-
-/**
  * \brief Get the ML-KEM-768 implementation configured in the provided
  * engine.
+ *
+ * A client sets it with `br_ssl_client_set_mlkem768()`.
  *
  * \param cc   SSL engine context.
  * \return  the ML-KEM-768 implementation (or `NULL`).
@@ -2856,10 +2827,12 @@ struct br_ssl_client_context_ {
 	 * TLS 1.3 hybrid key exchange X25519MLKEM768: bit 0 = advertised
 	 * in supported_groups, bit 1 = key share sent (the decapsulation
 	 * key is in tls13_mlkem_dk), bit 2 = selected by the server (the
-	 * ciphertext is at the start of the output buffer).
+	 * ciphertext is at the start of the output buffer). The buffer
+	 * for the decapsulation key (BR_MLKEM768_DK_SIZE bytes) belongs to
+	 * the caller.
 	 */
 	unsigned char tls13_kem;
-	unsigned char tls13_mlkem_dk[BR_MLKEM768_DK_SIZE];
+	unsigned char *tls13_mlkem_dk;
 
 	/*
 	 * Bit field for algoithms (hash + signature) supported by the
@@ -2904,6 +2877,57 @@ struct br_ssl_client_context_ {
 	br_rsa_public irsapub;
 #endif
 };
+
+/**
+ * \brief Enable the X25519MLKEM768 hybrid key exchange (TLS 1.3).
+ *
+ * With an ML-KEM-768 implementation and a buffer for the decapsulation
+ * key, a TLS 1.3 client offers the hybrid key exchange X25519MLKEM768
+ * (RFC 10024) in its first ClientHello, next to a plain X25519 key
+ * share with the same X25519 key. It also needs:
+ *
+ *  - X25519 in the EC implementation;
+ *
+ *  - separate input and output buffers, with an output buffer of at
+ *    least `BR_SSL_TLS13_MLKEM768_OBUF_SIZE` bytes (the default
+ *    `BR_SSL_BUFSIZE_OUTPUT` is enough). ML-KEM works in the output
+ *    buffer while it is idle: when the ClientHello is written, and when
+ *    the ServerHello is read. With a shared (mono) buffer, a smaller
+ *    output buffer, or data still to be sent when the ClientHello is
+ *    written, the client offers X25519 only. The ClientHello must be
+ *    sent before the ServerHello is processed.
+ *
+ * The buffer `dk_buffer` receives the ML-KEM decapsulation key, a
+ * secret, from the ClientHello to the ServerHello; it is cleared then,
+ * whatever the server selects, and the engine does not use it outside
+ * of that span. A handshake that fails before the ServerHello leaves
+ * the key in the buffer: the caller clears it, or the next handshake
+ * overwrites it. A TLS 1.2 renegotiation is a handshake too (it can
+ * be refused with `BR_OPT_NO_RENEGOTIATION`). The buffer needs no
+ * alignment, must not overlap the I/O buffers, and must stay valid
+ * while the context is in use.
+ *
+ * A `NULL` implementation or buffer, or a buffer shorter than
+ * `BR_MLKEM768_DK_SIZE` bytes, disables the hybrid key exchange.
+ *
+ * \param cc          client context.
+ * \param imlkem      ML-KEM-768 implementation (or `NULL`).
+ * \param dk_buffer   buffer for the decapsulation key (or `NULL`).
+ * \param dk_len      buffer length (in bytes).
+ */
+static inline void
+br_ssl_client_set_mlkem768(br_ssl_client_context *cc,
+	const br_mlkem768_impl *imlkem, void *dk_buffer, size_t dk_len)
+{
+	if (imlkem == NULL || dk_buffer == NULL
+		|| dk_len < BR_MLKEM768_DK_SIZE)
+	{
+		imlkem = NULL;
+		dk_buffer = NULL;
+	}
+	cc->eng.imlkem = imlkem;
+	cc->tls13_mlkem_dk = (unsigned char *)dk_buffer;
+}
 
 /**
  * \brief Get the hash functions and signature algorithms supported by
@@ -2961,7 +2985,7 @@ br_ssl_client_get_server_curve(const br_ssl_client_context *cc)
  * cipher suites and used implementations, as specified by the profile
  * name 'xxx'. Defined profile names are:
  *
- *    full    all supported versions and suites; constant-time implementations
+ *    full    TLS 1.2 and 1.3, all supported suites; constant-time implementations
  *    TODO: add other profiles
  */
 
@@ -2969,10 +2993,15 @@ br_ssl_client_get_server_curve(const br_ssl_client_context *cc)
  * \brief SSL client profile: full.
  *
  * This function initialises the provided SSL client context with
- * all supported algorithms and cipher suites. It also initialises
+ * all supported algorithms and cipher suites, for TLS 1.2 and TLS 1.3
+ * (TLS 1.0 and 1.1 are not offered, see RFC 8996). It also initialises
  * a companion X.509 validation engine with all supported algorithms,
  * and the provided trust anchors; the X.509 engine will be used by
  * the client context to validate the server's certificate.
+ *
+ * The X25519MLKEM768 hybrid key exchange is not enabled: it needs a
+ * buffer for the ML-KEM decapsulation key, given with
+ * `br_ssl_client_set_mlkem768()`.
  *
  * \param cc                  client context to initialise.
  * \param xc                  X.509 validation context to initialise.

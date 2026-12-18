@@ -31,7 +31,9 @@ br_ssl_client_init_full(br_ssl_client_context *cc,
 	const br_x509_trust_anchor *trust_anchors, size_t trust_anchors_num)
 {
 	/*
-	 * The "full" profile supports all implemented cipher suites.
+	 * The "full" profile supports TLS 1.2 and TLS 1.3, with all
+	 * implemented cipher suites. TLS 1.0 and 1.1 are not offered
+	 * (deprecated by RFC 8996).
 	 *
 	 * Rationale for suite order, from most important to least
 	 * important rule:
@@ -50,6 +52,9 @@ br_ssl_client_init_full(br_ssl_client_context *cc,
 	 *    strong enough, and AES-256 is 40% more expensive).
 	 */
 	static const uint16_t suites[] = {
+		BR_TLS_CHACHA20_POLY1305_SHA256,
+		BR_TLS_AES_128_GCM_SHA256,
+		BR_TLS_AES_256_GCM_SHA384,
 		BR_TLS_ECDHE_ECDSA_WITH_CHACHA20_POLY1305_SHA256,
 		BR_TLS_ECDHE_RSA_WITH_CHACHA20_POLY1305_SHA256,
 		BR_TLS_ECDHE_ECDSA_WITH_AES_128_GCM_SHA256,
@@ -98,12 +103,10 @@ br_ssl_client_init_full(br_ssl_client_context *cc,
 	};
 
 	/*
-	 * All hash functions are activated.
-	 * Note: the X.509 validation engine will nonetheless refuse to
-	 * validate signatures that use MD5 as hash function.
+	 * All hash functions but MD5 are activated (MD5 only served the
+	 * TLS 1.0 and 1.1 PRF and signatures).
 	 */
 	static const br_hash_class *hashes[] = {
-		&br_md5_vtable,
 		&br_sha1_vtable,
 		&br_sha224_vtable,
 		&br_sha256_vtable,
@@ -114,11 +117,11 @@ br_ssl_client_init_full(br_ssl_client_context *cc,
 	int id;
 
 	/*
-	 * Reset client context and set supported versions from TLS-1.0
-	 * to TLS-1.2 (inclusive).
+	 * Reset client context and set supported versions from TLS-1.2
+	 * to TLS-1.3 (inclusive).
 	 */
 	br_ssl_client_zero(cc);
-	br_ssl_engine_set_versions(&cc->eng, BR_TLS10, BR_TLS12);
+	br_ssl_engine_set_versions(&cc->eng, BR_TLS12, BR_TLS13);
 
 	/*
 	 * X.509 engine uses SHA-256 to hash certificate DN (for
@@ -138,6 +141,7 @@ br_ssl_client_init_full(br_ssl_client_context *cc,
 	br_ssl_client_set_default_rsapub(cc);
 	br_ssl_engine_set_default_rsavrfy(&cc->eng);
 	br_ssl_engine_set_default_ecdsa(&cc->eng);
+	br_ssl_engine_set_rsapssvrfy(&cc->eng, br_rsa_pss_vrfy_get_default());
 	br_x509_minimal_set_rsa(xc, br_ssl_engine_get_rsavrfy(&cc->eng));
 	br_x509_minimal_set_ecdsa(xc,
 		br_ssl_engine_get_ec(&cc->eng),
@@ -147,10 +151,10 @@ br_ssl_client_init_full(br_ssl_client_context *cc,
 	 * Set supported hash functions, for the SSL engine and for the
 	 * X.509 engine.
 	 */
-	for (id = br_md5_ID; id <= br_sha512_ID; id ++) {
+	for (id = br_sha1_ID; id <= br_sha512_ID; id ++) {
 		const br_hash_class *hc;
 
-		hc = hashes[id - 1];
+		hc = hashes[id - br_sha1_ID];
 		br_ssl_engine_set_hash(&cc->eng, id, hc);
 		br_x509_minimal_set_hash(xc, id, hc);
 	}
@@ -163,7 +167,6 @@ br_ssl_client_init_full(br_ssl_client_context *cc,
 	/*
 	 * Set the PRF implementations.
 	 */
-	br_ssl_engine_set_prf10(&cc->eng, &br_tls10_prf);
 	br_ssl_engine_set_prf_sha256(&cc->eng, &br_tls12_sha256_prf);
 	br_ssl_engine_set_prf_sha384(&cc->eng, &br_tls12_sha384_prf);
 
@@ -176,4 +179,14 @@ br_ssl_client_init_full(br_ssl_client_context *cc,
 	br_ssl_engine_set_default_aes_gcm(&cc->eng);
 	br_ssl_engine_set_default_des_cbc(&cc->eng);
 	br_ssl_engine_set_default_chapol(&cc->eng);
+
+	/*
+	 * TLS 1.3 record protection. The X25519MLKEM768 hybrid key
+	 * exchange needs a buffer from the caller: it is enabled with
+	 * br_ssl_client_set_mlkem768().
+	 */
+	br_ssl_engine_set_gcm13(&cc->eng,
+		&br_sslrec_in_gcm13_vtable, &br_sslrec_out_gcm13_vtable);
+	br_ssl_engine_set_chapol13(&cc->eng,
+		&br_sslrec_in_chapol13_vtable, &br_sslrec_out_chapol13_vtable);
 }

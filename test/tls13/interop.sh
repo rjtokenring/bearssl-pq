@@ -188,6 +188,11 @@ run_case tls12-ec-offer13 'version: +TLS 1\.2' "$EC_SRV -tls1_2" \
 	"$EC_CA -vmax tls13"
 run_case tls12-rsa-offer13 'version: +TLS 1\.2' "$RSA_SRV -tls1_2" \
 	"$RSA_CA -vmax tls13"
+# TLS 1.2 static RSA key exchange from a client that offers TLS 1.3: the
+# premaster secret carries the ClientHello version (0x0303).
+run_case tls12-rsa-kx-offer13 'Cipher is AES128-GCM-SHA256' \
+	"$RSA_SRV -tls1_2 -cipher AES128-GCM-SHA256:@SECLEVEL=0" \
+	"$RSA_CA -vmax tls13 -cs AES_128_GCM_SHA256,RSA_WITH_AES_128_GCM_SHA256"
 # TLS 1.2 mTLS: the server requires a client certificate.
 run_case tls12-mtls-ec 'Client certificate' \
 	"$EC_SRV -tls1_2 -Verify 1 -CAfile $S/cert-root-ec.pem" "$EC_CA $EC_CLI"

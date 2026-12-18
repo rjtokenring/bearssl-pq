@@ -47,6 +47,9 @@
 
 #include "brssl.h"
 
+/* Decapsulation key of the X25519MLKEM768 key exchange (TLS 1.3). */
+static unsigned char mlkem_dk[BR_MLKEM768_DK_SIZE];
+
 static int
 host_connect(const char *host, const char *port, int verbose)
 {
@@ -1049,8 +1052,9 @@ do_client(int argc, char *argv[])
 			 * signature types, and the TLS 1.3 record engines.
 			 */
 			br_ssl_engine_set_default_ec(&cc.eng);
-			br_ssl_engine_set_mlkem768(&cc.eng,
-				&br_mlkem768_portable);
+			br_ssl_client_set_mlkem768(&cc,
+				&br_mlkem768_portable,
+				mlkem_dk, sizeof mlkem_dk);
 			br_ssl_engine_set_default_rsavrfy(&cc.eng);
 			br_ssl_engine_set_default_ecdsa(&cc.eng);
 			br_ssl_engine_set_rsapssvrfy(&cc.eng,

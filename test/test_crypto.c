@@ -10237,31 +10237,20 @@ static br_ssl_client_context dg_cc;
 static br_x509_minimal_context dg_xc;
 static unsigned char dg_buf[BR_SSL_BUFSIZE_BIDI];
 
+/*
+ * Send the client the records it has to send, then a TLS 1.2 ServerHello
+ * (ECDHE_RSA_WITH_AES_128_GCM_SHA256, no extension) whose random ends
+ * with 'tail'. Returned value is the client error after processing it.
+ */
 static int
-downgrade_try(const unsigned char *tail, unsigned vmax)
+tls12_server_hello(br_ssl_client_context *cc, const unsigned char *tail)
 {
-	static const uint16_t suites[] = {
-		BR_TLS_AES_128_GCM_SHA256,
-		BR_TLS_ECDHE_RSA_WITH_AES_128_GCM_SHA256
-	};
 	unsigned char rec[47];
 	unsigned char *buf;
 	size_t len, off;
 
-	br_ssl_client_init_full(&dg_cc, &dg_xc, NULL, 0);
-	br_ssl_engine_set_versions(&dg_cc.eng, BR_TLS12, vmax);
-	if (vmax >= BR_TLS13) {
-		br_ssl_engine_set_suites(&dg_cc.eng, suites, 2);
-	} else {
-		br_ssl_engine_set_suites(&dg_cc.eng, suites + 1, 1);
-	}
-	br_ssl_engine_set_buffer(&dg_cc.eng, dg_buf, sizeof dg_buf, 1);
-	br_ssl_engine_inject_entropy(&dg_cc.eng, "downgrade test", 14);
-	if (!br_ssl_client_reset(&dg_cc, "localhost", 0)) {
-		return -1;
-	}
-	while ((buf = br_ssl_engine_sendrec_buf(&dg_cc.eng, &len)) != NULL) {
-		br_ssl_engine_sendrec_ack(&dg_cc.eng, len);
+	while ((buf = br_ssl_engine_sendrec_buf(&cc->eng, &len)) != NULL) {
+		br_ssl_engine_sendrec_ack(&cc->eng, len);
 	}
 
 	/* Record header, ServerHello header, version, random. */
@@ -10282,7 +10271,7 @@ downgrade_try(const unsigned char *tail, unsigned vmax)
 
 	off = 0;
 	while (off < sizeof rec) {
-		buf = br_ssl_engine_recvrec_buf(&dg_cc.eng, &len);
+		buf = br_ssl_engine_recvrec_buf(&cc->eng, &len);
 		if (buf == NULL) {
 			break;
 		}
@@ -10290,10 +10279,33 @@ downgrade_try(const unsigned char *tail, unsigned vmax)
 			len = sizeof rec - off;
 		}
 		memcpy(buf, rec + off, len);
-		br_ssl_engine_recvrec_ack(&dg_cc.eng, len);
+		br_ssl_engine_recvrec_ack(&cc->eng, len);
 		off += len;
 	}
-	return br_ssl_engine_last_error(&dg_cc.eng);
+	return br_ssl_engine_last_error(&cc->eng);
+}
+
+static int
+downgrade_try(const unsigned char *tail, unsigned vmax)
+{
+	static const uint16_t suites[] = {
+		BR_TLS_AES_128_GCM_SHA256,
+		BR_TLS_ECDHE_RSA_WITH_AES_128_GCM_SHA256
+	};
+
+	br_ssl_client_init_full(&dg_cc, &dg_xc, NULL, 0);
+	br_ssl_engine_set_versions(&dg_cc.eng, BR_TLS12, vmax);
+	if (vmax >= BR_TLS13) {
+		br_ssl_engine_set_suites(&dg_cc.eng, suites, 2);
+	} else {
+		br_ssl_engine_set_suites(&dg_cc.eng, suites + 1, 1);
+	}
+	br_ssl_engine_set_buffer(&dg_cc.eng, dg_buf, sizeof dg_buf, 1);
+	br_ssl_engine_inject_entropy(&dg_cc.eng, "downgrade test", 14);
+	if (!br_ssl_client_reset(&dg_cc, "localhost", 0)) {
+		return -1;
+	}
+	return tls12_server_hello(&dg_cc, tail);
 }
 
 static void
@@ -10330,6 +10342,279 @@ test_TLS13_downgrade(void)
 	}
 
 	printf("done.\n");
+	fflush(stdout);
+}
+
+/*
+ * X25519MLKEM768 in the ClientHello, with the decapsulation key in a
+ * caller buffer (mh_dk, one spare byte): offered only with an ML-KEM
+ * implementation, a buffer of BR_MLKEM768_DK_SIZE bytes and separate
+ * I/O buffers. The encapsulation key sent is the one inside the
+ * decapsulation key, the X25519 value is the same in both key shares,
+ * and the buffer is cleared when the server selects TLS 1.2.
+ */
+static br_ssl_client_context mh_cc;
+static br_x509_minimal_context mh_xc;
+static unsigned char mh_buf[BR_SSL_BUFSIZE_BIDI];
+static unsigned char mh_dk[BR_MLKEM768_DK_SIZE + 1];
+static unsigned char hello_rec[4096];
+
+/*
+ * Start a client offering TLS 1.2 and 1.3 (bidirectional buffer, or a
+ * shared one if 'mono'), with ML-KEM and a 'dk_len' buffer; copy its
+ * first record (the ClientHello) to hello_rec. Returned value is the
+ * record length, or 0 on error.
+ */
+static size_t
+mlkem_hello(int mono, size_t dk_len)
+{
+	static const uint16_t suites[] = {
+		BR_TLS_AES_128_GCM_SHA256,
+		BR_TLS_ECDHE_RSA_WITH_AES_128_GCM_SHA256
+	};
+	unsigned char *buf;
+	size_t len;
+
+	br_ssl_client_init_full(&mh_cc, &mh_xc, NULL, 0);
+	br_ssl_engine_set_versions(&mh_cc.eng, BR_TLS12, BR_TLS13);
+	br_ssl_engine_set_suites(&mh_cc.eng, suites, 2);
+	br_ssl_client_set_mlkem768(&mh_cc, &br_mlkem768_portable,
+		mh_dk, dk_len);
+	if (mono) {
+		br_ssl_engine_set_buffer(&mh_cc.eng,
+			mh_buf, BR_SSL_BUFSIZE_MONO, 0);
+	} else {
+		br_ssl_engine_set_buffer(&mh_cc.eng, mh_buf, sizeof mh_buf, 1);
+	}
+	br_ssl_engine_inject_entropy(&mh_cc.eng, "ML-KEM hello", 12);
+	if (!br_ssl_client_reset(&mh_cc, "localhost", 0)) {
+		return 0;
+	}
+	buf = br_ssl_engine_sendrec_buf(&mh_cc.eng, &len);
+	if (buf == NULL || len > sizeof hello_rec) {
+		return 0;
+	}
+	memcpy(hello_rec, buf, len);
+	return len;
+}
+
+/*
+ * Find an extension in the ClientHello record hello_rec (rlen bytes,
+ * the whole message in one record): its data and length, or NULL.
+ */
+static const unsigned char *
+client_hello_ext(size_t rlen, unsigned type, size_t *len)
+{
+	size_t off, end;
+
+	off = 5 + 4 + 2 + 32;
+	off += 1 + hello_rec[off];
+	off += 2 + br_dec16be(hello_rec + off);
+	off += 1 + hello_rec[off];
+	end = off + 2 + br_dec16be(hello_rec + off);
+	if (end > rlen) {
+		return NULL;
+	}
+	off += 2;
+	while (off + 4 <= end) {
+		unsigned t;
+		size_t l;
+
+		t = br_dec16be(hello_rec + off);
+		l = br_dec16be(hello_rec + off + 2);
+		off += 4;
+		if (t == type) {
+			*len = l;
+			return hello_rec + off;
+		}
+		off += l;
+	}
+	return NULL;
+}
+
+/*
+ * Check the ClientHello in hello_rec: first group in supported_groups and
+ * in key_share is X25519MLKEM768 if 'hybrid', X25519 otherwise.
+ */
+static void
+mlkem_hello_check(const char *banner, size_t rlen, int hybrid)
+{
+	const unsigned char *groups, *ks;
+	size_t glen, klen;
+
+	groups = client_hello_ext(rlen, 0x000A, &glen);
+	ks = client_hello_ext(rlen, 0x0033, &klen);
+	if (groups == NULL || ks == NULL || glen < 6 || klen < 6) {
+		fprintf(stderr, "%s: no groups or key share\n", banner);
+		exit(EXIT_FAILURE);
+	}
+	if (br_dec16be(groups + 2) != (hybrid ? 0x11EC : 29)
+		|| br_dec16be(ks + 2) != (hybrid ? 0x11EC : 29))
+	{
+		fprintf(stderr, "%s: first group 0x%04X, first share 0x%04X\n",
+			banner, br_dec16be(groups + 2), br_dec16be(ks + 2));
+		exit(EXIT_FAILURE);
+	}
+	if (hybrid) {
+		/* 0x11EC (1216: ek || X25519), then X25519 (32). */
+		if (klen != 2 + 4 + 1216 + 4 + 32
+			|| br_dec16be(ks + 4) != 1216
+			|| br_dec16be(ks + 6 + 1216) != 29
+			|| br_dec16be(ks + 8 + 1216) != 32)
+		{
+			fprintf(stderr, "%s: bad key share layout\n", banner);
+			exit(EXIT_FAILURE);
+		}
+		check_equals("ML-KEM hello: ek", ks + 6, mh_dk + 1152, 1184);
+		check_equals("ML-KEM hello: X25519", ks + 6 + 1184,
+			ks + 10 + 1216, 32);
+	}
+}
+
+static void
+test_TLS13_mlkem_hello(void)
+{
+	static const unsigned char plain[] = "\x55\x55\x55\x55\x55\x55\x55\x55";
+	size_t rlen, u;
+	int err;
+
+	printf("Test TLS 1.3 X25519MLKEM768 ClientHello: ");
+	fflush(stdout);
+
+	/* Hybrid offered; the TLS 1.2 ServerHello clears the buffer. */
+	memset(mh_dk, 0xA5, sizeof mh_dk);
+	rlen = mlkem_hello(0, BR_MLKEM768_DK_SIZE);
+	mlkem_hello_check("ML-KEM hello", rlen, 1);
+	if (mh_dk[BR_MLKEM768_DK_SIZE] != 0xA5) {
+		fprintf(stderr, "ML-KEM hello: wrote past the buffer\n");
+		exit(EXIT_FAILURE);
+	}
+	err = tls12_server_hello(&mh_cc, plain);
+	if (err != 0) {
+		fprintf(stderr, "ML-KEM hello: TLS 1.2 rejected: %d\n", err);
+		exit(EXIT_FAILURE);
+	}
+	for (u = 0; u < BR_MLKEM768_DK_SIZE; u ++) {
+		if (mh_dk[u] != 0) {
+			fprintf(stderr, "ML-KEM hello: dk not cleared\n");
+			exit(EXIT_FAILURE);
+		}
+	}
+	printf(".");
+	fflush(stdout);
+
+	/* Buffer one byte short: X25519 only, buffer untouched. */
+	memset(mh_dk, 0xA5, sizeof mh_dk);
+	rlen = mlkem_hello(0, BR_MLKEM768_DK_SIZE - 1);
+	mlkem_hello_check("ML-KEM hello, short buffer", rlen, 0);
+	for (u = 0; u < sizeof mh_dk; u ++) {
+		if (mh_dk[u] != 0xA5) {
+			fprintf(stderr, "ML-KEM hello: short buffer written\n");
+			exit(EXIT_FAILURE);
+		}
+	}
+	printf(".");
+	fflush(stdout);
+
+	/* Shared I/O buffer: X25519 only. */
+	rlen = mlkem_hello(1, BR_MLKEM768_DK_SIZE);
+	mlkem_hello_check("ML-KEM hello, mono buffer", rlen, 0);
+	printf(".");
+	fflush(stdout);
+
+	printf(" done.\n");
+	fflush(stdout);
+}
+
+/*
+ * ClientHello of the full client profile with its defaults: TLS 1.3 and
+ * 1.2 only, TLS 1.3 suites first, an X25519 key share (no hybrid
+ * without a decapsulation key buffer), RSA-PSS signatures.
+ */
+static void
+test_TLS13_client_full(void)
+{
+	static const unsigned char versions[] = { 4, 0x03, 0x04, 0x03, 0x03 };
+	static const uint16_t first_suites[] = {
+		BR_TLS_CHACHA20_POLY1305_SHA256,
+		BR_TLS_AES_128_GCM_SHA256,
+		BR_TLS_AES_256_GCM_SHA384
+	};
+	const unsigned char *ext;
+	unsigned char *buf;
+	size_t rlen, elen, off, u;
+	int pss;
+
+	printf("Test TLS 1.3 full client profile: ");
+	fflush(stdout);
+
+	br_ssl_client_init_full(&mh_cc, &mh_xc, NULL, 0);
+	br_ssl_engine_set_buffer(&mh_cc.eng, mh_buf, sizeof mh_buf, 1);
+	br_ssl_engine_inject_entropy(&mh_cc.eng, "full client", 11);
+	if (!br_ssl_client_reset(&mh_cc, "localhost", 0)) {
+		fprintf(stderr, "full client: reset failed\n");
+		exit(EXIT_FAILURE);
+	}
+	buf = br_ssl_engine_sendrec_buf(&mh_cc.eng, &rlen);
+	if (buf == NULL || rlen > sizeof hello_rec) {
+		fprintf(stderr, "full client: no ClientHello\n");
+		exit(EXIT_FAILURE);
+	}
+	memcpy(hello_rec, buf, rlen);
+
+	if (br_dec16be(hello_rec + 9) != 0x0303) {
+		fprintf(stderr, "full client: legacy version 0x%04X\n",
+			br_dec16be(hello_rec + 9));
+		exit(EXIT_FAILURE);
+	}
+	ext = client_hello_ext(rlen, 0x002B, &elen);
+	if (ext == NULL || elen != sizeof versions) {
+		fprintf(stderr, "full client: bad supported_versions\n");
+		exit(EXIT_FAILURE);
+	}
+	check_equals("full client: versions", ext, versions, sizeof versions);
+	printf(".");
+	fflush(stdout);
+
+	off = 5 + 4 + 2 + 32;
+	off += 1 + hello_rec[off];
+	for (u = 0; u < 3; u ++) {
+		if (br_dec16be(hello_rec + off + 2 + 2 * u) != first_suites[u]) {
+			fprintf(stderr, "full client: suite %u is 0x%04X\n",
+				(unsigned)u,
+				br_dec16be(hello_rec + off + 2 + 2 * u));
+			exit(EXIT_FAILURE);
+		}
+	}
+	printf(".");
+	fflush(stdout);
+
+	mlkem_hello_check("full client", rlen, 0);
+	ext = client_hello_ext(rlen, 0x000A, &elen);
+	for (u = 2; u + 2 <= elen; u += 2) {
+		if (br_dec16be(ext + u) == 0x11EC) {
+			fprintf(stderr, "full client: X25519MLKEM768 offered\n");
+			exit(EXIT_FAILURE);
+		}
+	}
+	printf(".");
+	fflush(stdout);
+
+	ext = client_hello_ext(rlen, 0x000D, &elen);
+	pss = 0;
+	for (u = 2; ext != NULL && u + 2 <= elen; u += 2) {
+		if (br_dec16be(ext + u) == 0x0804) {
+			pss = 1;
+		}
+	}
+	if (!pss) {
+		fprintf(stderr, "full client: no rsa_pss_rsae_sha256\n");
+		exit(EXIT_FAILURE);
+	}
+	printf(".");
+	fflush(stdout);
+
+	printf(" done.\n");
 	fflush(stdout);
 }
 
@@ -10773,6 +11058,8 @@ static const struct {
 	STU(TLS13_records_chapol),
 	STU(TLS13_engine_switch),
 	STU(TLS13_downgrade),
+	STU(TLS13_mlkem_hello),
+	STU(TLS13_client_full),
 	STU(HMAC_DRBG),
 	STU(AESCTR_DRBG),
 	STU(PRF),

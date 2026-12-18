@@ -151,6 +151,12 @@ Every removal: tests updated, footprint delta recorded, interop re-checked.
 Conflicts with future upstream fixes in removed code are resolved by
 keeping the removal.
 
+- [x] The full client profile (`br_ssl_client_init_full()`) offers TLS
+  1.2 and 1.3 only, without MD5 and the TLS 1.0 PRF; it adds the TLS 1.3
+  suites, records and RSA-PSS. Test `TLS13_client_full` (testcrypto).
+  The library still implements TLS 1.0 and 1.1 (engine, server,
+  explicit `br_ssl_engine_set_versions()`).
+
 ### 3. Primitives
 - [x] **SHA3-224/256/384/512** (`src/hash/sha3.c`, API in `bearssl_kdf.h`
   next to SHAKE): the Keccak sponge of `src/kdf/shake.c` with the SHA-3
@@ -220,7 +226,8 @@ keeping the removal.
   of the 14 KB); generating it row by row would save ~3 KB. Needs a
   change in mlkem-native, to propose upstream.
 - [x] RAM strategy for the client (phase 5): the client keeps `dk`
-  (2400 B) in its context between ClientHello and ServerHello. Keeping
+  (2400 B) between ClientHello and ServerHello, in a buffer of the
+  caller (only clients that enable the hybrid pay for it). Keeping
   only the 64-byte seed does not fit: decapsulation after re-deriving
   `dk` needs `dk` + ciphertext + work buffer = 17 856 B, more than the
   default output buffer (16 469 B), the only memory idle at that point.
@@ -251,19 +258,24 @@ keeping the removal.
   The T0 compiler reports the maximum stack depth (`ds`/`rs`): it must stay
   within the 32-entry engine stacks.
 - Downgrade protection sentinel in ServerHello.random.
-- TLS 1.2 keeps working alongside; version negotiated at runtime.
+- TLS 1.2 keeps working alongside; version negotiated at runtime. With
+  TLS 1.3 enabled, the RSA premaster secret of a TLS 1.2 static RSA key
+  exchange carries the ClientHello version (0x0303), not 0x0304
+  (interop case `tls12-rsa-kx-offer13`).
 
 ### 5. Hybrid key exchange
 - [x] Client (done 2026-12-18, details in `docs/tls13-client-design.md`):
   `key_share` entries X25519MLKEM768 (ek ‖ X25519 = 1216 bytes) and
   X25519 (32 bytes, same X25519 key, RFC 9954 section 3.2); server share
   = ciphertext (1088) ‖ X25519 (32); handshake secret input = ML-KEM ss
-  ‖ X25519 ss (RFC 10024). Enabled by `br_ssl_engine_set_mlkem768()`.
+  ‖ X25519 ss (RFC 10024). Enabled by `br_ssl_client_set_mlkem768()`,
+  with the implementation and a buffer for the decapsulation key.
 - [x] Memory: no new buffer. ML-KEM works in the output buffer while it
   is idle (ClientHello, ServerHello); the ciphertext is gathered there
   from the ServerHello records. `ecdhe_point[133]` is unchanged (it
-  only holds the X25519 part). The decapsulation key stays in the
-  client context (+2400 B). Without a separate output buffer of at least
+  only holds the X25519 part). The decapsulation key (2400 B) stays in
+  the caller's buffer, cleared after the ServerHello whatever the server
+  selects. Without a separate output buffer of at least
   15 552 B (mono buffer, small output buffer), X25519 is offered alone.
 - [x] Interop: OpenSSL 4.1.1 (`test/tls13/interop.sh`: server limited to
   X25519MLKEM768 or to X25519, SHA-384 suite, RSA chain, mTLS, records
@@ -274,9 +286,12 @@ keeping the removal.
   fragmented cases).
 - [ ] BoringSSL directly; a server that sends a HelloRetryRequest with a
   cookie and no key share (the client then changes its key shares).
-- [ ] The decapsulation key is in every client context, also when no
-  ML-KEM implementation is set (TLS 1.2-only builds too): phase 6, or a
-  caller-provided buffer.
+- [x] The decapsulation key moved from the client context (+2400 B
+  for every client) to a caller buffer. Test `TLS13_mlkem_hello`
+  (testcrypto, no network): the ClientHello carries the `ek` contained
+  in the buffer and the same X25519 value in both shares; a buffer one
+  byte short, or a shared I/O buffer, gives X25519 only, with the
+  buffer untouched; a TLS 1.2 ServerHello clears the buffer.
 - [ ] On target: time and stack of a whole hybrid handshake.
 
 ### 6. Compile-time algorithm selection (ROM size)
@@ -369,12 +384,13 @@ with `-mlong-calls` and comes out somewhat larger):
 | Build | code | constants | total | Δ |
 |---|---|---|---|---|
 | upstream BearSSL, TLS 1.2 | 33.5 | 10.9 | 44.4 | |
-| bearssl-pq, TLS 1.2 only | 37.1 | 13.4 | 50.5 | +6.1: the TLS 1.3 handshake code, hybrid included, is always linked (T0, phase 6) |
-| bearssl-pq, TLS 1.3 + 1.2 | 38.9 | 13.4 | 52.4 | +1.9: TLS 1.3 records, RSA-PSS |
-| + X25519MLKEM768 | 48.7 | 13.9 | 62.6 | +10.2: ML-KEM 4.8, Keccak 4.6, encapsulation 0.4 (linked through `br_mlkem768_portable`, unused by the client) |
+| bearssl-pq, TLS 1.2 only | 37.2 | 13.4 | 50.6 | +6.2: the TLS 1.3 handshake code, hybrid included, is always linked (T0, phase 6) |
+| bearssl-pq, TLS 1.3 + 1.2 | 39.1 | 13.4 | 52.5 | +1.9: TLS 1.3 records, RSA-PSS |
+| + X25519MLKEM768 | 48.8 | 13.9 | 62.7 | +10.2: ML-KEM 4.8, Keccak 4.6, encapsulation 0.4 (linked through `br_mlkem768_portable`, unused by the client) |
 
-The bearssl-pq rows were measured after phase 5 (2026-12-18, same
-toolchain); the hybrid handshake code in T0 and C adds 0.7 KiB to every
+The bearssl-pq rows were measured after phase 5, with the decapsulation
+key in a caller buffer (2026-12-18, same toolchain); the hybrid
+handshake code in T0 and C adds 0.7 KiB to every
 bearssl-pq profile.
 
 **Against the chip and what a sketch gets.** The Zephyr loader of
@@ -386,9 +402,9 @@ counts the code too), and the 32 KiB stack of `setup()`/`loop()`.
 
 | | Classic TLS 1.2 | TLS 1.3 + X25519MLKEM768 |
 |---|---|---|
-| Code + constants | 44.4 KiB | 62.6 KiB |
+| Code + constants | 44.4 KiB | 62.7 KiB |
 | — of chip flash (2048 KiB) | 2.2 % | 3.1 % |
-| Contexts + bidirectional I/O buffer (mono buffer: −16 KiB, but no hybrid) | 38.8 KiB | 41.3 KiB (client context +2.3 KiB: the decapsulation key) |
+| Contexts + bidirectional I/O buffer (mono buffer: −16 KiB, but no hybrid) | 38.8 KiB | 41.2 KiB (2.3 KiB: the caller buffer for the decapsulation key) |
 | Crypto stack peak | 4.1 KiB | 4.1 KiB (ML-KEM: 2.0 KiB) |
 | ML-KEM work buffer | | 0: the output buffer, idle during the key exchange |
 | — of chip SRAM (784 KiB), with the lines above | 5.5 % | 5.8 % |
@@ -396,9 +412,10 @@ counts the code too), and the 32 KiB stack of `setup()`/`loop()`.
 | Sketch stack (32 KiB): crypto peak | 13 % | 13 % (was 61 % before the work buffer) |
 | Key shares on the wire (client / server) | 32 / 32 B | 1216 / 1120 B (+ 32 / 0 with a plain X25519 share too) |
 
-The hybrid costs 2.3 KiB of RAM (the decapsulation key) and 10 KiB of
-code; its 14 KiB of temporary memory come from the output buffer, idle
-during the key exchange. The ciphertext cannot be read in place from
+The hybrid costs 2.3 KiB of RAM (the decapsulation key, in a buffer of
+the caller, unused outside of handshakes) and 10 KiB of code; its 14 KiB
+of temporary memory come from the output buffer, idle during the key
+exchange. The ciphertext cannot be read in place from
 the input buffer: unencrypted records reach the handshake code in
 pieces, as the transport delivers them.
 
