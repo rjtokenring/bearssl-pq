@@ -10516,9 +10516,42 @@ test_TLS13_mlkem_hello(void)
 	printf(".");
 	fflush(stdout);
 
-	/* Shared I/O buffer: X25519 only. */
+	/* Shared I/O buffer: X25519 only; the TLS 1.2 ServerHello leaves
+	   the buffer (which holds no key) untouched. */
+	memset(mh_dk, 0xA5, sizeof mh_dk);
 	rlen = mlkem_hello(1, BR_MLKEM768_DK_SIZE);
 	mlkem_hello_check("ML-KEM hello, mono buffer", rlen, 0);
+	err = tls12_server_hello(&mh_cc, plain);
+	if (err != 0) {
+		fprintf(stderr, "ML-KEM hello, mono: TLS 1.2 rejected: %d\n",
+			err);
+		exit(EXIT_FAILURE);
+	}
+	for (u = 0; u < sizeof mh_dk; u ++) {
+		if (mh_dk[u] != 0xA5) {
+			fprintf(stderr, "ML-KEM hello: unused buffer written\n");
+			exit(EXIT_FAILURE);
+		}
+	}
+	printf(".");
+	fflush(stdout);
+
+	/* Handshake dropped after the ClientHello: the next one (here
+	   without the hybrid) clears the key left in the buffer. */
+	memset(mh_dk, 0, sizeof mh_dk);
+	rlen = mlkem_hello(0, BR_MLKEM768_DK_SIZE);
+	mlkem_hello_check("ML-KEM hello, dropped", rlen, 1);
+	br_ssl_engine_set_buffer(&mh_cc.eng, mh_buf, BR_SSL_BUFSIZE_MONO, 0);
+	if (!br_ssl_client_reset(&mh_cc, "localhost", 0)) {
+		fprintf(stderr, "ML-KEM hello: second reset failed\n");
+		exit(EXIT_FAILURE);
+	}
+	for (u = 0; u < BR_MLKEM768_DK_SIZE; u ++) {
+		if (mh_dk[u] != 0) {
+			fprintf(stderr, "ML-KEM hello: old dk not cleared\n");
+			exit(EXIT_FAILURE);
+		}
+	}
 	printf(".");
 	fflush(stdout);
 
@@ -10610,6 +10643,153 @@ test_TLS13_client_full(void)
 	if (!pss) {
 		fprintf(stderr, "full client: no rsa_pss_rsae_sha256\n");
 		exit(EXIT_FAILURE);
+	}
+	printf(".");
+	fflush(stdout);
+
+	printf(" done.\n");
+	fflush(stdout);
+}
+
+/*
+ * Renegotiation of a TLS 1.2 connection by a client that offers TLS 1.3
+ * and X25519MLKEM768 (full profile, BearSSL TLS 1.2 server): the first
+ * handshake uses the decapsulation key buffer (then cleared); the
+ * renegotiation does not offer TLS 1.3, so it leaves the buffer alone.
+ */
+static br_ssl_client_context rn_cc;
+static br_x509_minimal_context rn_xc;
+static br_x509_knownkey_context rn_kc;
+static br_ssl_server_context rn_sc;
+static unsigned char rn_cbuf[BR_SSL_BUFSIZE_BIDI];
+static unsigned char rn_sbuf[BR_SSL_BUFSIZE_BIDI];
+static unsigned char rn_dk[BR_MLKEM768_DK_SIZE];
+
+/*
+ * Move records between the client and the server until neither has
+ * anything to send.
+ */
+static void
+rn_pump(void)
+{
+	br_ssl_engine_context *ce, *se;
+	int i;
+
+	ce = &rn_cc.eng;
+	se = &rn_sc.eng;
+	for (i = 0; i < 1000; i ++) {
+		unsigned char *s, *d;
+		size_t slen, dlen;
+		int progress;
+
+		progress = 0;
+		s = br_ssl_engine_sendrec_buf(ce, &slen);
+		d = br_ssl_engine_recvrec_buf(se, &dlen);
+		if (s != NULL && d != NULL) {
+			if (dlen > slen) {
+				dlen = slen;
+			}
+			memcpy(d, s, dlen);
+			br_ssl_engine_sendrec_ack(ce, dlen);
+			br_ssl_engine_recvrec_ack(se, dlen);
+			progress = 1;
+		}
+		s = br_ssl_engine_sendrec_buf(se, &slen);
+		d = br_ssl_engine_recvrec_buf(ce, &dlen);
+		if (s != NULL && d != NULL) {
+			if (dlen > slen) {
+				dlen = slen;
+			}
+			memcpy(d, s, dlen);
+			br_ssl_engine_sendrec_ack(se, dlen);
+			br_ssl_engine_recvrec_ack(ce, dlen);
+			progress = 1;
+		}
+		if (!progress) {
+			break;
+		}
+	}
+}
+
+static void
+rn_check(const char *banner)
+{
+	if (br_ssl_engine_last_error(&rn_cc.eng) != 0
+		|| br_ssl_engine_last_error(&rn_sc.eng) != 0
+		|| !(br_ssl_engine_current_state(&rn_cc.eng) & BR_SSL_SENDAPP)
+		|| !(br_ssl_engine_current_state(&rn_sc.eng) & BR_SSL_SENDAPP)
+		|| rn_cc.eng.session.version != BR_TLS12)
+	{
+		fprintf(stderr, "%s: failed (client err=%d, server err=%d)\n",
+			banner, br_ssl_engine_last_error(&rn_cc.eng),
+			br_ssl_engine_last_error(&rn_sc.eng));
+		exit(EXIT_FAILURE);
+	}
+}
+
+static void
+test_TLS13_renegotiation(void)
+{
+	static const unsigned char dummy_cert[] = { 0x30, 0x00 };
+	static const br_x509_certificate chain = {
+		(unsigned char *)dummy_cert, sizeof dummy_cert
+	};
+	unsigned char fin[sizeof rn_cc.eng.saved_finished];
+	size_t u;
+
+	printf("Test TLS 1.3 client, TLS 1.2 renegotiation: ");
+	fflush(stdout);
+
+	br_ssl_client_init_full(&rn_cc, &rn_xc, NULL, 0);
+	br_x509_knownkey_init_rsa(&rn_kc, &RSA_PK, BR_KEYTYPE_SIGN);
+	br_ssl_engine_set_x509(&rn_cc.eng, &rn_kc.vtable);
+	br_ssl_client_set_mlkem768(&rn_cc, &br_mlkem768_portable,
+		rn_dk, sizeof rn_dk);
+	br_ssl_engine_set_buffer(&rn_cc.eng, rn_cbuf, sizeof rn_cbuf, 1);
+	br_ssl_engine_inject_entropy(&rn_cc.eng, "reneg client", 12);
+
+	br_ssl_server_init_full_rsa(&rn_sc, &chain, 1, &RSA_SK);
+	br_ssl_engine_set_buffer(&rn_sc.eng, rn_sbuf, sizeof rn_sbuf, 1);
+	br_ssl_engine_inject_entropy(&rn_sc.eng, "reneg server", 12);
+
+	if (!br_ssl_client_reset(&rn_cc, "localhost", 0)
+		|| !br_ssl_server_reset(&rn_sc))
+	{
+		fprintf(stderr, "renegotiation: reset failed\n");
+		exit(EXIT_FAILURE);
+	}
+
+	/* First handshake: the hybrid uses the buffer, then clears it. */
+	memset(rn_dk, 0xA5, sizeof rn_dk);
+	rn_pump();
+	rn_check("first handshake");
+	for (u = 0; u < sizeof rn_dk; u ++) {
+		if (rn_dk[u] != 0) {
+			fprintf(stderr, "first handshake: dk not cleared\n");
+			exit(EXIT_FAILURE);
+		}
+	}
+	printf(".");
+	fflush(stdout);
+
+	/* Renegotiation: completes, no TLS 1.3 offer, buffer untouched. */
+	memcpy(fin, rn_cc.eng.saved_finished, sizeof fin);
+	memset(rn_dk, 0xA5, sizeof rn_dk);
+	if (!br_ssl_engine_renegotiate(&rn_cc.eng)) {
+		fprintf(stderr, "renegotiation refused\n");
+		exit(EXIT_FAILURE);
+	}
+	rn_pump();
+	rn_check("renegotiation");
+	if (memcmp(fin, rn_cc.eng.saved_finished, sizeof fin) == 0) {
+		fprintf(stderr, "renegotiation: no new handshake\n");
+		exit(EXIT_FAILURE);
+	}
+	for (u = 0; u < sizeof rn_dk; u ++) {
+		if (rn_dk[u] != 0xA5) {
+			fprintf(stderr, "renegotiation: dk buffer written\n");
+			exit(EXIT_FAILURE);
+		}
 	}
 	printf(".");
 	fflush(stdout);
@@ -11060,6 +11240,7 @@ static const struct {
 	STU(TLS13_downgrade),
 	STU(TLS13_mlkem_hello),
 	STU(TLS13_client_full),
+	STU(TLS13_renegotiation),
 	STU(HMAC_DRBG),
 	STU(AESCTR_DRBG),
 	STU(PRF),

@@ -261,7 +261,8 @@ keeping the removal.
 - TLS 1.2 keeps working alongside; version negotiated at runtime. With
   TLS 1.3 enabled, the RSA premaster secret of a TLS 1.2 static RSA key
   exchange carries the ClientHello version (0x0303), not 0x0304
-  (interop case `tls12-rsa-kx-offer13`).
+  (interop case `tls12-rsa-kx-offer13`). A renegotiation of a TLS 1.2
+  connection does not offer TLS 1.3 (test `TLS13_renegotiation`).
 
 ### 5. Hybrid key exchange
 - [x] Client (done 2026-12-18, details in `docs/tls13-client-design.md`):

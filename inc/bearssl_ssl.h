@@ -2824,6 +2824,13 @@ struct br_ssl_client_context_ {
 	uint16_t tls13_cookie_len;
 
 	/*
+	 * Non-zero if the current handshake offers TLS 1.3: the maximum
+	 * version is TLS 1.3 and the handshake is not a renegotiation
+	 * (a renegotiated connection stays TLS 1.2).
+	 */
+	unsigned char tls13_offer;
+
+	/*
 	 * TLS 1.3 hybrid key exchange X25519MLKEM768: bit 0 = advertised
 	 * in supported_groups, bit 1 = key share sent (the decapsulation
 	 * key is in tls13_mlkem_dk), bit 2 = selected by the server (the
@@ -2901,11 +2908,10 @@ struct br_ssl_client_context_ {
  * secret, from the ClientHello to the ServerHello; it is cleared then,
  * whatever the server selects, and the engine does not use it outside
  * of that span. A handshake that fails before the ServerHello leaves
- * the key in the buffer: the caller clears it, or the next handshake
- * overwrites it. A TLS 1.2 renegotiation is a handshake too (it can
- * be refused with `BR_OPT_NO_RENEGOTIATION`). The buffer needs no
- * alignment, must not overlap the I/O buffers, and must stay valid
- * while the context is in use.
+ * the key in the buffer, until the caller clears it or the next
+ * handshake starts. A renegotiation (TLS 1.2 only) does not use the
+ * buffer. The buffer needs no alignment, must not overlap the I/O
+ * buffers, and must stay valid while the context is in use.
  *
  * A `NULL` implementation or buffer, or a buffer shorter than
  * `BR_MLKEM768_DK_SIZE` bytes, disables the hybrid key exchange.
