@@ -58,4 +58,21 @@ if [ -f fuzz/gen_seeds.c ]; then
 	mkdir -p "$OUT/seeds/client" "$OUT/seeds/server"
 	"$OUT/gen_seeds" "$OUT/seeds/client" "$OUT/seeds/server" >/dev/null
 fi
+
+# TLS 1.3 seeds for fuzz_client13: handshakes recorded from OpenSSL
+# servers, which must be OpenSSL 3.5 or later (X25519MLKEM768).
+OPENSSL=${OPENSSL:-openssl}
+case $("$OPENSSL" version 2>/dev/null) in
+"OpenSSL 3."[5-9]*|"OpenSSL 3."[1-9][0-9]*|"OpenSSL "[4-9]*)
+	$CC $CFLAGS -Iinc -o "$OUT/rec_tls13" fuzz/rec_tls13.c $COMMON \
+		"$OUT/libbearssl.a"
+	mkdir -p "$OUT/seeds/client13"
+	OPENSSL="$OPENSSL" sh fuzz/tls13_seeds.sh "$OUT/rec_tls13" \
+		"$OUT/seeds/client13" >/dev/null
+	;;
+*)
+	echo "no OpenSSL 3.5 or later ($OPENSSL, set OPENSSL):" \
+		"fuzz_client13 has no seeds" >&2
+	;;
+esac
 echo "harnesses and seeds in $B/"

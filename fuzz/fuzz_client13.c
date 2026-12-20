@@ -5,6 +5,7 @@
  * extensions, certificate request, certificate, certificate verify,
  * finished, then new session ticket and key update) reach the parser as
  * the fuzzer changed them. Deterministic RNG and time; see tls_common.c.
+ * Seeds: rec_tls13 (handshakes recorded from OpenSSL servers).
  */
 #include "fuzz_common.h"
 
