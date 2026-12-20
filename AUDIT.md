@@ -243,6 +243,27 @@ conflitto con il lavoro in corso su `pq`.
   EC. Strumenti `brssl` e `samples/`. Compilatore T0 (C#).
 - Build Windows/MSVC.
 
+## Dopo l'audit
+
+A dicembre 2026 la CI su Linux x86-64 (ASan e UBSan con glibc) e il
+fuzzing in un container Debian hanno trovato due cose che su arm64 macOS
+non si vedono:
+
+- accessi non allineati in `br_dec32le`, `br_dec64le` e simili: su x86
+  BearSSL li fa apposta (`BR_LE_UNALIGNED`, `BR_BE_UNALIGNED`).
+  Funzionano su x86, ma per C99 sono comportamento indefinito. Le build
+  con sanitizer li disattivano (`conf/UnixSan.mk`, `fuzz/build.sh`);
+- `br_asn1_encode_uint` chiamava `memcpy` con sorgente `NULL` e lunghezza
+  0 per l'intero zero (la versione in `br_encode_rsa_raw_der`). glibc
+  dichiara quegli argomenti nonnull, quindi è comportamento indefinito
+  anche con lunghezza 0, e UBSan lo segnala nel seed di `fuzz_skey`.
+  Corretto: la copia si salta se la lunghezza è 0 (correzione valida
+  anche per upstream).
+
+È stato aggiunto `fuzz_client13` (client TLS 1.3, vedi `fuzz/README.md`).
+Arriva ai parser dei messaggi di handshake cifrati, ma non sostituisce
+una revisione a mano del codice TLS 1.3, che resta fuori da questo audit.
+
 ## Commit sul branch `audit`
 
 | Commit | Tipo | Descrizione |

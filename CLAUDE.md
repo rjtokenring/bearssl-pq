@@ -69,6 +69,16 @@ The history must stay clean and reviewable.
 - Sanitizer builds need `-fno-sanitize=function`: BearSSL calls methods
   through casted vtable function pointers everywhere. `make CONF=UnixSan`
   builds in `bsan/`; run test scripts through `test/sanrun.sh`, which
-  fails on any sanitizer report.
-- CI: `.github/workflows/ci.yml` (unit tests, T0 check, interop) and
-  `mqtt.yml` (Mosquitto containers, public brokers).
+  fails on any sanitizer report. UBSan on x86 reports BearSSL's
+  deliberate unaligned accesses: sanitizer builds set
+  `-DBR_LE_UNALIGNED=0 -DBR_BE_UNALIGNED=0`. glibc declares `memcpy`
+  arguments nonnull (macOS does not): `memcpy(d, NULL, 0)` is reported
+  only on Linux.
+- Fuzzing: `fuzz/build.sh` (clang with libFuzzer; OpenSSL 3.5+ to record
+  the TLS 1.3 seeds), then `fuzz/run.sh SECONDS [harness...]`.
+  `fuzz_client13` uses a null TLS 1.3 record protection (`fuzz/null13.c`)
+  so that mutations reach the encrypted handshake messages. `make` does
+  not track `CFLAGS`: after changing them, remove `build/fuzz/obj/`.
+- CI: `.github/workflows/ci.yml` (unit tests, T0 check, interop),
+  `mqtt.yml` (Mosquitto containers, public brokers) and `fuzz.yml` (all
+  harnesses, 30 s on push, 20 min nightly).

@@ -107,8 +107,14 @@ validation).
     with sanitizers: the regression check) and against public brokers
     (`test/mqtt/mqtt.sh`; also daily; informative, it does not fail the
     workflow).
+  - `.github/workflows/fuzz.yml`: every libFuzzer harness (`fuzz/`,
+    ASan and UBSan, Debian trixie) replays its seeds and fuzzes, 30
+    seconds on every push, 20 minutes each nightly, from a corpus kept
+    in the Actions cache.
   - Sanitizer runs go through `test/sanrun.sh`: any report fails, also
-    one printed after the output a test script checks.
+    one printed after the output a test script checks. On x86 they turn
+    off BearSSL's unaligned accesses (`BR_LE_UNALIGNED=0`,
+    `BR_BE_UNALIGNED=0`), which UBSan reports.
 - [ ] Cross-builds for the targets above: `arm-none-eabi-gcc` (Cortex-M0+,
   M33), `xtensa-esp32-elf` / `riscv32-esp-elf`. First target running:
   Arduino UNO Q MCU through Zephyr (`test/mcu/unoq/run.sh`).
@@ -271,6 +277,17 @@ keeping the removal.
   CertificateVerify (RSA-PSS / ECDSA), Finished, KeyUpdate.
   The T0 compiler reports the maximum stack depth (`ds`/`rs`): it must stay
   within the 32-entry engine stacks.
+- [x] Fuzzing (`fuzz/fuzz_client13`, 2026-12-20): server bytes to the
+  TLS 1.3 client (X25519MLKEM768, EC client certificate) with a null
+  record protection (`fuzz/null13.c`: plaintext and an ignored 16-byte
+  tag), so that mutations reach EncryptedExtensions, Certificate,
+  CertificateVerify, Finished and the post-handshake messages; the key
+  schedule, Finished MACs and signatures are still checked. 13 seeds
+  recorded from OpenSSL 3.5 servers (`fuzz/tls13_seeds.sh`:
+  X25519MLKEM768, X25519, HelloRetryRequest to P-256/P-384/P-521, EC and
+  RSA chains, ChaCha20, mTLS, ALPN, small fragments with tickets,
+  KeyUpdate), each replayed into the application data. 10 minutes on 4
+  cores, 1.2 M runs: no crash.
 - Downgrade protection sentinel in ServerHello.random.
 - TLS 1.2 keeps working alongside; version negotiated at runtime. With
   TLS 1.3 enabled, the RSA premaster secret of a TLS 1.2 static RSA key
