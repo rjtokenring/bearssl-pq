@@ -47,7 +47,7 @@ int fz_client_setup(fz_client *c, int flavor);
 #define FZ_CLIENT_FLAVORS   8
 
 /*
- * TLS 1.3 client used by fuzz_client13: flavor 0 plus
+ * TLS 1.3 client used by fuzz_client13 and by rec_tls13: flavor 0 plus
  * X25519MLKEM768 (key shares for it and for X25519) and the EC sample
  * chain as client certificate, sent when the server asks for one. With
  * 'null_records' set, TLS 1.3 record protection is the null protection
@@ -87,9 +87,9 @@ int fz_server_setup(fz_server *s, int flavor);
  * send is discarded, incoming bytes are taken from data[], application
  * data is read and discarded, and a short request is sent once the
  * handshake completes. Returns when the input is exhausted or the
- * engine is closed.
+ * engine is closed: 1 if application data was received, 0 otherwise.
  */
-void fz_run_engine(br_ssl_engine_context *eng,
+int fz_run_engine(br_ssl_engine_context *eng,
 	const uint8_t *data, size_t len);
 
 #endif

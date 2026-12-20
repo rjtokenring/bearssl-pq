@@ -217,15 +217,16 @@ fz_server_setup(fz_server *s, int flavor)
 	return br_ssl_server_reset(&s->sc);
 }
 
-void
+int
 fz_run_engine(br_ssl_engine_context *eng, const uint8_t *data, size_t len)
 {
 	static const char req[] = "GET / HTTP/1.0\r\n\r\n";
 	size_t off;
-	int sent_app, iter;
+	int sent_app, got_app, iter;
 
 	off = 0;
 	sent_app = 0;
+	got_app = 0;
 	for (iter = 0; iter < 100000; iter ++) {
 		unsigned st;
 		unsigned char *buf;
@@ -233,7 +234,7 @@ fz_run_engine(br_ssl_engine_context *eng, const uint8_t *data, size_t len)
 
 		st = br_ssl_engine_current_state(eng);
 		if (st == BR_SSL_CLOSED) {
-			return;
+			return got_app;
 		}
 		if (st & BR_SSL_SENDREC) {
 			br_ssl_engine_sendrec_buf(eng, &blen);
@@ -243,6 +244,7 @@ fz_run_engine(br_ssl_engine_context *eng, const uint8_t *data, size_t len)
 		if (st & BR_SSL_RECVAPP) {
 			br_ssl_engine_recvapp_buf(eng, &blen);
 			br_ssl_engine_recvapp_ack(eng, blen);
+			got_app = 1;
 			continue;
 		}
 		if ((st & BR_SSL_SENDAPP) && !sent_app) {
@@ -262,7 +264,7 @@ fz_run_engine(br_ssl_engine_context *eng, const uint8_t *data, size_t len)
 				br_ssl_engine_close(eng);
 				br_ssl_engine_sendrec_buf(eng, &blen);
 				br_ssl_engine_sendrec_ack(eng, blen);
-				return;
+				return got_app;
 			}
 			buf = br_ssl_engine_recvrec_buf(eng, &blen);
 			if (blen > len - off) {
@@ -273,6 +275,7 @@ fz_run_engine(br_ssl_engine_context *eng, const uint8_t *data, size_t len)
 			br_ssl_engine_recvrec_ack(eng, blen);
 			continue;
 		}
-		return;
+		return got_app;
 	}
+	return got_app;
 }

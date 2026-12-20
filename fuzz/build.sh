@@ -32,11 +32,12 @@ make -j4 BUILD=$B CC="$CC" \
 	CFLAGS="-W -Wall $CFLAGS -fsanitize=fuzzer-no-link" \
 	$B/libbearssl.a >/dev/null
 
-# Support files: every fuzz/*.c that is neither a harness nor gen_seeds.
+# Support files: every fuzz/*.c that is neither a harness nor a seed
+# generator.
 COMMON=""
 for f in fuzz/*.c; do
 	case "$f" in
-	fuzz/fuzz_*.c|fuzz/gen_seeds.c) ;;
+	fuzz/fuzz_*.c|fuzz/gen_seeds.c|fuzz/rec_tls13.c) ;;
 	*) COMMON="$COMMON $f" ;;
 	esac
 done
