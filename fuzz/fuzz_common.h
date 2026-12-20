@@ -40,10 +40,31 @@ typedef struct {
 	br_ssl_client_context sc;
 	br_x509_minimal_context xc;
 	unsigned char iobuf[FZ_IOBUF_LEN];
+	unsigned char mlkem_dk[BR_MLKEM768_DK_SIZE];
 } fz_client;
 
 int fz_client_setup(fz_client *c, int flavor);
 #define FZ_CLIENT_FLAVORS   8
+
+/*
+ * TLS 1.3 client used by fuzz_client13: flavor 0 plus
+ * X25519MLKEM768 (key shares for it and for X25519) and the EC sample
+ * chain as client certificate, sent when the server asks for one. With
+ * 'null_records' set, TLS 1.3 record protection is the null protection
+ * of fz_set_null13().
+ */
+int fz_client13_setup(fz_client *c, int null_records);
+
+/*
+ * Null TLS 1.3 record protection, for GCM and ChaCha20 suites alike. A
+ * protected record has the format of RFC 8446 (outer type 23, payload =
+ * TLSInnerPlaintext followed by a 16-byte tag) and the same limits, but
+ * the payload is not encrypted and the tag is ignored (zeros when
+ * sending). The fuzzer can then change the handshake messages that TLS
+ * 1.3 encrypts, and they reach the parsing code. Key schedule, Finished
+ * and CertificateVerify are unchanged.
+ */
+void fz_set_null13(br_ssl_engine_context *eng);
 
 /*
  * Server used by fuzz_server and by gen_seeds: full RSA or EC profile,

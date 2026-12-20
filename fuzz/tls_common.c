@@ -124,6 +124,23 @@ fz_client_setup(fz_client *c, int flavor)
 }
 
 int
+fz_client13_setup(fz_client *c, int null_records)
+{
+	const char *sni;
+
+	sni = client_config(c, 0);
+	br_ssl_client_set_mlkem768(&c->sc, &br_mlkem768_portable,
+		c->mlkem_dk, sizeof c->mlkem_dk);
+	br_ssl_client_set_single_ec(&c->sc, fz_ec_chain, fz_ec_chain_len,
+		fz_ec_key, BR_KEYTYPE_SIGN, BR_KEYTYPE_EC,
+		br_ec_get_default(), br_ecdsa_sign_asn1_get_default());
+	if (null_records) {
+		fz_set_null13(&c->sc.eng);
+	}
+	return br_ssl_client_reset(&c->sc, sni, 0);
+}
+
+int
 fz_server_setup(fz_server *s, int flavor)
 {
 	static const uint16_t s_chapol[] = {
