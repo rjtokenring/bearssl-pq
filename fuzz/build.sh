@@ -12,7 +12,9 @@
 # -fsanitize=function is disabled: BearSSL's OOP-style vtables call
 # functions through pointer types whose first parameter differs from the
 # definition (e.g. br_sha256_context * vs const br_hash_class **), which
-# that check reports on every call.
+# that check reports on every call. The unaligned accesses that BearSSL
+# makes on x86 (BR_LE_UNALIGNED, BR_BE_UNALIGNED) are turned off, as in
+# conf/UnixSan.mk: UBSan reports them.
 
 set -e
 
@@ -23,6 +25,7 @@ OUT="$ROOT/$B"
 SAN="-fsanitize=address,undefined -fno-sanitize=function"
 SAN="$SAN -fno-sanitize-recover=undefined"
 CFLAGS="-g -O1 -fno-omit-frame-pointer $SAN"
+CFLAGS="$CFLAGS -DBR_LE_UNALIGNED=0 -DBR_BE_UNALIGNED=0"
 
 cd "$ROOT"
 make -j4 BUILD=$B CC="$CC" \
