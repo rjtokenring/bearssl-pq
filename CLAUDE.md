@@ -34,7 +34,9 @@ The history must stay clean and reviewable.
 - `.t0` files (handshake, X.509, PEM) are compiled to C by T0Comp: never
   edit the generated `.c` by hand. Rebuild with `tools/t0comp/regen.sh`
   (needs the .NET SDK), check with `--check`. The compiler prints the
-  maximum stack depth (`ds`/`rs`), which must stay within 32.
+  maximum stack depth (`ds`/`rs`), which must stay within 32 (31 for
+  `x509_minimal`): `regen.sh` fails otherwise. The TLS client is at
+  `rs=29`.
 - New source files: add them to `mk/mkrules.sh`, then run `sh mkrules.sh`
   from `mk/` to regenerate `mk/Rules.mk`.
 - `src/kem/mlkem-native/` is mlkem-native imported unmodified
@@ -65,4 +67,8 @@ The history must stay clean and reviewable.
 - BearSSL takes the X25519 multiplier in big-endian order (RFC 7748 uses
   little-endian).
 - Sanitizer builds need `-fno-sanitize=function`: BearSSL calls methods
-  through casted vtable function pointers everywhere.
+  through casted vtable function pointers everywhere. `make CONF=UnixSan`
+  builds in `bsan/`; run test scripts through `test/sanrun.sh`, which
+  fails on any sanitizer report.
+- CI: `.github/workflows/ci.yml` (unit tests, T0 check, interop) and
+  `mqtt.yml` (Mosquitto containers, public brokers).

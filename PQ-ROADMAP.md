@@ -94,13 +94,21 @@ validation).
   net8.0 rolling forward). `tools/t0comp/regen.sh` regenerates the C files
   from the `.t0` sources; `--check` verifies the committed ones are up to
   date. Regeneration is byte-identical to upstream.
-- [ ] CI: build + tests + `regen.sh --check` on Linux and macOS. Done:
-  `.github/workflows/mqtt.yml`: build, then MQTT over TLS against local
-  Mosquitto containers (`test/mqtt/mosquitto.sh`, Mosquitto 2.0 and
-  2.1: the regression check) and against public brokers
-  (`test/mqtt/mqtt.sh`; also daily). Missing: `testcrypto`, `testx509`,
-  `regen.sh --check` (.NET SDK), `interop.sh` (OpenSSL 3.5+, newer than
-  the one of the Ubuntu 24.04 runners: in a container), macOS.
+- [x] CI (GitHub Actions, every push):
+  - `.github/workflows/ci.yml`: `testx509` and `testcrypto all` on
+    Linux (gcc 64 and 32 bit, `CONF=Unix32`; clang with ASan and
+    UBSan, `CONF=UnixSan`) and macOS, no compiler warning on Linux;
+    `regen.sh --check`, which also fails when a T0 stack depth does not
+    fit its context (2026-12-20: client `rs=29` of 32, upstream 27);
+    `interop.sh` against OpenSSL 3.5 in a Debian trixie container, also
+    with brssl built with sanitizers.
+  - `.github/workflows/mqtt.yml`: MQTT over TLS against local Mosquitto
+    containers (`test/mqtt/mosquitto.sh`, Mosquitto 2.0 and 2.1, also
+    with sanitizers: the regression check) and against public brokers
+    (`test/mqtt/mqtt.sh`; also daily; informative, it does not fail the
+    workflow).
+  - Sanitizer runs go through `test/sanrun.sh`: any report fails, also
+    one printed after the output a test script checks.
 - [ ] Cross-builds for the targets above: `arm-none-eabi-gcc` (Cortex-M0+,
   M33), `xtensa-esp32-elf` / `riscv32-esp-elf`. First target running:
   Arduino UNO Q MCU through Zephyr (`test/mcu/unoq/run.sh`).

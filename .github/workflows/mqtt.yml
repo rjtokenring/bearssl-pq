@@ -1,9 +1,11 @@
 # MQTT over TLS: brssl offers TLS 1.3 and X25519MLKEM768, publishes to a
 # random topic and must get the message back.
 # - mosquitto: local brokers in containers (test/mqtt/mosquitto.sh), a
-#   known TLS setup; the regression check.
+#   known TLS setup; the regression check. Also with brssl built with
+#   ASan and UBSan (any sanitizer report fails, test/sanrun.sh).
 # - public: public brokers (test/mqtt/mqtt.sh); also daily, since their
-#   TLS setup can change.
+#   TLS setup can change. Informative: these services are sometimes
+#   down or slow, so a failure there does not fail the workflow.
 name: MQTT over TLS
 
 on:
@@ -15,7 +17,7 @@ on:
 
 jobs:
   mosquitto:
-    name: Mosquitto ${{ matrix.image }}
+    name: Mosquitto ${{ matrix.image }}, ${{ matrix.conf }}
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     strategy:
@@ -24,23 +26,28 @@ jobs:
         image:
           - eclipse-mosquitto:2.1.4-alpine
           - eclipse-mosquitto:2.0.23
+        conf: [Unix]
+        include:
+          - image: eclipse-mosquitto:2.1.4-alpine
+            conf: UnixSan
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - name: Build
-        run: make -j"$(nproc)"
+        run: make -j"$(nproc)" CONF=${{ matrix.conf }} BUILD=build
       - name: Pull the broker image
         run: docker pull -q "${{ matrix.image }}"
       - name: MQTT over TLS (local Mosquitto)
         env:
           MOSQUITTO_IMAGE: ${{ matrix.image }}
-        run: sh test/mqtt/mosquitto.sh
+        run: sh test/sanrun.sh sh test/mqtt/mosquitto.sh
 
   mqtt:
     name: Public brokers
     runs-on: ubuntu-24.04
     timeout-minutes: 10
+    continue-on-error: true
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - name: Build
         run: make -j"$(nproc)"
       - name: MQTT over TLS (public brokers)

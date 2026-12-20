@@ -12,8 +12,9 @@
 # so it never goes out of sync with the upstream build rules.
 #
 # For each generated file the compiler prints "main: ds=N rs=M", the
-# maximum data/return stack depth: both must stay within the 32-entry
-# stacks of the engine contexts (dp_stack/rp_stack).
+# maximum data/return stack depth: both must stay within the stacks of
+# the context (dp_stack/rp_stack: 32 entries, 31 for x509_minimal), or
+# the script fails.
 
 set -e
 
@@ -65,8 +66,25 @@ echo "$INVOCATIONS" | while read -r args; do
 		echo "Error: T0 compilation failed: $args" >&2
 		exit 1
 	fi
-	echo "$out" | grep 'main:' \
-		| sed "s|^|$(echo "$args" | cut -d' ' -f2).c  |"
+	base=$(echo "$args" | cut -d' ' -f2)
+	echo "$out" | grep 'main:' | sed "s|^|$base.c  |"
+	# The stacks of the contexts: 31 entries in br_x509_minimal_context,
+	# 32 in the others (dp_stack and rp_stack).
+	case $base in
+	*/x509_minimal) max=31 ;;
+	*) max=32 ;;
+	esac
+	ds=$(echo "$out" | sed -n 's/^main: ds=\([0-9]*\) rs=[0-9]*$/\1/p')
+	rs=$(echo "$out" | sed -n 's/^main: ds=[0-9]* rs=\([0-9]*\)$/\1/p')
+	if [ -z "$ds" ] || [ -z "$rs" ]; then
+		echo "Error: no stack depth reported for $base.c" >&2
+		exit 1
+	fi
+	if [ "$ds" -gt $max ] || [ "$rs" -gt $max ]; then
+		echo "Error: $base.c needs deeper stacks than its context" \
+			"has ($max entries)" >&2
+		exit 1
+	fi
 done
 
 if [ $CHECK -eq 1 ]; then

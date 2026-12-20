@@ -1,0 +1,97 @@
+# Build and tests:
+# - unit: testx509 and testcrypto, Linux (gcc 64 and 32 bit, clang with
+#   ASan and UBSan) and macOS; no compiler warning on Linux;
+# - t0: the generated C files match the .t0 sources, and the T0 stack
+#   depths fit the contexts (tools/t0comp/regen.sh --check);
+# - interop: test/tls13/interop.sh against OpenSSL 3.5 (Debian trixie;
+#   the Ubuntu runners have OpenSSL 3.0), plain and with sanitizers.
+# The sanitizer builds run through test/sanrun.sh, which fails on any
+# sanitizer report. MQTT tests: mqtt.yml.
+name: CI
+
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+
+# bash with pipefail: the build output goes through tee.
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  unit:
+    name: Unit tests, ${{ matrix.name }}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: Linux gcc
+            os: ubuntu-24.04
+            conf: Unix
+          - name: Linux gcc 32-bit
+            os: ubuntu-24.04
+            conf: Unix32
+            packages: gcc-multilib
+          - name: Linux clang sanitizers
+            os: ubuntu-24.04
+            conf: UnixSan
+          - name: macOS clang
+            os: macos-15
+            conf: Unix
+    steps:
+      - uses: actions/checkout@v7
+      - name: Install packages
+        if: matrix.packages
+        run: |
+          sudo apt-get update -q
+          sudo apt-get install -y -q ${{ matrix.packages }}
+      - name: Build
+        run: |
+          make -j"$(getconf _NPROCESSORS_ONLN)" CONF=${{ matrix.conf }} \
+            BUILD=build 2>&1 | tee build.log
+      - name: No compiler warning
+        if: runner.os == 'Linux'
+        run: |
+          if grep 'warning:' build.log; then exit 1; fi
+      - name: testx509
+        run: sh test/sanrun.sh build/testx509
+      - name: testcrypto
+        run: sh test/sanrun.sh build/testcrypto all
+
+  t0:
+    name: T0 generated code
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-dotnet@v6
+        with:
+          dotnet-version: '8.0.x'
+      - name: Generated files and stack depths
+        run: sh tools/t0comp/regen.sh --check
+
+  interop:
+    name: Interop with OpenSSL 3.5, ${{ matrix.conf }}
+    runs-on: ubuntu-24.04
+    container: debian:trixie
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        conf: [Unix, UnixSan]
+    steps:
+      - name: Install packages
+        run: |
+          apt-get update -q
+          apt-get install -y -q --no-install-recommends build-essential \
+            clang openssl perl git ca-certificates
+      - uses: actions/checkout@v7
+      - name: Build
+        run: make -j"$(nproc)" CONF=${{ matrix.conf }} BUILD=build
+      - name: Interop
+        run: |
+          openssl version
+          BRSSL=build/brssl sh test/sanrun.sh sh test/tls13/interop.sh
