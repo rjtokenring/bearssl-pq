@@ -87,7 +87,7 @@ jobs:
         run: |
           apt-get update -q
           apt-get install -y -q --no-install-recommends build-essential \
-            clang openssl perl git ca-certificates
+            clang libclang-rt-dev openssl perl git ca-certificates
       - uses: actions/checkout@v7
       - name: Build
         run: make -j"$(nproc)" CONF=${{ matrix.conf }} BUILD=build
