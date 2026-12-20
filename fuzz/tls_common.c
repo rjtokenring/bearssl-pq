@@ -42,8 +42,12 @@ client_old_version(br_ssl_engine_context *eng, unsigned version)
 	br_ssl_engine_set_prf10(eng, &br_tls10_prf);
 }
 
-int
-fz_client_setup(fz_client *c, int flavor)
+/*
+ * Client configuration for a flavor (see fz_client_setup()). Returns the
+ * server name to give to br_ssl_client_reset().
+ */
+static const char *
+client_config(fz_client *c, int flavor)
 {
 	static const uint16_t s_rsa_gcm[] = {
 		BR_TLS_RSA_WITH_AES_128_GCM_SHA256
@@ -107,6 +111,15 @@ fz_client_setup(fz_client *c, int flavor)
 	}
 
 	br_ssl_engine_set_buffer(eng, c->iobuf, iobuf_len, 1);
+	return sni;
+}
+
+int
+fz_client_setup(fz_client *c, int flavor)
+{
+	const char *sni;
+
+	sni = client_config(c, flavor);
 	return br_ssl_client_reset(&c->sc, sni, 0);
 }
 
