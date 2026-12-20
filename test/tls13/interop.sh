@@ -23,8 +23,14 @@ EC_SRV="-cert $S/cert-ee-ec.pem -key $S/key-ee-ec.pem -cert_chain $S/cert-ica-ec
 RSA_SRV="-cert $S/cert-ee-rsa.pem -key $S/key-ee-rsa.pem -cert_chain $S/cert-ica-rsa.pem"
 EC_CA="-CA $S/cert-root-ec.pem"
 # Client certificates (mTLS): the sample chains, also valid as clients.
-EC_CLI="-cert $S/cert-ee-ec.pem -key $S/key-ee-ec.pem"
-RSA_CLI="-cert $S/cert-ee-rsa.pem -key $S/key-ee-rsa.pem"
+# The client sends its intermediate CA; the server checks the chain up to
+# the root (-verify_return_error: s_server otherwise only logs the
+# verification errors).
+cat "$S/cert-ee-ec.pem" "$S/cert-ica-ec.pem" > "$WORK/chain-ec.pem"
+cat "$S/cert-ee-rsa.pem" "$S/cert-ica-rsa.pem" > "$WORK/chain-rsa.pem"
+EC_CLI="-cert $WORK/chain-ec.pem -key $S/key-ee-ec.pem"
+RSA_CLI="-cert $WORK/chain-rsa.pem -key $S/key-ee-rsa.pem"
+VFY="-verify_return_error"
 RSA_CA="-CA $S/cert-root-rsa.pem"
 
 # Run a command with a time limit (no 'timeout' on macOS).
@@ -195,7 +201,7 @@ run_case tls12-rsa-kx-offer13 'Cipher is AES128-GCM-SHA256' \
 	"$RSA_CA -vmax tls13 -cs AES_128_GCM_SHA256,RSA_WITH_AES_128_GCM_SHA256"
 # TLS 1.2 mTLS: the server requires a client certificate.
 run_case tls12-mtls-ec 'Client certificate' \
-	"$EC_SRV -tls1_2 -Verify 1 -CAfile $S/cert-root-ec.pem" "$EC_CA $EC_CLI"
+	"$EC_SRV -tls1_2 -Verify 2 $VFY -CAfile $S/cert-root-ec.pem" "$EC_CA $EC_CLI"
 
 # TLS 1.2 server forced to sign its ServerKeyExchange with RSA-PSS (the
 # client advertises RSA-PSS when it offers TLS 1.3).
@@ -242,22 +248,22 @@ run_case tls13-hrr-chacha 'Cipher is TLS_CHACHA20_POLY1305_SHA256' \
 # TLS 1.3 mTLS: the server requires a client certificate (EC key:
 # ECDSA with the hash of the curve; RSA key: RSA-PSS).
 run_case tls13-mtls-ec 'Client certificate' \
-	"$EC_SRV $T13 -Verify 1 -CAfile $S/cert-root-ec.pem" \
+	"$EC_SRV $T13 -Verify 2 $VFY -CAfile $S/cert-root-ec.pem" \
 	"$EC_CA -vmax tls13 $EC_CLI"
 run_case tls13-mtls-rsa 'Client certificate' \
-	"$EC_SRV $T13 -Verify 1 -CAfile $S/cert-root-rsa.pem" \
+	"$EC_SRV $T13 -Verify 2 $VFY -CAfile $S/cert-root-rsa.pem" \
 	"$EC_CA -vmax tls13 $RSA_CLI"
 run_case tls13-mtls-rsa-pss384 'Client certificate' \
-	"$RSA_SRV $T13 -Verify 1 -CAfile $S/cert-root-rsa.pem -client_sigalgs RSA-PSS+SHA384" \
+	"$RSA_SRV $T13 -Verify 2 $VFY -CAfile $S/cert-root-rsa.pem -client_sigalgs RSA-PSS+SHA384" \
 	"$RSA_CA -vmax tls13 $RSA_CLI"
 # Certificate requested but optional, client without certificate: the
 # client sends an empty Certificate and no CertificateVerify.
 run_case tls13-mtls-optional-none 'Protocol +: TLSv1\.3' \
-	"$EC_SRV $T13 -verify 1 -CAfile $S/cert-root-ec.pem" \
+	"$EC_SRV $T13 -verify 2 $VFY -CAfile $S/cert-root-ec.pem" \
 	"$EC_CA -vmax tls13"
 # Client certificate after a HelloRetryRequest (transcript check).
 run_case tls13-mtls-hrr 'Client certificate' \
-	"$EC_SRV $T13 -groups P-256 -Verify 1 -CAfile $S/cert-root-ec.pem" \
+	"$EC_SRV $T13 -groups P-256 -Verify 2 $VFY -CAfile $S/cert-root-ec.pem" \
 	"$EC_CA -vmax tls13 $EC_CLI"
 
 # Supported groups: X25519MLKEM768 first, then X25519 (the preferred
@@ -277,7 +283,7 @@ run_case tls13-mlkem-aes256 'Cipher is TLS_AES_256_GCM_SHA384' \
 run_case tls13-mlkem-rsa 'Protocol +: TLSv1\.3' \
 	"$RSA_SRV $T13 -groups X25519MLKEM768" "$RSA_CA -vmax tls13"
 run_case tls13-mlkem-mtls 'Client certificate' \
-	"$EC_SRV $T13 -groups X25519MLKEM768 -Verify 1 -CAfile $S/cert-root-ec.pem" \
+	"$EC_SRV $T13 -groups X25519MLKEM768 -Verify 2 $VFY -CAfile $S/cert-root-ec.pem" \
 	"$EC_CA -vmax tls13 $EC_CLI"
 run_case tls13-mlkem-server-x25519 'Shared groups: x25519$' \
 	"$EC_SRV $T13 -groups X25519" "$EC_CA -vmax tls13"

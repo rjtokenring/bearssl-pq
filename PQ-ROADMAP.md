@@ -95,8 +95,12 @@ validation).
   from the `.t0` sources; `--check` verifies the committed ones are up to
   date. Regeneration is byte-identical to upstream.
 - [ ] CI: build + tests + `regen.sh --check` on Linux and macOS. Done:
-  `.github/workflows/mqtt.yml` (build, then `test/mqtt/mqtt.sh` against
-  public MQTT brokers; also daily).
+  `.github/workflows/mqtt.yml`: build, then MQTT over TLS against local
+  Mosquitto containers (`test/mqtt/mosquitto.sh`, Mosquitto 2.0 and
+  2.1: the regression check) and against public brokers
+  (`test/mqtt/mqtt.sh`; also daily). Missing: `testcrypto`, `testx509`,
+  `regen.sh --check` (.NET SDK), `interop.sh` (OpenSSL 3.5+, newer than
+  the one of the Ubuntu 24.04 runners: in a container), macOS.
 - [ ] Cross-builds for the targets above: `arm-none-eabi-gcc` (Cortex-M0+,
   M33), `xtensa-esp32-elf` / `riscv32-esp-elf`. First target running:
   Arduino UNO Q MCU through Zephyr (`test/mcu/unoq/run.sh`).
@@ -297,6 +301,16 @@ keeping the removal.
   (`listener.ssl.tls_version`), no `supported_groups` setting; the
   hybrid needs OTP 28.3 or later (2.2.x binaries are built with OTP 27),
   and only OTP 29 prefers it over X25519.
+- [x] Local MQTT regression (`test/mqtt/mosquitto.sh`, in CI on every
+  push): Mosquitto 2.0.23 and 2.1.4 (OpenSSL 3.5.9) in containers, one
+  per OpenSSL setting: default groups (X25519MLKEM768 selected), X25519
+  only, P-256 only (HelloRetryRequest), X25519MLKEM768 only, TLS 1.2 at
+  most. 27 cases, 2026-12-20: the three TLS 1.3 suites, EC and RSA
+  chains, mTLS with EC and RSA client keys, 64 KiB messages (full
+  records both ways), the TLS 1.2 fallback; failures: untrusted chain,
+  wrong name, no client certificate, no common group, no common
+  version. Mutants caught: client without ML-KEM, client without trust
+  anchors.
 - [ ] BoringSSL directly; a server that sends a HelloRetryRequest with a
   cookie and no key share (the client then changes its key shares).
 - [x] The decapsulation key moved from the client context (+2400 B

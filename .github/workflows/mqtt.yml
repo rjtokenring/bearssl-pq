@@ -1,6 +1,9 @@
-# MQTT over TLS against public brokers (test/mqtt/mqtt.sh): brssl offers
-# TLS 1.3 and X25519MLKEM768, publishes to a random topic and must get
-# the message back. Runs daily too: the brokers' TLS setup can change.
+# MQTT over TLS: brssl offers TLS 1.3 and X25519MLKEM768, publishes to a
+# random topic and must get the message back.
+# - mosquitto: local brokers in containers (test/mqtt/mosquitto.sh), a
+#   known TLS setup; the regression check.
+# - public: public brokers (test/mqtt/mqtt.sh); also daily, since their
+#   TLS setup can change.
 name: MQTT over TLS
 
 on:
@@ -11,7 +14,29 @@ on:
   workflow_dispatch:
 
 jobs:
+  mosquitto:
+    name: Mosquitto ${{ matrix.image }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    strategy:
+      fail-fast: false
+      matrix:
+        image:
+          - eclipse-mosquitto:2.1.4-alpine
+          - eclipse-mosquitto:2.0.23
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build
+        run: make -j"$(nproc)"
+      - name: Pull the broker image
+        run: docker pull -q "${{ matrix.image }}"
+      - name: MQTT over TLS (local Mosquitto)
+        env:
+          MOSQUITTO_IMAGE: ${{ matrix.image }}
+        run: sh test/mqtt/mosquitto.sh
+
   mqtt:
+    name: Public brokers
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     steps:

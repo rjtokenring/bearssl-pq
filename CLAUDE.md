@@ -56,6 +56,12 @@ The history must stay clean and reviewable.
 - T0 names are global: a local may not reuse a kernel word (`cr` is one).
   `tools/t0comp/regen.sh` stops on compilation errors.
 - Interop tests: `test/tls13/interop.sh` (OpenSSL 3.5+ locally).
+  `openssl s_server -Verify` only logs a client chain that does not
+  verify: mTLS cases need `-verify_return_error` too.
+- MQTT tests: `test/mqtt/mosquitto.sh` (Docker: local Mosquitto
+  containers, the regression check; `MOSQUITTO_IMAGE` picks the
+  version) and `test/mqtt/mqtt.sh` (public brokers, which can be down
+  or slow).
 - BearSSL takes the X25519 multiplier in big-endian order (RFC 7748 uses
   little-endian).
 - Sanitizer builds need `-fno-sanitize=function`: BearSSL calls methods
