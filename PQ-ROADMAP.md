@@ -109,7 +109,7 @@ validation).
     workflow).
   - `.github/workflows/fuzz.yml`: every libFuzzer harness (`fuzz/`,
     ASan and UBSan, Debian trixie) replays its seeds and fuzzes, 30
-    seconds on every push, 20 minutes each nightly, from a corpus kept
+    seconds on every push, 5 minutes each nightly, from a corpus kept
     in the Actions cache.
   - Sanitizer runs go through `test/sanrun.sh`: any report fails, also
     one printed after the output a test script checks. On x86 they turn
@@ -344,7 +344,9 @@ keeping the removal.
   in the buffer and the same X25519 value in both shares; a buffer one
   byte short, or a shared I/O buffer, gives X25519 only, with the
   buffer untouched; a TLS 1.2 ServerHello clears the buffer.
-- [ ] On target: time and stack of a whole hybrid handshake.
+- [x] On target: time and stack of a whole hybrid handshake (UNO Q
+  MCU, handshakes recorded from OpenSSL and replayed: see the cost
+  section).
 
 ### 6. Compile-time algorithm selection (ROM size)
 Goal: a board firmware contains only the algorithms it uses. A
@@ -428,6 +430,48 @@ checks do not change:
 | ECDSA P-256 (3 P-256 verifies) | 345 ms | 366 ms (+6 %) |
 | P-256 key, P-384 CA chain (1 P-256 + 2 P-384 verifies) | 1.26 s | 1.28 s (+2 %) |
 
+**Whole client handshakes, measured** (`test/mcu/unoq/run.sh
+bearssl_pq_handshake`, 2026-12-21). Handshakes with
+OpenSSL 4.1.1 `s_server` are recorded on the host
+(`test/mcu/handshake/record.sh`) and replayed on the MCU: a
+deterministic `br_ssl_client_init_full()` client (fixed RNG seed and
+X.509 time) gets the server's bytes and must send the recorded bytes
+back, its Finished included. Everything but the network runs:
+ClientHello, key shares, key schedule, record decryption, chain and
+CertificateVerify checks, Finished. n = 30 interleaved rounds after one
+warm-up; p5 and p95 are within 0.1 ms of p50. The suite is the client's
+first choice, ChaCha20-Poly1305. Stack: high-water mark of the
+handshake thread, including the replay harness's frames; contexts,
+I/O buffer and decapsulation key are static.
+
+| Server chain | TLS 1.2 ECDHE (X25519) | TLS 1.3 X25519 | TLS 1.3 X25519MLKEM768 | stack |
+|---|---|---|---|---|
+| ECDSA P-256 | 374.6 ms | 371.9 ms | 399.8 ms (+7.5 % on X25519) | 3984 B |
+| RSA-2048 | 160.4 ms | 158.3 ms | 186.1 ms (+17.6 %) | 4416–4440 B |
+| P-256 key, P-384 CA chain | | 1291.9 ms | 1319.8 ms (+2.2 %) | 5472 B |
+
+- The hybrid costs 27.9 ms per handshake with every chain: 12.4 ms in
+  the ClientHello, 15.5 ms in the rest. The primitives (keygen +
+  decaps, measured on 2026-12-18, another build) account for 21.3 ms;
+  the other 6.6 ms were not broken down.
+- Hybrid offered but X25519 chosen by the server (EC chain): 384.5 ms,
+  i.e. +12.6 ms for the unused ML-KEM key generation.
+- Client certificate (EC chain, hybrid, P-256 signature): 454.8 ms
+  (+55 ms).
+- The ClientHello costs 12.9 ms even with no key share (TLS 1.2). On
+  the host, the same reset takes 102 µs with the 48 suites of
+  `init_full` and 13 µs with one suite, so the cost is probably the T0
+  handling of the suite list. Not measured on the MCU, nor against
+  upstream BearSSL: the TLS 1.2 column is this fork.
+- Measured handshakes exceed the sums of primitives above (2026-12-18,
+  another build) by 27–43 ms: T0, X.509 decoding, transcript hashing,
+  HKDF, records.
+- Sketch: 182 KiB of the 256 KiB LLEXT heap (code of the full profile,
+  32 KiB job stack, client contexts and buffers); 230 KiB of flash,
+  30 KiB of it the recordings.
+- Not measured: AES-GCM suites (OpenSSL takes the client's first
+  choice, ChaCha20-Poly1305), HelloRetryRequest, session resumption.
+
 **Code size** (`test/footprint/footprint.sh`: the client of
 `client_min.c`, ECDHE-ECDSA/RSA, AES-GCM, ChaCha20, SHA-256/384, minimal
 X.509, bare static link with `--gc-sections`; an Arduino sketch is built
@@ -458,10 +502,12 @@ counts the code too), and the 32 KiB stack of `setup()`/`loop()`.
 | — of chip flash (2048 KiB) | 2.2 % | 3.1 % |
 | Contexts + bidirectional I/O buffer (mono buffer: −16 KiB, but no hybrid) | 38.8 KiB | 41.2 KiB (2.3 KiB: the caller buffer for the decapsulation key) |
 | Crypto stack peak | 4.1 KiB | 4.1 KiB (ML-KEM: 2.0 KiB) |
+| Whole handshake stack peak, measured (P-256 / RSA-2048 / P-384 CA chain) | 3.9 / 4.3 / 5.3 KiB | the same |
 | ML-KEM work buffer | | 0: the output buffer, idle during the key exchange |
 | — of chip SRAM (784 KiB), with the lines above | 5.5 % | 5.8 % |
 | Sketch heap (256 KiB): code + contexts + buffers | 72.2 KiB, 28 % | 90.0 KiB, 35 % |
 | Sketch stack (32 KiB): crypto peak | 13 % | 13 % (was 61 % before the work buffer) |
+| Sketch stack (32 KiB): whole handshake, P-384 CA chain | 17 % | 17 % |
 | Key shares on the wire (client / server) | 32 / 32 B | 1216 / 1120 B (+ 32 / 0 with a plain X25519 share too) |
 
 The hybrid costs 2.3 KiB of RAM (the decapsulation key, in a buffer of
@@ -471,8 +517,12 @@ exchange. The ciphertext cannot be read in place from
 the input buffer: unencrypted records reach the handshake code in
 pieces, as the transport delivers them.
 
-Not measured yet: the time and stack of a whole handshake on the target
-(only primitives), Cortex-M0+ (RP2040), a static-link sketch (code in
+On the UNO Q MCU, a whole hybrid handshake takes 28 ms more than with
+X25519: +7.5 % with an ECDSA P-256 chain, +17.6 % with RSA-2048, +2.2 %
+with a P-384 CA chain. The stack peak does not change (3.9–5.3 KiB, set
+by the certificate checks).
+
+Not measured yet: Cortex-M0+ (RP2040), a static-link sketch (code in
 flash).
 
 ## Upstream relationship

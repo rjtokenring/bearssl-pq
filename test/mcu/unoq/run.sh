@@ -7,7 +7,8 @@
 #   ADB=/path/to/adb test/mcu/unoq/run.sh       (default: adb in PATH)
 #
 # Sketches: bearssl_pq_unoq (SHA-3 and ML-KEM-768 tests),
-# bearssl_pq_bench (cycles and stack of the TLS client primitives).
+# bearssl_pq_bench (cycles and stack of the TLS client primitives),
+# bearssl_pq_handshake (whole TLS client handshakes, replayed).
 # A sketch may list BearSSL sources in sources.txt (paths under src/):
 # a wrapper file that includes each of them is added to the sketch.
 #
@@ -16,6 +17,8 @@
 # replaces the MCU sketch, and the Zephyr loader if it differs from the
 # one of that core) and its report is read from the router monitor proxy.
 # The bridge baud rate is taken from the running arduino-router.
+# BR_USE_UNIX_TIME is off: the Zephyr loader does not export
+# gettimeofday(), and a sketch gives the X.509 time explicitly.
 # Exit status: 0 if the report says ALL PASS.
 
 set -e
@@ -51,10 +54,11 @@ BAUD=$(ps -eo args | grep -o -- '--serial-baudrate [0-9]*' | head -1 | awk '{pri
 BAUD=${BAUD:-115200}
 echo "core: $P"
 echo "bridge baud: $BAUD"
+F="-I$D/bearssl/src -I$D/bearssl/inc -DBR_USE_UNIX_TIME=0"
 arduino-cli compile --fqbn arduino:zephyr:unoq --build-path "$B" \
-	--build-property "compiler.c.extra_flags=-I$D/bearssl/src -I$D/bearssl/inc" \
-	--build-property "compiler.cpp.extra_flags=-I$D/bearssl/src -I$D/bearssl/inc -DBRIDGE_BAUD=$BAUD" \
-	"$D" 2>&1 | grep -E 'Sketch uses|Global variables|error' || true
+	--build-property "compiler.c.extra_flags=$F" \
+	--build-property "compiler.cpp.extra_flags=$F -DBRIDGE_BAUD=$BAUD" \
+	"$D" 2>&1 | grep -E 'Sketch uses|Global variables|error|undefined reference' || true
 test -f "$B/$SKETCH.ino.elf-zsk.bin"
 "$R/remoteocd" upload -f "$P/variants/arduino_uno_q_stm32u585xx/flash_sketch.cfg" \
 	"$P/firmwares/arduino_uno_q_stm32u585xx/loader.hex" \

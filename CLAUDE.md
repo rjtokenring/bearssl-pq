@@ -50,6 +50,10 @@ The history must stay clean and reviewable.
 - On-target tests: `test/mcu/unoq/run.sh` (UNO Q over USB, adb). It
   flashes the MCU of the board; the bridge baud rate must match the
   board's `arduino-router` (the script reads it).
+- `bearssl_pq_handshake` replays handshakes recorded from OpenSSL with
+  a deterministic client. After any change to what the client sends,
+  re-record them with `test/mcu/handshake/record.sh` (OpenSSL 3.5+),
+  or the sketch reports a stale recording.
 - No dynamic allocation, constant-time handling of secrets, C99, no new
   dependencies, MIT-compatible code only.
 - `make` on macOS compares modification times to the second: after a
@@ -81,4 +85,4 @@ The history must stay clean and reviewable.
   not track `CFLAGS`: after changing them, remove `build/fuzz/obj/`.
 - CI: `.github/workflows/ci.yml` (unit tests, T0 check, interop),
   `mqtt.yml` (Mosquitto containers, public brokers) and `fuzz.yml` (all
-  harnesses, 30 s on push, 20 min nightly).
+  harnesses, 30 s on push, 5 min nightly).

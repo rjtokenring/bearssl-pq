@@ -73,7 +73,7 @@ the seeds. Up to `JOBS` harnesses (default: the number of CPUs) run at
 once. Crashes go to `build/fuzz/crashes/<name>/`, logs to
 `build/fuzz/logs/`; the exit status is 1 if a harness crashed, with the
 report printed. The workflow `.github/workflows/fuzz.yml` runs it for 30
-seconds on every push and pull request, and for 20 minutes per harness
+seconds on every push and pull request, and for 5 minutes per harness
 every night, with the corpus kept in the Actions cache.
 
 By hand:
