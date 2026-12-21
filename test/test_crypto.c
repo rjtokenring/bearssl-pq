@@ -10238,51 +10238,87 @@ static br_x509_minimal_context dg_xc;
 static unsigned char dg_buf[BR_SSL_BUFSIZE_BIDI];
 
 /*
- * Send the client the records it has to send, then a TLS 1.2 ServerHello
- * (ECDHE_RSA_WITH_AES_128_GCM_SHA256, no extension) whose random ends
- * with 'tail'. Returned value is the client error after processing it.
+ * Discard the records an engine has to send.
+ */
+static void
+drain_records(br_ssl_engine_context *eng)
+{
+	unsigned char *buf;
+	size_t len;
+
+	while ((buf = br_ssl_engine_sendrec_buf(eng, &len)) != NULL) {
+		br_ssl_engine_sendrec_ack(eng, len);
+	}
+}
+
+/*
+ * Give an engine the bytes in rec[] (as much as it accepts), discarding
+ * the records it sends before and after. Returned value is the engine
+ * error after processing them (a fatal alert counts once sent).
  */
 static int
-tls12_server_hello(br_ssl_client_context *cc, const unsigned char *tail)
+feed_records(br_ssl_engine_context *eng, const unsigned char *rec,
+	size_t rec_len)
 {
-	unsigned char rec[47];
 	unsigned char *buf;
 	size_t len, off;
 
-	while ((buf = br_ssl_engine_sendrec_buf(&cc->eng, &len)) != NULL) {
-		br_ssl_engine_sendrec_ack(&cc->eng, len);
+	drain_records(eng);
+	off = 0;
+	while (off < rec_len) {
+		buf = br_ssl_engine_recvrec_buf(eng, &len);
+		if (buf == NULL) {
+			break;
+		}
+		if (len > rec_len - off) {
+			len = rec_len - off;
+		}
+		memcpy(buf, rec + off, len);
+		br_ssl_engine_recvrec_ack(eng, len);
+		off += len;
 	}
+	drain_records(eng);
+	return br_ssl_engine_last_error(eng);
+}
+
+/*
+ * Send the client a ServerHello for 'version' (also the record version)
+ * and 'suite', with no extension, whose random ends with 'tail'.
+ * Returned value is the client error after processing it.
+ */
+static int
+scripted_server_hello(br_ssl_client_context *cc, unsigned version,
+	unsigned suite, const unsigned char *tail)
+{
+	unsigned char rec[47];
 
 	/* Record header, ServerHello header, version, random. */
 	rec[0] = 22;
-	br_enc16be(rec + 1, 0x0303);
+	br_enc16be(rec + 1, version);
 	br_enc16be(rec + 3, sizeof rec - 5);
 	rec[5] = 2;
 	rec[6] = 0;
 	rec[7] = 0;
 	rec[8] = (unsigned char)(sizeof rec - 9);
-	br_enc16be(rec + 9, 0x0303);
+	br_enc16be(rec + 9, version);
 	memset(rec + 11, 0x55, 24);
 	memcpy(rec + 35, tail, 8);
 	/* Empty session ID, cipher suite, null compression. */
 	rec[43] = 0;
-	br_enc16be(rec + 44, BR_TLS_ECDHE_RSA_WITH_AES_128_GCM_SHA256);
+	br_enc16be(rec + 44, suite);
 	rec[46] = 0;
+	return feed_records(&cc->eng, rec, sizeof rec);
+}
 
-	off = 0;
-	while (off < sizeof rec) {
-		buf = br_ssl_engine_recvrec_buf(&cc->eng, &len);
-		if (buf == NULL) {
-			break;
-		}
-		if (len > sizeof rec - off) {
-			len = sizeof rec - off;
-		}
-		memcpy(buf, rec + off, len);
-		br_ssl_engine_recvrec_ack(&cc->eng, len);
-		off += len;
-	}
-	return br_ssl_engine_last_error(&cc->eng);
+/*
+ * A TLS 1.2 ServerHello (ECDHE_RSA_WITH_AES_128_GCM_SHA256) whose random
+ * ends with 'tail', see scripted_server_hello().
+ */
+static int
+tls12_server_hello(br_ssl_client_context *cc, const unsigned char *tail)
+{
+	return scripted_server_hello(cc, BR_TLS12,
+		BR_TLS_ECDHE_RSA_WITH_AES_128_GCM_SHA256, tail);
 }
 
 static int
@@ -10342,6 +10378,94 @@ test_TLS13_downgrade(void)
 	}
 
 	printf("done.\n");
+	fflush(stdout);
+}
+
+/*
+ * TLS 1.2 is the minimum version: br_ssl_engine_set_versions() raises
+ * lower values to TLS 1.2, a client rejects a TLS 1.1 ServerHello and
+ * a server answers a TLS 1.1 ClientHello with a protocol_version alert
+ * (both with ECDHE_RSA_WITH_AES_128_CBC_SHA, a suite that TLS 1.1
+ * allows, offered by both full profiles).
+ */
+static br_ssl_server_context mv_sc;
+static unsigned char mv_sbuf[BR_SSL_BUFSIZE_BIDI];
+
+static void
+test_TLS12_min_version(void)
+{
+	static const unsigned char tail[] = "\x55\x55\x55\x55\x55\x55\x55\x55";
+	static const unsigned char dummy_cert[] = { 0x30, 0x00 };
+	static const br_x509_certificate chain = {
+		(unsigned char *)dummy_cert, sizeof dummy_cert
+	};
+	unsigned char ch[50];
+	int err;
+
+	printf("Test TLS 1.2 minimum version: ");
+	fflush(stdout);
+
+	br_ssl_client_init_full(&dg_cc, &dg_xc, NULL, 0);
+	br_ssl_engine_set_versions(&dg_cc.eng, 0x0301, 0x0302);
+	if (dg_cc.eng.version_min != BR_TLS12
+		|| dg_cc.eng.version_max != BR_TLS12)
+	{
+		fprintf(stderr, "versions not raised: 0x%04X 0x%04X\n",
+			dg_cc.eng.version_min, dg_cc.eng.version_max);
+		exit(EXIT_FAILURE);
+	}
+	printf(".");
+	fflush(stdout);
+
+	br_ssl_client_init_full(&dg_cc, &dg_xc, NULL, 0);
+	br_ssl_engine_set_versions(&dg_cc.eng, 0x0301, BR_TLS12);
+	br_ssl_engine_set_buffer(&dg_cc.eng, dg_buf, sizeof dg_buf, 1);
+	br_ssl_engine_inject_entropy(&dg_cc.eng, "min version", 11);
+	if (!br_ssl_client_reset(&dg_cc, "localhost", 0)) {
+		fprintf(stderr, "client reset failed\n");
+		exit(EXIT_FAILURE);
+	}
+	err = scripted_server_hello(&dg_cc, 0x0302,
+		BR_TLS_ECDHE_RSA_WITH_AES_128_CBC_SHA, tail);
+	if (err != BR_ERR_UNSUPPORTED_VERSION) {
+		fprintf(stderr, "TLS 1.1 ServerHello: error %d\n", err);
+		exit(EXIT_FAILURE);
+	}
+	printf(".");
+	fflush(stdout);
+
+	/* ClientHello: version, random, empty session ID, one suite,
+	   null compression, no extension. */
+	ch[0] = 22;
+	br_enc16be(ch + 1, 0x0301);
+	br_enc16be(ch + 3, sizeof ch - 5);
+	ch[5] = 1;
+	ch[6] = 0;
+	ch[7] = 0;
+	ch[8] = (unsigned char)(sizeof ch - 9);
+	br_enc16be(ch + 9, 0x0302);
+	memset(ch + 11, 0x55, 32);
+	ch[43] = 0;
+	br_enc16be(ch + 44, 2);
+	br_enc16be(ch + 46, BR_TLS_ECDHE_RSA_WITH_AES_128_CBC_SHA);
+	ch[48] = 1;
+	ch[49] = 0;
+	br_ssl_server_init_full_rsa(&mv_sc, &chain, 1, &RSA_SK);
+	br_ssl_engine_set_buffer(&mv_sc.eng, mv_sbuf, sizeof mv_sbuf, 1);
+	br_ssl_engine_inject_entropy(&mv_sc.eng, "min version", 11);
+	if (!br_ssl_server_reset(&mv_sc)) {
+		fprintf(stderr, "server reset failed\n");
+		exit(EXIT_FAILURE);
+	}
+	err = feed_records(&mv_sc.eng, ch, sizeof ch);
+	if (err != BR_ERR_SEND_FATAL_ALERT + 70) {
+		fprintf(stderr, "TLS 1.1 ClientHello: error %d\n", err);
+		exit(EXIT_FAILURE);
+	}
+	printf(".");
+	fflush(stdout);
+
+	printf(" done.\n");
 	fflush(stdout);
 }
 
@@ -11239,6 +11363,7 @@ static const struct {
 	STU(TLS13_engine_switch),
 	STU(TLS13_downgrade),
 	STU(TLS13_mlkem_hello),
+	STU(TLS12_min_version),
 	STU(TLS13_client_full),
 	STU(TLS13_renegotiation),
 	STU(HMAC_DRBG),

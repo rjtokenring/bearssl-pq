@@ -1369,9 +1369,10 @@ br_ssl_engine_remove_flags(br_ssl_engine_context *cc, uint32_t flags)
 /**
  * \brief Set the minimum and maximum supported protocol versions.
  *
- * The two provided versions MUST be supported by the implementation
- * (i.e. TLS 1.0, 1.1 and 1.2), and `version_max` MUST NOT be lower
- * than `version_min`.
+ * The implementation supports TLS 1.2 and TLS 1.3 (the latter only on
+ * the client side); `version_max` MUST NOT be lower than `version_min`.
+ * TLS 1.0 and 1.1 are not supported (RFC 8996): a lower version is
+ * taken as TLS 1.2.
  *
  * \param cc            SSL engine context.
  * \param version_min   minimum supported TLS version.
@@ -1381,8 +1382,10 @@ static inline void
 br_ssl_engine_set_versions(br_ssl_engine_context *cc,
 	unsigned version_min, unsigned version_max)
 {
-	cc->version_min = (uint16_t)version_min;
-	cc->version_max = (uint16_t)version_max;
+	cc->version_min = (uint16_t)(version_min < BR_TLS12
+		? BR_TLS12 : version_min);
+	cc->version_max = (uint16_t)(version_max < BR_TLS12
+		? BR_TLS12 : version_max);
 }
 
 /**
@@ -3845,7 +3848,7 @@ struct br_ssl_server_context_ {
  *
  * This function initialises the provided SSL server context with
  * all supported algorithms and cipher suites that rely on a RSA
- * key pair.
+ * key pair. The protocol version is TLS 1.2.
  *
  * \param cc          server context to initialise.
  * \param chain       server certificate chain.
@@ -3861,7 +3864,7 @@ void br_ssl_server_init_full_rsa(br_ssl_server_context *cc,
  *
  * This function initialises the provided SSL server context with
  * all supported algorithms and cipher suites that rely on an EC
- * key pair.
+ * key pair. The protocol version is TLS 1.2.
  *
  * The key type of the CA that issued the server's certificate must
  * be provided, since it matters for ECDH cipher suites (ECDH_RSA

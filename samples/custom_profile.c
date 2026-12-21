@@ -101,15 +101,14 @@ example_client_profile(br_ssl_client_context *cc
 	/*
 	 * Define minimum and maximum protocol versions. Supported
 	 * versions are:
-	 *    BR_TLS10    TLS 1.0
-	 *    BR_TLS11    TLS 1.1
 	 *    BR_TLS12    TLS 1.2
+	 *    BR_TLS13    TLS 1.3 (see ssl_client_full.c for what it needs)
+	 * TLS 1.0 and 1.1 are not supported.
 	 */
-	br_ssl_engine_set_versions(&cc->eng, BR_TLS10, BR_TLS12);
+	br_ssl_engine_set_versions(&cc->eng, BR_TLS12, BR_TLS12);
 
 	/*
 	 * Set the PRF implementation(s).
-	 * For TLS 1.0 and 1.1, the "prf10" is needed.
 	 * For TLS 1.2, this depends on the cipher suite:
 	 *  -- cipher suites with a name ending in "SHA384" need "prf_sha384";
 	 *  -- all others need "prf_sha256".
@@ -119,15 +118,13 @@ example_client_profile(br_ssl_client_context *cc
 	 * means), but still SHA-256 for the PRF when selected along with
 	 * the TLS-1.2 protocol version.
 	 */
-	br_ssl_engine_set_prf10(&cc->eng, &br_tls10_prf);
 	br_ssl_engine_set_prf_sha256(&cc->eng, &br_tls12_sha256_prf);
 	br_ssl_engine_set_prf_sha384(&cc->eng, &br_tls12_sha384_prf);
 
 	/*
 	 * Set hash functions for the engine. Required hash functions
-	 * depend on the protocol and cipher suite:
+	 * depend on the cipher suite:
 	 *
-	 * -- TLS 1.0 and 1.1 require both MD5 and SHA-1.
 	 * -- With TLS 1.2, cipher suites with a name ending in "SHA384"
 	 *    require SHA-384.
 	 * -- With TLS 1.2, cipher suites with a name ending in "SHA256"
@@ -138,18 +135,15 @@ example_client_profile(br_ssl_client_context *cc
 	 * Moreover, these hash functions are also used to compute
 	 * hashes supporting signatures on the server side (for ECDHE_*
 	 * cipher suites), and on the client side (for client
-	 * certificates, except in the case of full static ECDH). In TLS
-	 * 1.0 and 1.1, SHA-1 (and also MD5) will be used, but with TLS
-	 * 1.2 these hash functions are negotiated between client and
-	 * server; SHA-256 and/or SHA-384 should be sufficient in
-	 * practice.
+	 * certificates, except in the case of full static ECDH). These
+	 * hash functions are negotiated between client and server;
+	 * SHA-256 and/or SHA-384 should be sufficient in practice.
 	 *
 	 * Note that with current implementations, SHA-224 and SHA-256
 	 * share the same file, so if you use one, you may have the other
 	 * one with no additional overhead. Similarly, SHA-384 and SHA-512
 	 * share the same implementation code.
 	 */
-	br_ssl_engine_set_hash(&cc->eng, br_md5_ID, &br_md5_vtable);
 	br_ssl_engine_set_hash(&cc->eng, br_sha1_ID, &br_sha1_vtable);
 	br_ssl_engine_set_hash(&cc->eng, br_sha224_ID, &br_sha224_vtable);
 	br_ssl_engine_set_hash(&cc->eng, br_sha256_ID, &br_sha256_vtable);
@@ -476,9 +470,8 @@ example_server_profile(br_ssl_server_context *cc,
 	};
 
 	br_ssl_server_zero(cc);
-	br_ssl_engine_set_versions(&cc->eng, BR_TLS10, BR_TLS12);
+	br_ssl_engine_set_versions(&cc->eng, BR_TLS12, BR_TLS12);
 
-	br_ssl_engine_set_prf10(&cc->eng, &br_tls10_prf);
 	br_ssl_engine_set_prf_sha256(&cc->eng, &br_tls12_sha256_prf);
 	br_ssl_engine_set_prf_sha384(&cc->eng, &br_tls12_sha384_prf);
 
@@ -491,7 +484,6 @@ example_server_profile(br_ssl_server_context *cc,
 	 * case the server will default to whatever it can (as per the
 	 * standard, it should be SHA-1 in that case).
 	 */
-	br_ssl_engine_set_hash(&cc->eng, br_md5_ID, &br_md5_vtable);
 	br_ssl_engine_set_hash(&cc->eng, br_sha1_ID, &br_sha1_vtable);
 	br_ssl_engine_set_hash(&cc->eng, br_sha224_ID, &br_sha224_vtable);
 	br_ssl_engine_set_hash(&cc->eng, br_sha256_ID, &br_sha256_vtable);

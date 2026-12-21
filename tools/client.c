@@ -544,7 +544,7 @@ usage_client(void)
 	fprintf(stderr,
 "   -list           list supported names (protocols, algorithms...)\n");
 	fprintf(stderr,
-"   -vmin name      set minimum supported version (default: TLS-1.0)\n");
+"   -vmin name      set minimum supported version (default: TLS-1.2)\n");
 	fprintf(stderr,
 "   -vmax name      set maximum supported version (default: TLS-1.2)\n");
 	fprintf(stderr,
@@ -902,7 +902,7 @@ do_client(int argc, char *argv[])
 	}
 
 	if (vmin == 0) {
-		vmin = BR_TLS10;
+		vmin = BR_TLS12;
 	}
 	if (vmax == 0) {
 		vmax = BR_TLS12;
@@ -972,16 +972,6 @@ do_client(int argc, char *argv[])
 	}
 	br_x509_minimal_init(&xc, dnhash,
 		&VEC_ELT(anchors, 0), VEC_LEN(anchors));
-	if (vmin <= BR_TLS11) {
-		if (!(hfuns & (1 << br_md5_ID))) {
-			fprintf(stderr, "ERROR: TLS 1.0 and 1.1 need MD5\n");
-			goto client_exit_error;
-		}
-		if (!(hfuns & (1 << br_sha1_ID))) {
-			fprintf(stderr, "ERROR: TLS 1.0 and 1.1 need SHA-1\n");
-			goto client_exit_error;
-		}
-	}
 	for (u = 0; u < num_suites; u ++) {
 		unsigned req;
 
@@ -1086,9 +1076,6 @@ do_client(int argc, char *argv[])
 			br_ssl_engine_set_hash(&cc.eng, id, hc);
 			br_x509_minimal_set_hash(&xc, id, hc);
 		}
-	}
-	if (vmin <= BR_TLS11) {
-		br_ssl_engine_set_prf10(&cc.eng, &br_tls10_prf);
 	}
 	if (vmax >= BR_TLS12) {
 		if ((hfuns & ((unsigned)1 << br_sha256_ID)) != 0) {

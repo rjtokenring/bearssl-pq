@@ -77,12 +77,10 @@ br_ssl_server_init_full_ec(br_ssl_server_context *cc,
 	};
 
 	/*
-	 * All hash functions are activated.
-	 * Note: the X.509 validation engine will nonetheless refuse to
-	 * validate signatures that use MD5 as hash function.
+	 * All hash functions but MD5 are activated (MD5 only served the
+	 * TLS 1.0 and 1.1 PRF and signatures).
 	 */
 	static const br_hash_class *hashes[] = {
-		&br_md5_vtable,
 		&br_sha1_vtable,
 		&br_sha224_vtable,
 		&br_sha256_vtable,
@@ -93,11 +91,10 @@ br_ssl_server_init_full_ec(br_ssl_server_context *cc,
 	int id;
 
 	/*
-	 * Reset server context and set supported versions from TLS-1.0
-	 * to TLS-1.2 (inclusive).
+	 * Reset server context and set the supported version: TLS-1.2.
 	 */
 	br_ssl_server_zero(cc);
-	br_ssl_engine_set_versions(&cc->eng, BR_TLS10, BR_TLS12);
+	br_ssl_engine_set_versions(&cc->eng, BR_TLS12, BR_TLS12);
 
 	/*
 	 * Set suites and elliptic curve implementation (for ECDHE).
@@ -124,17 +121,16 @@ br_ssl_server_init_full_ec(br_ssl_server_context *cc,
 	/*
 	 * Set supported hash functions.
 	 */
-	for (id = br_md5_ID; id <= br_sha512_ID; id ++) {
+	for (id = br_sha1_ID; id <= br_sha512_ID; id ++) {
 		const br_hash_class *hc;
 
-		hc = hashes[id - 1];
+		hc = hashes[id - br_sha1_ID];
 		br_ssl_engine_set_hash(&cc->eng, id, hc);
 	}
 
 	/*
 	 * Set the PRF implementations.
 	 */
-	br_ssl_engine_set_prf10(&cc->eng, &br_tls10_prf);
 	br_ssl_engine_set_prf_sha256(&cc->eng, &br_tls12_sha256_prf);
 	br_ssl_engine_set_prf_sha384(&cc->eng, &br_tls12_sha384_prf);
 

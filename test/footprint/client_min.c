@@ -6,6 +6,8 @@
  *
  *   FP_TLS13   also offer TLS 1.3 (TLS 1.2 stays as fallback)
  *   FP_MLKEM   also offer the X25519MLKEM768 hybrid key exchange
+ *   FP_FULL    instead, the full profile: br_ssl_client_init_full(),
+ *              every version and cipher suite the tree offers by default
  *
  * Network I/O, the trust anchors and the entry point are left to
  * client_stubs.c.
@@ -45,6 +47,9 @@ fp_client(const char *host, unsigned char *data, size_t len)
 	br_x509_minimal_context *xc = &fp_xc;
 	br_sslio_context ioc;
 
+#ifdef FP_FULL
+	br_ssl_client_init_full(cc, xc, fp_tas, fp_tas_num);
+#else
 	br_ssl_client_zero(cc);
 #ifdef FP_TLS13
 	br_ssl_engine_set_versions(&cc->eng, BR_TLS12, BR_TLS13);
@@ -77,6 +82,7 @@ fp_client(const char *host, unsigned char *data, size_t len)
 		&br_sslrec_in_gcm13_vtable, &br_sslrec_out_gcm13_vtable);
 	br_ssl_engine_set_chapol13(&cc->eng,
 		&br_sslrec_in_chapol13_vtable, &br_sslrec_out_chapol13_vtable);
+#endif
 #endif
 #ifdef FP_MLKEM
 	br_ssl_client_set_mlkem768(cc, &br_mlkem768_portable,

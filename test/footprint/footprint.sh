@@ -3,7 +3,8 @@
 # Flash and static RAM of the minimal TLS client (client_min.c), built
 # from a BearSSL tree with a cross compiler, for each profile the tree
 # supports: tls12; tls13 (TLS 1.3 + 1.2); tls13-mlkem (plus the
-# X25519MLKEM768 hybrid key exchange).
+# X25519MLKEM768 hybrid key exchange); full (br_ssl_client_init_full(),
+# the full profile of the tree, without the hybrid).
 #
 #   test/footprint/footprint.sh [tree]           (default: this tree)
 #
@@ -50,6 +51,7 @@ if grep -q 'define BR_TLS13' "$TREE/inc/bearssl_ssl.h" ; then
 		profiles="$profiles tls13-mlkem"
 	fi
 fi
+profiles="$profiles full"
 
 printf '%-12s %8s %8s %6s %7s %8s %8s %8s\n' \
 	profile text rodata data bss client x509 iobuf
@@ -58,6 +60,7 @@ for p in $profiles ; do
 		tls12) d="" ;;
 		tls13) d="-DFP_TLS13" ;;
 		tls13-mlkem) d="-DFP_TLS13 -DFP_MLKEM" ;;
+		full) d="-DFP_FULL" ;;
 	esac
 	"${CROSS}gcc" $CFLAGS $d -I"$TREE/inc" \
 		-c "$HERE/client_min.c" -o "$W/client_$p.o"

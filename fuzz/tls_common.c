@@ -31,18 +31,6 @@ fixed_rng(br_ssl_engine_context *eng, const char *seed)
 }
 
 /*
- * Client limited to TLS 1.0 or 1.1. The full client profile sets neither
- * MD5 nor the TLS 1.0 PRF, which these versions need.
- */
-static void
-client_old_version(br_ssl_engine_context *eng, unsigned version)
-{
-	br_ssl_engine_set_versions(eng, version, version);
-	br_ssl_engine_set_hash(eng, br_md5_ID, &br_md5_vtable);
-	br_ssl_engine_set_prf10(eng, &br_tls10_prf);
-}
-
-/*
  * Client configuration for a flavor (see fz_client_setup()). Returns the
  * server name to give to br_ssl_client_reset().
  */
@@ -88,7 +76,6 @@ client_config(fz_client *c, int flavor)
 		br_ssl_engine_set_suites(eng, s_ecdhe_cbc384, 1);
 		break;
 	case 3:
-		client_old_version(eng, BR_TLS10);
 		br_ssl_engine_set_suites(eng, s_rsa_cbc, 1);
 		break;
 	case 4:
@@ -98,7 +85,6 @@ client_config(fz_client *c, int flavor)
 		br_ssl_engine_set_suites(eng, s_ccm, 1);
 		break;
 	case 6:
-		client_old_version(eng, BR_TLS11);
 		br_ssl_engine_set_suites(eng, s_3des, 1);
 		break;
 	case 7:

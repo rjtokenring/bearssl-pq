@@ -27,8 +27,6 @@
 
 /* see brssl.h */
 const protocol_version protocol_versions[] = {
-	{ "tls10", BR_TLS10, "TLS 1.0" },
-	{ "tls11", BR_TLS11, "TLS 1.1" },
 	{ "tls12", BR_TLS12, "TLS 1.2" },
 	{ "tls13", BR_TLS13, "TLS 1.3" },
 	{ NULL, 0, NULL }
