@@ -239,7 +239,7 @@ choose_hash(unsigned hh)
 {
 	static const int f[] = {
 		br_sha256_ID, br_sha224_ID, br_sha384_ID, br_sha512_ID,
-		br_sha1_ID, br_md5sha1_ID, -1
+		br_sha1_ID, -1
 	};
 
 	size_t u;
@@ -434,7 +434,7 @@ cc_do_sign(const br_ssl_client_certificate_class **pctx,
 			return x ? sig_len : 0;
 		}
 		hash_oid = get_hash_oid(hash_id);
-		if (hash_oid == NULL && hash_id != 0) {
+		if (hash_oid == NULL) {
 			if (zc->verbose) {
 				fprintf(stderr, "ERROR: cannot RSA-sign with"
 					" unknown hash function: %d\n",

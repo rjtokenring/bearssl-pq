@@ -1634,9 +1634,8 @@ size_t br_digest_size_by_ID(int digest_id);
 
 /*
  * Get the OID (encoded OBJECT IDENTIFIER value, without tag and length)
- * for a hash function. If digest_id is not a supported digest identifier
- * (in particular if it is equal to 0, i.e. br_md5sha1_ID), then NULL is
- * returned and *len is set to 0.
+ * for a hash function. If digest_id is not a supported digest identifier,
+ * then NULL is returned and *len is set to 0.
  */
 const unsigned char *br_digest_OID(int digest_id, size_t *len);
 

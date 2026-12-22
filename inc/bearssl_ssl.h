@@ -1480,9 +1480,10 @@ br_ssl_engine_get_selected_protocol(br_ssl_engine_context *ctx)
  * \brief Set a hash function implementation (by ID).
  *
  * Hash functions set with this call will be used for SSL/TLS specific
- * usages, not X.509 certificate validation. Only "standard" hash functions
- * may be set (MD5, SHA-1, SHA-224, SHA-256, SHA-384, SHA-512). If `impl`
- * is `NULL`, then the hash function support is removed, not added.
+ * usages, not X.509 certificate validation. Only SHA-1, SHA-224, SHA-256,
+ * SHA-384 and SHA-512 may be set; other identifiers are ignored. If
+ * `impl` is `NULL`, then the hash function support is removed, not
+ * added.
  *
  * \param ctx    SSL engine context.
  * \param id     hash function identifier.

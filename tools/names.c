@@ -1060,7 +1060,6 @@ const char *
 hash_function_name(int id)
 {
 	switch (id) {
-	case br_md5sha1_ID:  return "MD5+SHA-1";
 	case br_md5_ID:      return "MD5";
 	case br_sha1_ID:     return "SHA-1";
 	case br_sha224_ID:   return "SHA-224";

@@ -2018,6 +2018,32 @@ test_name_extraction(void)
 }
 
 /*
+ * br_x509_minimal_init_full() configures SHA-1 to SHA-512 for the
+ * certificate hashes, but not MD5 (MD5 signatures are rejected anyway).
+ */
+static void
+test_init_full_hashes(void)
+{
+	br_x509_minimal_context xc;
+	int id;
+
+	printf("Test init_full hash functions: ");
+	fflush(stdout);
+	br_x509_minimal_init_full(&xc, NULL, 0);
+	if (br_multihash_getimpl(&xc.mhash, br_md5_ID) != NULL) {
+		fprintf(stderr, "MD5 is configured\n");
+		exit(EXIT_FAILURE);
+	}
+	for (id = br_sha1_ID; id <= br_sha512_ID; id ++) {
+		if (br_multihash_getimpl(&xc.mhash, id) == NULL) {
+			fprintf(stderr, "hash %d is not configured\n", id);
+			exit(EXIT_FAILURE);
+		}
+	}
+	printf("OK\n");
+}
+
+/*
  * PEM object names must not depend on line endings: a CR before the
  * LF of a "BEGIN" banner (CRLF files) must be ignored, and not leave
  * a stale byte in the name buffer.
@@ -2156,6 +2182,7 @@ main(int argc, const char *argv[])
 	}
 	test_name_extraction();
 	test_pem_names();
+	test_init_full_hashes();
 
 	printf("Maximum data stack usage:    %u\n", (unsigned)max_dp_usage);
 	printf("Maximum return stack usage:  %u\n", (unsigned)max_rp_usage);

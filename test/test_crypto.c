@@ -270,50 +270,6 @@ test_SHA512(void)
 	fflush(stdout);
 }
 
-static void
-test_MD5_SHA1(void)
-{
-	unsigned char buf[500], out[36], outM[16], outS[20];
-	unsigned char seed[1];
-	br_hmac_drbg_context rc;
-	br_md5_context mc;
-	br_sha1_context sc;
-	br_md5sha1_context cc;
-	size_t u;
-
-	printf("Test MD5+SHA-1: ");
-	fflush(stdout);
-
-	seed[0] = 0;
-	br_hmac_drbg_init(&rc, &br_sha256_vtable, seed, sizeof seed);
-	for (u = 0; u < sizeof buf; u ++) {
-		size_t v;
-
-		br_hmac_drbg_generate(&rc, buf, u);
-		br_md5_init(&mc);
-		br_md5_update(&mc, buf, u);
-		br_md5_out(&mc, outM);
-		br_sha1_init(&sc);
-		br_sha1_update(&sc, buf, u);
-		br_sha1_out(&sc, outS);
-		br_md5sha1_init(&cc);
-		br_md5sha1_update(&cc, buf, u);
-		br_md5sha1_out(&cc, out);
-		check_equals("MD5+SHA-1 [1]", out, outM, 16);
-		check_equals("MD5+SHA-1 [2]", out + 16, outS, 20);
-		br_md5sha1_init(&cc);
-		for (v = 0; v < u; v ++) {
-			br_md5sha1_update(&cc, buf + v, 1);
-		}
-		br_md5sha1_out(&cc, out);
-		check_equals("MD5+SHA-1 [3]", out, outM, 16);
-		check_equals("MD5+SHA-1 [4]", out + 16, outS, 20);
-	}
-
-	printf("done.\n");
-	fflush(stdout);
-}
-
 /*
  * Compute a hash function, on some data, by ID. Returned value is
  * hash output length.
@@ -399,7 +355,7 @@ test_multihash_inner(br_multihash_context *mc)
 
 		br_multihash_init(mc);
 		br_multihash_update(mc, buf, len);
-		for (i = 1; i <= 6; i ++) {
+		for (i = 0; i <= 7; i ++) {
 			unsigned char tmp[64], tmp2[64];
 			size_t olen, olen2;
 
@@ -421,7 +377,7 @@ test_multihash_inner(br_multihash_context *mc)
 		br_multihash_init(mc);
 		for (u = 0; u < len; u ++) {
 			br_multihash_update(mc, buf + u, 1);
-			for (i = 1; i <= 6; i ++) {
+			for (i = 0; i <= 7; i ++) {
 				unsigned char tmp[64], tmp2[64];
 				size_t olen, olen2;
 
@@ -444,74 +400,64 @@ test_multihash_inner(br_multihash_context *mc)
 	return tcount;
 }
 
+/*
+ * Run test_multihash_inner() and check the number of hash outputs
+ * (258 per configured function).
+ */
+static void
+multihash_check(br_multihash_context *mc, int expected)
+{
+	if (test_multihash_inner(mc) != expected) {
+		fprintf(stderr, "Failed test count\n");
+		exit(EXIT_FAILURE);
+	}
+	printf(".");
+	fflush(stdout);
+}
+
+/*
+ * The multi-hasher runs SHA-1 to SHA-512, alone or together. Other
+ * identifiers (MD5, and 0 or 7 which are no hash function) are
+ * ignored by br_multihash_setimpl(), and br_multihash_getimpl() and
+ * br_multihash_out() return nothing for them.
+ */
 static void
 test_multihash(void)
 {
+	static const br_hash_class *const impl[] = {
+		&br_sha1_vtable, &br_sha224_vtable, &br_sha256_vtable,
+		&br_sha384_vtable, &br_sha512_vtable
+	};
 	br_multihash_context mc;
+	int id;
 
 	printf("Test MultiHash: ");
 	fflush(stdout);
 
 	br_multihash_zero(&mc);
 	br_multihash_setimpl(&mc, br_md5_ID, &br_md5_vtable);
-	if (test_multihash_inner(&mc) != 258) {
-		fprintf(stderr, "Failed test count\n");
+	br_multihash_setimpl(&mc, 0, &br_sha1_vtable);
+	br_multihash_setimpl(&mc, 7, &br_sha1_vtable);
+	for (id = 0; id <= 7; id ++) {
+		if (br_multihash_getimpl(&mc, id) != NULL) {
+			fprintf(stderr, "Hash %d configured\n", id);
+			exit(EXIT_FAILURE);
+		}
 	}
-	printf(".");
-	fflush(stdout);
+	multihash_check(&mc, 0);
 
-	br_multihash_zero(&mc);
-	br_multihash_setimpl(&mc, br_sha1_ID, &br_sha1_vtable);
-	if (test_multihash_inner(&mc) != 258) {
-		fprintf(stderr, "Failed test count\n");
+	for (id = br_sha1_ID; id <= br_sha512_ID; id ++) {
+		br_multihash_zero(&mc);
+		br_multihash_setimpl(&mc, id, impl[id - br_sha1_ID]);
+		multihash_check(&mc, 258);
 	}
-	printf(".");
-	fflush(stdout);
-
-	br_multihash_zero(&mc);
-	br_multihash_setimpl(&mc, br_sha224_ID, &br_sha224_vtable);
-	if (test_multihash_inner(&mc) != 258) {
-		fprintf(stderr, "Failed test count\n");
-	}
-	printf(".");
-	fflush(stdout);
-
-	br_multihash_zero(&mc);
-	br_multihash_setimpl(&mc, br_sha256_ID, &br_sha256_vtable);
-	if (test_multihash_inner(&mc) != 258) {
-		fprintf(stderr, "Failed test count\n");
-	}
-	printf(".");
-	fflush(stdout);
-
-	br_multihash_zero(&mc);
-	br_multihash_setimpl(&mc, br_sha384_ID, &br_sha384_vtable);
-	if (test_multihash_inner(&mc) != 258) {
-		fprintf(stderr, "Failed test count\n");
-	}
-	printf(".");
-	fflush(stdout);
-
-	br_multihash_zero(&mc);
-	br_multihash_setimpl(&mc, br_sha512_ID, &br_sha512_vtable);
-	if (test_multihash_inner(&mc) != 258) {
-		fprintf(stderr, "Failed test count\n");
-	}
-	printf(".");
-	fflush(stdout);
 
 	br_multihash_zero(&mc);
 	br_multihash_setimpl(&mc, br_md5_ID, &br_md5_vtable);
-	br_multihash_setimpl(&mc, br_sha1_ID, &br_sha1_vtable);
-	br_multihash_setimpl(&mc, br_sha224_ID, &br_sha224_vtable);
-	br_multihash_setimpl(&mc, br_sha256_ID, &br_sha256_vtable);
-	br_multihash_setimpl(&mc, br_sha384_ID, &br_sha384_vtable);
-	br_multihash_setimpl(&mc, br_sha512_ID, &br_sha512_vtable);
-	if (test_multihash_inner(&mc) != 258 * 6) {
-		fprintf(stderr, "Failed test count\n");
+	for (id = br_sha1_ID; id <= br_sha512_ID; id ++) {
+		br_multihash_setimpl(&mc, id, impl[id - br_sha1_ID]);
 	}
-	printf(".");
-	fflush(stdout);
+	multihash_check(&mc, 258 * 5);
 
 	printf("done.\n");
 	fflush(stdout);
@@ -11464,7 +11410,6 @@ static const struct {
 	STU(SHA256),
 	STU(SHA384),
 	STU(SHA512),
-	STU(MD5_SHA1),
 	STU(multihash),
 	STU(HMAC),
 	STU(HKDF),

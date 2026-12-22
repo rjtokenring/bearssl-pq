@@ -115,7 +115,6 @@ coresrc=" \
 	src/hash/ghash_pclmul.c \
 	src/hash/ghash_pwr8.c \
 	src/hash/md5.c \
-	src/hash/md5sha1.c \
 	src/hash/mgf1.c \
 	src/hash/multihash.c \
 	src/hash/sha1.c \

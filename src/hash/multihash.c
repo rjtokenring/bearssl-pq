@@ -30,7 +30,6 @@
  */
 typedef union {
 	const br_hash_class *vtable;
-	br_md5_context md5;
 	br_sha1_context sha1;
 	br_sha224_context sha224;
 	br_sha256_context sha256;
@@ -55,15 +54,15 @@ get_state_offset(int id)
 			+ ((size_t)(id - 5) * (8 * sizeof(uint64_t)));
 	} else {
 		/*
-		 * MD5 has id 1, SHA-1 has id 2, SHA-224 has id 3 and
-		 * SHA-256 has id 4. They use 32-bit words for their
-		 * states (4 words for MD5, 5 for SHA-1, 8 for SHA-224
-		 * and 8 for SHA-256).
+		 * SHA-1 has id 2, SHA-224 has id 3 and SHA-256 has id 4.
+		 * They use 32-bit words for their states (5 words for
+		 * SHA-1, 8 for SHA-224 and 8 for SHA-256): offsets 0, 5
+		 * and 13.
 		 */
 		unsigned x;
 
-		x = id - 1;
-		x = ((x + (x & (x >> 1))) << 2) + (x >> 1);
+		x = id - 2;
+		x = (x == 0) ? 0 : (x << 3) - 3;
 		return offsetof(br_multihash_context, val_32)
 			+ x * sizeof(uint32_t);
 	}
@@ -87,10 +86,10 @@ br_multihash_init(br_multihash_context *ctx)
 	int i;
 
 	ctx->count = 0;
-	for (i = 1; i <= 6; i ++) {
+	for (i = br_sha1_ID; i <= br_sha512_ID; i ++) {
 		const br_hash_class *hc;
 
-		hc = ctx->impl[i - 1];
+		hc = br_multihash_getimpl(ctx, i);
 		if (hc != NULL) {
 			gen_hash_context g;
 
@@ -125,10 +124,10 @@ br_multihash_update(br_multihash_context *ctx, const void *data, size_t len)
 		if (ptr == 128) {
 			int i;
 
-			for (i = 1; i <= 6; i ++) {
+			for (i = br_sha1_ID; i <= br_sha512_ID; i ++) {
 				const br_hash_class *hc;
 
-				hc = ctx->impl[i - 1];
+				hc = br_multihash_getimpl(ctx, i);
 				if (hc != NULL) {
 					gen_hash_context g;
 					unsigned char *state;
@@ -154,7 +153,7 @@ br_multihash_out(const br_multihash_context *ctx, int id, void *dst)
 	gen_hash_context g;
 	const unsigned char *state;
 
-	hc = ctx->impl[id - 1];
+	hc = br_multihash_getimpl(ctx, id);
 	if (hc == NULL) {
 		return 0;
 	}

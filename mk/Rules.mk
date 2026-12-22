@@ -66,7 +66,6 @@ OBJ = $(OBJSETTINGS) \
  $(OBJDIR)$Pghash_pclmul$O \
  $(OBJDIR)$Pghash_pwr8$O \
  $(OBJDIR)$Pmd5$O \
- $(OBJDIR)$Pmd5sha1$O \
  $(OBJDIR)$Pmgf1$O \
  $(OBJDIR)$Pmultihash$O \
  $(OBJDIR)$Psha1$O \
@@ -572,9 +571,6 @@ $(OBJDIR)$Pghash_pwr8$O: src$Phash$Pghash_pwr8.c $(HEADERSPRIV) $(OBJSETTINGS)
 
 $(OBJDIR)$Pmd5$O: src$Phash$Pmd5.c $(HEADERSPRIV) $(OBJSETTINGS)
 	$(CC) $(CFLAGS) $(INCFLAGS) $(CCOUT)$(OBJDIR)$Pmd5$O src$Phash$Pmd5.c
-
-$(OBJDIR)$Pmd5sha1$O: src$Phash$Pmd5sha1.c $(HEADERSPRIV) $(OBJSETTINGS)
-	$(CC) $(CFLAGS) $(INCFLAGS) $(CCOUT)$(OBJDIR)$Pmd5sha1$O src$Phash$Pmd5sha1.c
 
 $(OBJDIR)$Pmgf1$O: src$Phash$Pmgf1.c $(HEADERSPRIV) $(OBJSETTINGS)
 	$(CC) $(CFLAGS) $(INCFLAGS) $(CCOUT)$(OBJDIR)$Pmgf1$O src$Phash$Pmgf1.c
