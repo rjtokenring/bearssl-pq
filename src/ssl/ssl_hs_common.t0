@@ -243,15 +243,15 @@ cc: supported-curves ( -- x ) {
 	T0_PUSH(x);
 }
 
-\ Get supported hash functions (bit mask and number).
-\ Note: this (on purpose) skips MD5.
+\ Get hash functions supported for signatures (bit mask and number).
+\ Note: this (on purpose) skips MD5, SHA-1 and SHA-224.
 cc: supported-hash-functions ( -- x num ) {
 	int i;
 	unsigned x, num;
 
 	x = 0;
 	num = 0;
-	for (i = br_sha1_ID; i <= br_sha512_ID; i ++) {
+	for (i = br_sha256_ID; i <= br_sha512_ID; i ++) {
 		if (br_multihash_getimpl(&ENG->mhash, i)) {
 			x |= 1U << i;
 			num ++;
@@ -1118,14 +1118,15 @@ cc: compute-Finished-inner ( from_client prf_id -- ) {
 		\ If hash is 0x08 then this is a "new algorithm" identifier,
 		\ and we set the corresponding bit if it is in the 0..15
 		\ range. Otherwise, we keep the value only if the signature
-		\ is either 1 (RSA) or 3 (ECDSA), and the hash is one of the
-		\ SHA-* functions (2 to 6). Note that we reject MD5.
+		\ is either 1 (RSA) or 3 (ECDSA), and the hash is SHA-256,
+		\ SHA-384 or SHA-512 (4 to 6). Note that we ignore MD5,
+		\ SHA-1 and SHA-224.
 		hash 8 = if
 			sign 15 <= if
 				1 sign 16 + << hashes or >hashes
 			then
 		else
-			hash 2 >= hash 6 <= and
+			hash 4 >= hash 6 <= and
 			sign 1 = sign 3 = or
 			and if
 				hashes 1 sign 1- 2 << hash + << or >hashes

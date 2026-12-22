@@ -113,11 +113,10 @@ br_ssl_client_init_full(br_ssl_client_context *cc,
 
 	/*
 	 * Set supported hash functions, for the SSL engine and for the
-	 * X.509 engine. SHA-1 and SHA-224 are for the SSL engine only:
-	 * they are not accepted in certificate signatures.
+	 * X.509 engine. SHA-1 is only for HMAC/SHA-1 in CBC cipher
+	 * suites: it is not used in signatures.
 	 */
 	br_ssl_engine_set_hash(&cc->eng, br_sha1_ID, &br_sha1_vtable);
-	br_ssl_engine_set_hash(&cc->eng, br_sha224_ID, &br_sha224_vtable);
 	for (id = br_sha256_ID; id <= br_sha512_ID; id ++) {
 		const br_hash_class *hc;
 

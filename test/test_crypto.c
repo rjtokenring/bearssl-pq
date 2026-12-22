@@ -11143,8 +11143,10 @@ static unsigned char rn_dk[BR_MLKEM768_DK_SIZE];
 
 /*
  * Move records between the client and the server until neither has
- * anything to send.
+ * anything to send. rn_hook, if set, may modify each record.
  */
+static void (*rn_hook)(unsigned char *rec, size_t len);
+
 static void
 rn_pump(void)
 {
@@ -11162,6 +11164,9 @@ rn_pump(void)
 		s = br_ssl_engine_sendrec_buf(ce, &slen);
 		d = br_ssl_engine_recvrec_buf(se, &dlen);
 		if (s != NULL && d != NULL) {
+			if (rn_hook != NULL) {
+				rn_hook(s, slen);
+			}
 			if (dlen > slen) {
 				dlen = slen;
 			}
@@ -11173,6 +11178,9 @@ rn_pump(void)
 		s = br_ssl_engine_sendrec_buf(se, &slen);
 		d = br_ssl_engine_recvrec_buf(ce, &dlen);
 		if (s != NULL && d != NULL) {
+			if (rn_hook != NULL) {
+				rn_hook(s, slen);
+			}
 			if (dlen > slen) {
 				dlen = slen;
 			}
@@ -11447,7 +11455,7 @@ test_sslio_peek(void)
 /*
  * TLS 1.2 client authentication: the handshake completes when the
  * client certificate handler's choose() returns SHA-256; a hash
- * function other than SHA-1 to SHA-512 makes the client fail with
+ * function other than SHA-256 to SHA-512 makes the client fail with
  * BR_ERR_INVALID_ALGORITHM, before it sends a CertificateVerify.
  */
 static br_x509_knownkey_context ch_skc;
@@ -11475,8 +11483,10 @@ test_TLS12_client_sign_hash(void)
 	static const br_x500_name ta_name = {
 		(unsigned char *)dn, sizeof dn
 	};
-	/* SHA-256 (accepted), then three rejected values. */
-	static const int hash_ids[] = { br_sha256_ID, 0, br_md5_ID, 7 };
+	/* SHA-256 (accepted), then rejected values. */
+	static const int hash_ids[] = {
+		br_sha256_ID, 0, br_md5_ID, br_sha1_ID, br_sha224_ID, 7
+	};
 	size_t u;
 
 	printf("Test TLS 1.2 client signature hash: ");
@@ -11524,6 +11534,267 @@ test_TLS12_client_sign_hash(void)
 				" server err=%d\n", hash_ids[u],
 				br_ssl_engine_last_error(&rn_cc.eng),
 				br_ssl_engine_last_error(&rn_sc.eng));
+			exit(EXIT_FAILURE);
+		}
+		printf(".");
+		fflush(stdout);
+	}
+
+	printf(" done.\n");
+	fflush(stdout);
+}
+
+/*
+ * TLS 1.2 signatures do not use SHA-1 or SHA-224: they are not listed in
+ * signature_algorithms and in CertificateRequest, a server finds nothing
+ * in common with a client that lists nothing else (or that sends no
+ * list, which means SHA-1), and ServerKeyExchange and CertificateVerify
+ * that use them are neither made nor accepted.
+ */
+static int sh_ske_hash, sh_cv_hash, sh_encrypted;
+static unsigned sh_req_hashes, sh_algo_id;
+static br_ssl_server_policy_class sh_class;
+static const br_ssl_server_policy_class *sh_orig;
+
+static int
+sh_choose(const br_ssl_server_policy_class **pctx,
+	const br_ssl_server_context *cc, br_ssl_server_choices *choices)
+{
+	int r;
+
+	r = sh_orig->choose(pctx, cc, choices);
+	if (sh_algo_id != 0) {
+		choices->algo_id = sh_algo_id;
+	}
+	return r;
+}
+
+static size_t
+sh_do_sign(const br_ssl_server_policy_class **pctx,
+	unsigned algo_id, unsigned char *data, size_t hv_len, size_t len)
+{
+	/* The signature value does not matter for SHA-1 and SHA-224. */
+	if (sh_algo_id != 0) {
+		memset(data, 1, 128);
+		return 128;
+	}
+	return sh_orig->do_sign(pctx, algo_id, data, hv_len, len);
+}
+
+/* Bit mask of the hash functions in a list of sign+hash algorithms. */
+static unsigned
+sh_hashes(const unsigned char *buf, size_t len)
+{
+	unsigned r;
+	size_t u;
+
+	r = 0;
+	for (u = 0; u + 1 < len; u += 2) {
+		r |= 1U << (buf[u] & 15);
+	}
+	return r;
+}
+
+/*
+ * Inspect a plaintext handshake record: get the hash functions of a
+ * CertificateRequest, and replace that of a ServerKeyExchange or a
+ * CertificateVerify (sh_ske_hash and sh_cv_hash, if not zero). Records
+ * are ignored from the first ChangeCipherSpec on.
+ */
+static void
+sh_hook(unsigned char *rec, size_t rec_len)
+{
+	size_t off, len;
+
+	if (rec_len > 0 && rec[0] == 20) {
+		sh_encrypted = 1;
+	}
+	if (sh_encrypted || rec_len < 5 || rec[0] != 22) {
+		return;
+	}
+	for (off = 5; off + 4 <= rec_len; off += len) {
+		unsigned char *msg;
+
+		msg = rec + off + 4;
+		len = 4 + (((size_t)rec[off + 1] << 16)
+			| br_dec16be(rec + off + 2));
+		if (len > rec_len - off) {
+			return;
+		}
+		switch (rec[off]) {
+		case 12:
+			if (sh_ske_hash != 0) {
+				msg[4 + msg[3]] = sh_ske_hash;
+			}
+			break;
+		case 13:
+			sh_req_hashes = sh_hashes(msg + 3 + msg[0],
+				br_dec16be(msg + 1 + msg[0]));
+			break;
+		case 15:
+			if (sh_cv_hash != 0) {
+				msg[0] = sh_cv_hash;
+			}
+			break;
+		}
+	}
+}
+
+static void
+test_TLS_no_SHA1_sign(void)
+{
+	static const unsigned char dummy_cert[] = { 0x30, 0x00 };
+	static const br_x509_certificate chain = {
+		(unsigned char *)dummy_cert, sizeof dummy_cert
+	};
+	static const unsigned char dn[] = { 0x30, 0x00 };
+	static const br_x500_name ta_name = {
+		(unsigned char *)dn, sizeof dn
+	};
+	static const struct {
+		int ske_hash, cv_hash;
+		unsigned algo_id;
+		int client_err, server_err;
+	} tv[] = {
+		{ 0, 0, 0, 0, 0 },
+		{ br_sha1_ID, 0, 0, BR_ERR_INVALID_ALGORITHM, -1 },
+		{ br_sha224_ID, 0, 0, BR_ERR_INVALID_ALGORITHM, -1 },
+		{ 0, br_sha1_ID, 0, -1, BR_ERR_INVALID_ALGORITHM },
+		{ 0, br_sha224_ID, 0, -1, BR_ERR_INVALID_ALGORITHM },
+		{ 0, 0, 0xFF00 + br_sha1_ID, -1, BR_ERR_INVALID_ALGORITHM },
+		{ 0, 0, 0xFF00 + br_sha224_ID, -1, BR_ERR_INVALID_ALGORITHM },
+		{ 0, 0, 0x0201, -1, BR_ERR_INVALID_ALGORITHM },
+		{ 0, 0, 0x0301, -1, BR_ERR_INVALID_ALGORITHM }
+	};
+	static const unsigned sha2 = (1U << br_sha256_ID)
+		| (1U << br_sha384_ID) | (1U << br_sha512_ID);
+	unsigned char ch[SCRIPTED_CH_LEN];
+	const unsigned char *buf;
+	size_t len, off, u;
+	int i, err;
+
+	printf("Test TLS without SHA-1 and SHA-224 signatures: ");
+	fflush(stdout);
+
+	/* signature_algorithms of the full client (0x08xx: RSA-PSS). */
+	br_ssl_client_init_full(&dg_cc, &dg_xc, NULL, 0);
+	br_ssl_engine_set_buffer(&dg_cc.eng, dg_buf, sizeof dg_buf, 1);
+	br_ssl_engine_inject_entropy(&dg_cc.eng, "no SHA-1", 8);
+	if (!br_ssl_client_reset(&dg_cc, "localhost", 0)
+		|| (buf = br_ssl_engine_sendrec_buf(&dg_cc.eng, &len)) == NULL)
+	{
+		fprintf(stderr, "no ClientHello\n");
+		exit(EXIT_FAILURE);
+	}
+	off = 44 + buf[43];
+	off += 2 + br_dec16be(buf + off);
+	off += 1 + buf[off];
+	off += 2;
+	while (off + 4 <= len && br_dec16be(buf + off) != 0x000D) {
+		off += 4 + br_dec16be(buf + off + 2);
+	}
+	if (off + 6 > len || sh_hashes(buf + off + 6,
+		br_dec16be(buf + off + 4)) != (sha2 | (1U << 8)))
+	{
+		fprintf(stderr, "wrong signature_algorithms\n");
+		exit(EXIT_FAILURE);
+	}
+	printf(".");
+	fflush(stdout);
+
+	/* Client that lists SHA-1 and SHA-224 only, or without a list. */
+	for (i = 0; i < 4; i ++) {
+		scripted_client_hello(ch, BR_TLS12, i < 2
+			? BR_TLS_ECDHE_RSA_WITH_AES_128_GCM_SHA256
+			: BR_TLS_ECDHE_ECDSA_WITH_AES_128_GCM_SHA256);
+		if ((i & 1) == 0) {
+			br_enc16be(ch + SCRIPTED_CH_SIG_OFF,
+				i < 2 ? 0x0201 : 0x0203);
+			br_enc16be(ch + SCRIPTED_CH_SIG_OFF + 2,
+				i < 2 ? 0x0301 : 0x0303);
+		} else {
+			/* Unknown extension instead. */
+			br_enc16be(ch + SCRIPTED_CH_SIG_OFF - 6, 0xFFFF);
+		}
+		if (i < 2) {
+			br_ssl_server_init_full_rsa(&mv_sc,
+				&chain, 1, &RSA_SK);
+		} else {
+			br_ssl_server_init_full_ec(&mv_sc,
+				&chain, 1, BR_KEYTYPE_EC, &EC_P256_PRIV);
+		}
+		br_ssl_engine_set_buffer(&mv_sc.eng,
+			mv_sbuf, sizeof mv_sbuf, 1);
+		br_ssl_engine_inject_entropy(&mv_sc.eng, "no SHA-1", 8);
+		if (!br_ssl_server_reset(&mv_sc)) {
+			fprintf(stderr, "server reset failed\n");
+			exit(EXIT_FAILURE);
+		}
+		err = feed_records(&mv_sc.eng, ch, sizeof ch);
+		if (err != BR_ERR_SEND_FATAL_ALERT + 40) {
+			fprintf(stderr, "server (%d): error %d\n", i, err);
+			exit(EXIT_FAILURE);
+		}
+		printf(".");
+		fflush(stdout);
+	}
+
+	/* Handshakes with client authentication. */
+	for (u = 0; u < (sizeof tv) / (sizeof tv[0]); u ++) {
+		int cerr, serr;
+
+		sh_ske_hash = tv[u].ske_hash;
+		sh_cv_hash = tv[u].cv_hash;
+		sh_algo_id = tv[u].algo_id;
+		sh_req_hashes = 0;
+		sh_encrypted = 0;
+		br_ssl_client_init_full(&rn_cc, &rn_xc, NULL, 0);
+		br_ssl_engine_set_versions(&rn_cc.eng, BR_TLS12, BR_TLS12);
+		br_x509_knownkey_init_rsa(&rn_kc, &RSA_PK, BR_KEYTYPE_SIGN);
+		br_ssl_engine_set_x509(&rn_cc.eng, &rn_kc.vtable);
+		br_ssl_client_set_single_rsa(&rn_cc, &chain, 1, &RSA_SK,
+			br_rsa_pkcs1_sign_get_default());
+		br_ssl_engine_set_buffer(&rn_cc.eng,
+			rn_cbuf, sizeof rn_cbuf, 1);
+		br_ssl_engine_inject_entropy(&rn_cc.eng, "SHA-1 client", 12);
+
+		br_ssl_server_init_full_rsa(&rn_sc, &chain, 1, &RSA_SK);
+		sh_orig = rn_sc.chain_handler.single_rsa.vtable;
+		sh_class = *sh_orig;
+		sh_class.choose = &sh_choose;
+		sh_class.do_sign = &sh_do_sign;
+		rn_sc.chain_handler.single_rsa.vtable = &sh_class;
+		br_x509_knownkey_init_rsa(&ch_skc, &RSA_PK, BR_KEYTYPE_SIGN);
+		br_ssl_engine_set_x509(&rn_sc.eng, &ch_skc.vtable);
+		br_ssl_engine_set_default_rsavrfy(&rn_sc.eng);
+		br_ssl_server_set_trust_anchor_names(&rn_sc, &ta_name, 1);
+		br_ssl_engine_set_buffer(&rn_sc.eng,
+			rn_sbuf, sizeof rn_sbuf, 1);
+		br_ssl_engine_inject_entropy(&rn_sc.eng, "SHA-1 server", 12);
+
+		if (!br_ssl_client_reset(&rn_cc, "localhost", 0)
+			|| !br_ssl_server_reset(&rn_sc))
+		{
+			fprintf(stderr, "no SHA-1: reset failed\n");
+			exit(EXIT_FAILURE);
+		}
+		rn_hook = &sh_hook;
+		rn_pump();
+		rn_hook = NULL;
+		cerr = br_ssl_engine_last_error(&rn_cc.eng);
+		serr = br_ssl_engine_last_error(&rn_sc.eng);
+		if (u == 0) {
+			rn_check("no SHA-1");
+			if (sh_req_hashes != sha2) {
+				fprintf(stderr, "CertificateRequest:"
+					" hashes 0x%02X\n", sh_req_hashes);
+				exit(EXIT_FAILURE);
+			}
+		} else if ((tv[u].client_err >= 0 && cerr != tv[u].client_err)
+			|| (tv[u].server_err >= 0 && serr != tv[u].server_err))
+		{
+			fprintf(stderr, "no SHA-1 (%u): client err=%d,"
+				" server err=%d\n", (unsigned)u, cerr, serr);
 			exit(EXIT_FAILURE);
 		}
 		printf(".");
@@ -11984,6 +12255,7 @@ static const struct {
 	STU(TLS13_client_full),
 	STU(TLS13_renegotiation),
 	STU(TLS12_client_sign_hash),
+	STU(TLS_no_SHA1_sign),
 	STU(sslio_peek),
 	STU(HMAC_DRBG),
 	STU(AESCTR_DRBG),

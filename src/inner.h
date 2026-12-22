@@ -2406,9 +2406,8 @@ void br_ssl_hs_server_run(void *ctx);
 /*
  * Get the hash function to use for signatures, given a bit mask of
  * supported hash functions. This implements a strict choice order
- * (namely SHA-256, SHA-384, SHA-512, SHA-224, SHA-1). If the mask
- * does not document support of any of these hash functions, then this
- * functions returns 0.
+ * (namely SHA-256, SHA-384, SHA-512). If the mask does not document
+ * support of any of these hash functions, then this function returns 0.
  */
 int br_ssl_choose_hash(unsigned bf);
 

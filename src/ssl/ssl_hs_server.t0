@@ -104,7 +104,7 @@ hash_data(br_ssl_server_context *ctx,
 static int
 do_ecdhe_part1(br_ssl_server_context *ctx, int curve)
 {
-	unsigned algo_id;
+	unsigned algo_id, hash_id;
 	unsigned mask;
 	const unsigned char *order;
 	size_t olen, glen;
@@ -153,8 +153,17 @@ do_ecdhe_part1(br_ssl_server_context *ctx, int curve)
 		ctx->eng.ecdhe_point, ctx->eng.ecdhe_point_len);
 	hv_len = 64 + 4 + ctx->eng.ecdhe_point_len;
 	algo_id = ctx->sign_hash_id;
+
+	/*
+	 * No signature with MD5, SHA-1 or SHA-224, even if the policy
+	 * handler asks for it.
+	 */
+	hash_id = algo_id >= (unsigned)0xFF00 ? algo_id & 0xFF : algo_id >> 8;
+	if (hash_id < br_sha256_ID) {
+		return -BR_ERR_INVALID_ALGORITHM;
+	}
 	if (algo_id >= (unsigned)0xFF00) {
-		hv_len = hash_data(ctx, ctx->eng.pad, algo_id & 0xFF,
+		hv_len = hash_data(ctx, ctx->eng.pad, hash_id,
 			ctx->eng.pad, hv_len);
 		if (hv_len == 0) {
 			return -BR_ERR_INVALID_ALGORITHM;
@@ -217,22 +226,14 @@ do_ecdhe_part2(br_ssl_server_context *ctx, int prf_id,
 /*
  * Offset for hash value within the pad (when obtaining all hash values,
  * in preparation for verification of the CertificateVerify message).
- * Order is MD5, SHA-1, SHA-224, SHA-256, SHA-384, SHA-512; last value
- * is used to get the total length.
+ * Order is SHA-256, SHA-384, SHA-512; last value is used to get the
+ * total length.
  */
-static const unsigned char HASH_PAD_OFF[] = { 0, 16, 36, 64, 96, 144, 208 };
+static const unsigned char HASH_PAD_OFF[] = { 0, 32, 80, 144 };
 
 /*
  * OID for hash functions in RSA signatures.
  */
-static const unsigned char HASH_OID_SHA1[] = {
-	0x05, 0x2B, 0x0E, 0x03, 0x02, 0x1A
-};
-
-static const unsigned char HASH_OID_SHA224[] = {
-	0x09, 0x60, 0x86, 0x48, 0x01, 0x65, 0x03, 0x04, 0x02, 0x04
-};
-
 static const unsigned char HASH_OID_SHA256[] = {
 	0x09, 0x60, 0x86, 0x48, 0x01, 0x65, 0x03, 0x04, 0x02, 0x01
 };
@@ -246,8 +247,6 @@ static const unsigned char HASH_OID_SHA512[] = {
 };
 
 static const unsigned char *HASH_OID[] = {
-	HASH_OID_SHA1,
-	HASH_OID_SHA224,
 	HASH_OID_SHA256,
 	HASH_OID_SHA384,
 	HASH_OID_SHA512
@@ -277,7 +276,8 @@ verify_CV_sig(br_ssl_server_context *ctx, size_t sig_len)
 			return BR_ERR_BAD_SIGNATURE;
 		}
 		if (!ctx->eng.irsavrfy(ctx->eng.pad, sig_len,
-			HASH_OID[id - 2], ctx->hash_CV_len, &pk->key.rsa, tmp)
+			HASH_OID[id - br_sha256_ID], ctx->hash_CV_len,
+			&pk->key.rsa, tmp)
 			|| memcmp(tmp, ctx->hash_CV, ctx->hash_CV_len) != 0)
 		{
 			return BR_ERR_BAD_SIGNATURE;
@@ -633,10 +633,11 @@ cc: save-session ( -- ) {
 	\ Set default values for parameters that may be affected by
 	\ extensions:
 	\ -- server name is empty
-	\ -- client is reputed to know RSA and ECDSA, both with SHA-1
+	\ -- the client supports no signature algorithm (the TLS 1.2 default
+	\    is SHA-1, which we do not use)
 	\ -- the default elliptic curve is P-256 (secp256r1, id = 23)
 	0 addr-server_name set8
-	0x0404 addr-hashes set32
+	0 addr-hashes set32
 	0x800000 addr-curves set32
 
 	\ Process extensions, if any.
@@ -987,8 +988,6 @@ cc: ta-names-total-length ( -- len ) {
 	4 write-signhash-inner2
 	5 write-signhash-inner2
 	6 write-signhash-inner2
-	3 write-signhash-inner2
-	2 write-signhash-inner2
 	-rot 2drop ;
 
 \ Compute length and optionally write the contents of the list of
@@ -1110,20 +1109,20 @@ cc: do-ecdhe-part2 ( len prf_id -- ) {
 \ is done because we need the hash value for the CertificateVerify
 \ _before_ knowing which hash function will actually be used, as this
 \ information is obtained from decoding the message header itself.
-\ All hash values are stored in the pad (208 bytes in total).
+\ All hash values are stored in the pad (144 bytes in total).
 cc: compute-hash-CV ( -- ) {
 	int i;
 
-	for (i = br_sha1_ID; i <= br_sha512_ID; i ++) {
+	for (i = br_sha256_ID; i <= br_sha512_ID; i ++) {
 		br_multihash_out(&ENG->mhash, i,
-			ENG->pad + HASH_PAD_OFF[i - 1]);
+			ENG->pad + HASH_PAD_OFF[i - br_sha256_ID]);
 	}
 }
 
 \ Copy the proper hash value from the pad into the dedicated buffer.
 \ Returned value is true (-1) on success, false (0) on error (error
 \ being an unimplemented hash function). The id has already been verified
-\ to be one of the SHA-* functions.
+\ to be SHA-256, SHA-384 or SHA-512.
 cc: copy-hash-CV ( hash_id -- bool ) {
 	int id = T0_POP();
 	size_t off, len;
@@ -1132,8 +1131,8 @@ cc: copy-hash-CV ( hash_id -- bool ) {
 		T0_PUSH(0);
 		T0_RET();
 	}
-	off = HASH_PAD_OFF[id - 1];
-	len = HASH_PAD_OFF[id] - off;
+	off = HASH_PAD_OFF[id - br_sha256_ID];
+	len = HASH_PAD_OFF[id - br_sha256_ID + 1] - off;
 	memcpy(CTX->hash_CV, ENG->pad + off, len);
 	CTX->hash_CV_len = len;
 	CTX->hash_CV_id = id;
@@ -1174,9 +1173,9 @@ cc: verify-CV-sig ( sig-len -- err ) {
 	then
 	8 >>
 
-	\ We support only SHA-1, SHA-224, SHA-256, SHA-384
-	\ and SHA-512. We explicitly reject MD5.
-	dup 2 < over 6 > or if ERR_INVALID_ALGORITHM fail then
+	\ We support only SHA-256, SHA-384 and SHA-512. We explicitly
+	\ reject MD5, SHA-1 and SHA-224.
+	dup 4 < over 6 > or if ERR_INVALID_ALGORITHM fail then
 	copy-hash-CV ifnot ERR_INVALID_ALGORITHM fail then
 
 	\ Read signature.

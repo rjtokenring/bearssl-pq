@@ -1480,6 +1480,10 @@ br_ssl_engine_get_selected_protocol(br_ssl_engine_context *ctx)
  * `impl` is `NULL`, then the hash function support is removed, not
  * added.
  *
+ * Signatures use only SHA-256, SHA-384 and SHA-512. SHA-1 is needed for
+ * the cipher suites with HMAC/SHA-1 (names ending in `_CBC_SHA`);
+ * SHA-224 has no use.
+ *
  * \param ctx    SSL engine context.
  * \param id     hash function identifier.
  * \param impl   hash function implementation (or `NULL`).
@@ -2453,8 +2457,8 @@ typedef struct {
 	 *
 	 * This is the symbolic identifier for the hash function that
 	 * will be used to produce the hash of handshake messages, to
-	 * be signed into the CertificateVerify. It is one of the SHA-*
-	 * functions (2 to 6): the engine rejects other values.
+	 * be signed into the CertificateVerify. It is SHA-256, SHA-384
+	 * or SHA-512 (4 to 6): the engine rejects other values.
 	 */
 	int hash_id;
 
@@ -2847,7 +2851,8 @@ br_ssl_client_set_mlkem768(br_ssl_client_context *cc,
  * This value is a bit field:
  *
  *   - If RSA (PKCS#1 v1.5) is supported with hash function of ID `x`,
- *     then bit `x` is set (hash function ID 2 to 6, for the SHA family).
+ *     then bit `x` is set (hash function ID 4 to 6, for SHA-256,
+ *     SHA-384 and SHA-512; MD5, SHA-1 and SHA-224 are not reported).
  *
  *   - If ECDSA is supported with hash function of ID `x`, then bit `8+x`
  *     is set.
@@ -3202,6 +3207,9 @@ typedef struct {
 	 * SignatureAndHashAlgorithm; for instance, `0x0401` stands for
 	 * RSA PKCS#1 v1.5 signature (the `01`) with SHA-256 as hash
 	 * function (the `04`).
+	 *
+	 * With both options, the SSL engine refuses MD5, SHA-1 and
+	 * SHA-224 (hash function identifiers 1 to 3).
 	 */
 	unsigned algo_id;
 
@@ -3734,7 +3742,8 @@ br_ssl_server_get_client_suites(const br_ssl_server_context *cc, size_t *num)
  * This value is a bit field:
  *
  *   - If RSA (PKCS#1 v1.5) is supported with hash function of ID `x`,
- *     then bit `x` is set (hash function ID 2 to 6, for the SHA family).
+ *     then bit `x` is set (hash function ID 4 to 6, for SHA-256,
+ *     SHA-384 and SHA-512; MD5, SHA-1 and SHA-224 are not reported).
  *
  *   - If ECDSA is supported with hash function of ID `x`, then bit `8+x`
  *     is set.

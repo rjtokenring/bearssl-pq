@@ -61,14 +61,6 @@ sr_choose(const br_ssl_server_policy_class **pctx,
 /*
  * OID for hash functions in RSA signatures.
  */
-static const unsigned char HASH_OID_SHA1[] = {
-	0x05, 0x2B, 0x0E, 0x03, 0x02, 0x1A
-};
-
-static const unsigned char HASH_OID_SHA224[] = {
-	0x09, 0x60, 0x86, 0x48, 0x01, 0x65, 0x03, 0x04, 0x02, 0x04
-};
-
 static const unsigned char HASH_OID_SHA256[] = {
 	0x09, 0x60, 0x86, 0x48, 0x01, 0x65, 0x03, 0x04, 0x02, 0x01
 };
@@ -82,8 +74,6 @@ static const unsigned char HASH_OID_SHA512[] = {
 };
 
 static const unsigned char *HASH_OID[] = {
-	HASH_OID_SHA1,
-	HASH_OID_SHA224,
 	HASH_OID_SHA256,
 	HASH_OID_SHA384,
 	HASH_OID_SHA512
@@ -101,10 +91,10 @@ sr_do_sign(const br_ssl_server_policy_class **pctx,
 	pc = (br_ssl_server_policy_rsa_context *)pctx;
 	memcpy(hv, data, hv_len);
 	algo_id &= 0xFF;
-	if (algo_id < 2 || algo_id > 6) {
+	if (algo_id < br_sha256_ID || algo_id > br_sha512_ID) {
 		return 0;
 	}
-	hash_oid = HASH_OID[algo_id - 2];
+	hash_oid = HASH_OID[algo_id - br_sha256_ID];
 	sig_len = (pc->sk->n_bitlen + 7) >> 3;
 	if (len < sig_len) {
 		return 0;

@@ -81,14 +81,6 @@ cc_choose(const br_ssl_client_certificate_class **pctx,
 /*
  * OID for hash functions in RSA signatures.
  */
-static const unsigned char HASH_OID_SHA1[] = {
-	0x05, 0x2B, 0x0E, 0x03, 0x02, 0x1A
-};
-
-static const unsigned char HASH_OID_SHA224[] = {
-	0x09, 0x60, 0x86, 0x48, 0x01, 0x65, 0x03, 0x04, 0x02, 0x04
-};
-
 static const unsigned char HASH_OID_SHA256[] = {
 	0x09, 0x60, 0x86, 0x48, 0x01, 0x65, 0x03, 0x04, 0x02, 0x01
 };
@@ -102,8 +94,6 @@ static const unsigned char HASH_OID_SHA512[] = {
 };
 
 static const unsigned char *HASH_OID[] = {
-	HASH_OID_SHA1,
-	HASH_OID_SHA224,
 	HASH_OID_SHA256,
 	HASH_OID_SHA384,
 	HASH_OID_SHA512
@@ -135,10 +125,10 @@ cc_do_sign(const br_ssl_client_certificate_class **pctx,
 		return zc->irsapsssign(&zc->eng->rng.vtable, hf, hf,
 			hv, hv_len, zc->sk, data) ? sig_len : 0;
 	}
-	if (hash_id < 2 || hash_id > 6) {
+	if (hash_id < br_sha256_ID || hash_id > br_sha512_ID) {
 		return 0;
 	}
-	hash_oid = HASH_OID[hash_id - 2];
+	hash_oid = HASH_OID[hash_id - br_sha256_ID];
 	sig_len = (zc->sk->n_bitlen + 7) >> 3;
 	if (len < sig_len) {
 		return 0;

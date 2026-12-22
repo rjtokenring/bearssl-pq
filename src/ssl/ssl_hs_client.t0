@@ -508,8 +508,6 @@ tls13_app_keys_in(br_ssl_client_context *ctx)
  * OID for hash functions in RSA signatures.
  */
 static const unsigned char *HASH_OID[] = {
-	BR_HASH_OID_SHA1,
-	BR_HASH_OID_SHA224,
 	BR_HASH_OID_SHA256,
 	BR_HASH_OID_SHA384,
 	BR_HASH_OID_SHA512
@@ -518,7 +516,7 @@ static const unsigned char *HASH_OID[] = {
 /*
  * Check the RSA signature on the ServerKeyExchange message.
  *
- *   hash      hash function ID (2 to 6)
+ *   hash      hash function ID (4 to 6)
  *   use_rsa   non-zero for RSA signature, zero for ECDSA
  *   sig_len   signature length (in bytes); signature value is in the pad
  *
@@ -578,7 +576,8 @@ verify_SKE_sig(br_ssl_client_context *ctx,
 		unsigned char tmp[64];
 
 		if (!ctx->eng.irsavrfy(ctx->eng.pad, sig_len,
-			HASH_OID[hash - 2], hv_len, &pk->key.rsa, tmp)
+			HASH_OID[hash - br_sha256_ID], hv_len,
+			&pk->key.rsa, tmp)
 			|| memcmp(tmp, hv, hv_len) != 0)
 		{
 			return BR_ERR_BAD_SIGNATURE;
@@ -690,9 +689,9 @@ make_client_sign(br_ssl_client_context *ctx)
 	 * because the list of supported hash functions provided to the
 	 * client certificate handler was trimmed to include only the
 	 * hash functions that the multi-hasher supports. A handler that
-	 * returns a value other than SHA-1 to SHA-512 gets an error.
+	 * returns a value other than SHA-256 to SHA-512 gets an error.
 	 */
-	if (ctx->hash_id < br_sha1_ID || ctx->hash_id > br_sha512_ID) {
+	if (ctx->hash_id < br_sha256_ID || ctx->hash_id > br_sha512_ID) {
 		return 0;
 	}
 	hv_len = br_multihash_out(&ctx->eng.mhash,
@@ -768,15 +767,11 @@ addr-ctx: tls13_kem
 	{ sign }
 	supported-hash-functions drop
 	\ We advertise hash functions in the following preference order:
-	\   SHA-256 SHA-224 SHA-384 SHA-512 SHA-1
-	\ Rationale:
-	\ -- SHA-256 and SHA-224 are more efficient on 32-bit architectures
-	\ -- SHA-1 is less than ideally collision-resistant
+	\   SHA-256 SHA-384 SHA-512
+	\ (SHA-256 is more efficient on 32-bit architectures).
 	dup 0x10 and if 4 write8 sign write8 then
-	dup 0x08 and if 3 write8 sign write8 then
 	dup 0x20 and if 5 write8 sign write8 then
-	dup 0x40 and if 6 write8 sign write8 then
-	0x04 and if 2 write8 sign write8 then ;
+	0x40 and if 6 write8 sign write8 then ;
 
 \ Length of Supported Curves extension.
 : ext-supported-curves-length ( -- len )
@@ -1589,7 +1584,7 @@ cc: DEBUG-BLOB ( addr len -- ) {
 	over and <> if ERR_WRONG_KEY_USAGE fail then ;
 
 \ Verify signature on ECDHE point sent by the server.
-\   'hash' is the hash function to use (2 to 6), plus 0x10 for RSA-PSS
+\   'hash' is the hash function to use (4 to 6), plus 0x10 for RSA-PSS
 \   'use-rsa' is 0 for ECDSA, -1 for for RSA
 \   'sig-len' is the signature length (in bytes)
 \ The signature itself is in the pad.
@@ -1634,9 +1629,9 @@ cc: verify-SKE-sig ( hash use-rsa sig-len -- err ) {
 		if ERR_INVALID_ALGORITHM fail then
 		0x10 or >hash
 	else
-		\ Read hash function; accept only the SHA-* identifiers
-		\ (from SHA-1 to SHA-512, no MD5 here).
-		dup dup 2 < swap 6 > or if ERR_INVALID_ALGORITHM fail then
+		\ Read hash function; accept only SHA-256, SHA-384 and
+		\ SHA-512 (no MD5, SHA-1 or SHA-224 here).
+		dup dup 4 < swap 6 > or if ERR_INVALID_ALGORITHM fail then
 		>hash
 		read8
 		\ Get expected signature algorithm and compare with

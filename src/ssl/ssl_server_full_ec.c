@@ -58,12 +58,9 @@ br_ssl_server_init_full_ec(br_ssl_server_context *cc,
 	};
 
 	/*
-	 * All hash functions but MD5 are activated (MD5 only served the
-	 * TLS 1.0 and 1.1 PRF and signatures).
+	 * Hash functions for signatures and for the PRF.
 	 */
 	static const br_hash_class *hashes[] = {
-		&br_sha1_vtable,
-		&br_sha224_vtable,
 		&br_sha256_vtable,
 		&br_sha384_vtable,
 		&br_sha512_vtable
@@ -100,12 +97,14 @@ br_ssl_server_init_full_ec(br_ssl_server_context *cc,
 	);
 
 	/*
-	 * Set supported hash functions.
+	 * Set supported hash functions. SHA-1 is only for HMAC/SHA-1 in
+	 * CBC cipher suites: it is not used in signatures.
 	 */
-	for (id = br_sha1_ID; id <= br_sha512_ID; id ++) {
+	br_ssl_engine_set_hash(&cc->eng, br_sha1_ID, &br_sha1_vtable);
+	for (id = br_sha256_ID; id <= br_sha512_ID; id ++) {
 		const br_hash_class *hc;
 
-		hc = hashes[id - br_sha1_ID];
+		hc = hashes[id - br_sha256_ID];
 		br_ssl_engine_set_hash(&cc->eng, id, hc);
 	}
 
