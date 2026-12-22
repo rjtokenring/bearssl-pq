@@ -237,8 +237,7 @@ static int
 choose_hash(unsigned hh)
 {
 	static const int f[] = {
-		br_sha256_ID, br_sha224_ID, br_sha384_ID, br_sha512_ID,
-		br_sha1_ID, -1
+		br_sha256_ID, br_sha384_ID, br_sha512_ID, -1
 	};
 
 	size_t u;

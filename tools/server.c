@@ -311,7 +311,7 @@ choose_hash(unsigned chashes)
 {
 	unsigned hash_id;
 
-	for (hash_id = 6; hash_id >= 2; hash_id --) {
+	for (hash_id = br_sha512_ID; hash_id >= br_sha256_ID; hash_id --) {
 		if (((chashes >> hash_id) & 1) != 0) {
 			return hash_id;
 		}

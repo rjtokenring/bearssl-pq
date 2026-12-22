@@ -114,15 +114,13 @@ example_client_profile(br_ssl_client_context *cc
 	 * cipher suites), and on the client side (for client
 	 * certificates). These hash functions are negotiated between
 	 * client and server;
-	 * SHA-256 and/or SHA-384 should be sufficient in practice.
+	 * SHA-256 and/or SHA-384 should be sufficient in practice. SHA-1
+	 * and SHA-224 are never used in signatures.
 	 *
-	 * Note that with current implementations, SHA-224 and SHA-256
-	 * share the same file, so if you use one, you may have the other
-	 * one with no additional overhead. Similarly, SHA-384 and SHA-512
+	 * Note that with current implementations, SHA-384 and SHA-512
 	 * share the same implementation code.
 	 */
 	br_ssl_engine_set_hash(&cc->eng, br_sha1_ID, &br_sha1_vtable);
-	br_ssl_engine_set_hash(&cc->eng, br_sha224_ID, &br_sha224_vtable);
 	br_ssl_engine_set_hash(&cc->eng, br_sha256_ID, &br_sha256_vtable);
 	br_ssl_engine_set_hash(&cc->eng, br_sha384_ID, &br_sha384_vtable);
 	br_ssl_engine_set_hash(&cc->eng, br_sha512_ID, &br_sha512_vtable);
@@ -377,11 +375,9 @@ example_client_profile(br_ssl_client_context *cc
 	 * function was included for the SSL engine, you may as well
 	 * add it here.
 	 *
-	 * Note: the engine explicitly rejects signatures that use MD5.
-	 * Thus, there is no need for MD5 here.
+	 * Note: the engine explicitly rejects signatures that use MD5,
+	 * SHA-1 or SHA-224. Thus, there is no need for them here.
 	 */
-	br_ssl_engine_set_hash(xc, br_sha1_ID, &br_sha1_vtable);
-	br_ssl_engine_set_hash(xc, br_sha224_ID, &br_sha224_vtable);
 	br_ssl_engine_set_hash(xc, br_sha256_ID, &br_sha256_vtable);
 	br_ssl_engine_set_hash(xc, br_sha384_ID, &br_sha384_vtable);
 	br_ssl_engine_set_hash(xc, br_sha512_ID, &br_sha512_vtable);
@@ -424,13 +420,11 @@ example_server_profile(br_ssl_server_context *cc,
 	 * Apart from the requirements listed in the client side, these
 	 * hash functions are also used by the server to compute its
 	 * signature on ECDHE parameters. Which functions are needed
-	 * depends on what the client may support; furthermore, the
-	 * client may fail to send the relevant extension, in which
-	 * case the server will default to whatever it can (as per the
-	 * standard, it should be SHA-1 in that case).
+	 * depends on what the client may support. If the client does not
+	 * send the relevant extension, then the handshake fails (as per
+	 * the standard, the default is SHA-1, which is not used).
 	 */
 	br_ssl_engine_set_hash(&cc->eng, br_sha1_ID, &br_sha1_vtable);
-	br_ssl_engine_set_hash(&cc->eng, br_sha224_ID, &br_sha224_vtable);
 	br_ssl_engine_set_hash(&cc->eng, br_sha256_ID, &br_sha256_vtable);
 	br_ssl_engine_set_hash(&cc->eng, br_sha384_ID, &br_sha384_vtable);
 	br_ssl_engine_set_hash(&cc->eng, br_sha512_ID, &br_sha512_vtable);
