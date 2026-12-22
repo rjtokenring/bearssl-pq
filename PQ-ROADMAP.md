@@ -116,8 +116,9 @@ validation).
     off BearSSL's unaligned accesses (`BR_LE_UNALIGNED=0`,
     `BR_BE_UNALIGNED=0`), which UBSan reports.
 - [ ] Cross-builds for the targets above: `arm-none-eabi-gcc` (Cortex-M0+,
-  M33), `xtensa-esp32-elf` / `riscv32-esp-elf`. First target running:
-  Arduino UNO Q MCU through Zephyr (`test/mcu/unoq/run.sh`).
+  M33), `xtensa-esp32-elf` / `riscv32-esp-elf`. Running on hardware:
+  Arduino UNO Q MCU through Zephyr (`test/mcu/unoq/run.sh`) and Arduino
+  Nano RP2040 Connect through Mbed OS (`test/mcu/rp2040/run.sh`).
 - [ ] Footprint report: flash and RAM of a minimal TLS client sample, per
   target, tracked per commit. **Measure the baseline before phase 2**, so
   that every removal is backed by numbers. Done: `test/footprint/
@@ -278,7 +279,10 @@ suites. The stack peak does not change (3984 to 5472 B before, 3968 to
   buffer, clang 23 `-Os` objects: ML-KEM 5.3 KB (Cortex-M0+) / 5.2 KB
   (M33), BearSSL Keccak 4.9 KB; static stack estimate on Cortex-M0+:
   decaps 20.1 KB, encaps 17.9 KB, keygen 12.1 KB (not redone since).
-- [ ] RP2040 (Cortex-M0+) on hardware: cycles and stack.
+- [x] RP2040 (Cortex-M0+) on hardware (`test/mcu/rp2040/run.sh`,
+  2026-12-22): SHA-3, fixed and 100 accumulated ML-KEM vectors pass;
+  time and stack of the primitives and of whole handshakes are in the
+  RP2040 cost section below.
 - [x] Stack reduction: mlkem-native's `MLK_CONFIG_CUSTOM_ALLOC_FREE` and
   `MLK_CONFIG_CONTEXT_PARAMETER` take the large temporaries from the
   caller's work buffer, through a stack-like allocator in
@@ -582,8 +586,55 @@ X25519: +7.5 % with an ECDSA P-256 chain, +17.6 % with RSA-2048, +2.2 %
 with a P-384 CA chain. The stack peak does not change (3.9–5.3 KiB, set
 by the certificate checks).
 
-Not measured yet: Cortex-M0+ (RP2040), a static-link sketch (code in
-flash).
+Not measured yet: a static-link sketch (code in flash).
+
+## Cost on the RP2040 (measured 2026-12-22)
+
+Arduino Nano RP2040 Connect, Cortex-M0+ at 125 MHz (measured with the
+chip's frequency counter), arduino:mbed_nano 4.6.0, GCC 7 `-Os`, code
+run from external flash through the XIP cache. Same sketches as on the
+UNO Q (`test/mcu/rp2040/run.sh`), clock of 1 us. The compiler, the clock
+and the memory differ: the ratio to the UNO Q is not the ratio of the
+two cores.
+
+BearSSL does not detect this core. With nothing defined it uses 32-bit
+multiplications (`ec_all_m31`, `ecdsa_i31`, `rsa_i31`: "m31"). "m15" is
+`BR_LOMUL=1` and `BR_ARMEL_CORTEXM_GCC=1` (`ec_all_m15`, `ecdsa_i15`,
+`rsa_i15`, assembly for Cortex-M).
+
+**Primitives** (p50, n = 20 interleaved rounds after one warm-up; p95 at
+most 2.5 % above p50 for ML-KEM, 1 % for the others; stack: high-water
+mark, benchmark frames included):
+
+| Operation | m31 | m15 | stack m31 | stack m15 |
+|---|---|---|---|---|
+| X25519 keygen / shared secret | 127.4 / 127.1 ms | 69.7 / 69.0 ms | 1592 / 1560 B | 2376 / 2344 B |
+| P-256 keygen / shared secret | 188.9 / 271.5 ms | 125.0 / 180.0 ms | 1864 / 1976 B | 2992 / 3168 B |
+| ECDSA P-256 verify | 512 ms | 337 ms | 3152 B | 4504 B |
+| ECDSA P-384 verify | 3.68 s | 2.14 s | 4632 B | 4504 B |
+| RSA-2048 PKCS#1 verify | 257 ms | 129 ms | 3584 B | 3560 B |
+| ML-KEM-768 keygen / encaps / decaps | 16.1 / 17.7 / 21.9 ms | 15.9 / 17.6 / 21.7 ms | 2368 / 2448 / 2496 B | the same |
+
+**Whole client handshakes** (p50, n = 10 interleaved rounds after one
+warm-up, p5 and p95 within 0.8 ms of p50):
+
+| Server chain | | TLS 1.2 ECDHE (X25519) | TLS 1.3 X25519 | TLS 1.3 X25519MLKEM768 | stack |
+|---|---|---|---|---|---|
+| ECDSA P-256 | m31 | 1825 ms | 1830 ms | 1882 ms (+2.8 % on X25519) | 4076 B |
+| | m15 | 1181 ms | 1186 ms | 1238 ms (+4.4 %) | 5428 B |
+| RSA-2048 | m31 | 1089 ms | 1096 ms | 1149 ms (+4.8 %) | 4508 B |
+| | m15 | 585 ms | 591 ms | 644 ms (+8.9 %) | 4484 B |
+| P-256 key, P-384 CA chain | m31 | | 8.18 s | 8.23 s (+0.6 %) | 5556 B |
+| | m15 | | 4.81 s | 4.86 s (+1.1 %) | 5428 B |
+
+- The hybrid costs 52-53 ms per handshake in both configurations. ML-KEM
+  keygen + decaps take less than one X25519 operation.
+- m15 takes 35 % off the handshake with a P-256 chain, 41 % with the
+  P-384 one and 44-46 % with RSA. It costs 4.7 KB more code (handshake
+  sketch) and, with a P-256 chain, 1.4 KB more stack.
+- A P-384 CA chain takes 5-8 s on this core: brokers and servers for it
+  should use a P-256 or RSA-2048 chain.
+- Client certificate (P-256 chain, hybrid): +266 ms (m31), +176 ms (m15).
 
 ## Upstream relationship
 

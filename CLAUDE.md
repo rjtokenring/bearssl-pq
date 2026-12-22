@@ -50,6 +50,10 @@ The history must stay clean and reviewable.
 - On-target tests: `test/mcu/unoq/run.sh` (UNO Q over USB, adb). It
   flashes the MCU of the board; the bridge baud rate must match the
   board's `arduino-router` (the script reads it).
+  `test/mcu/rp2040/run.sh` runs the same sketches on a Nano RP2040
+  Connect (from WSL, board on Windows); `CONFIG=m15` selects the
+  implementations that suit a Cortex-M0+, not BearSSL's default.
+  What depends on the platform is in `test/mcu/port/`.
 - `bearssl_pq_handshake` replays handshakes recorded from OpenSSL with
   a deterministic client. After any change to what the client sends,
   re-record them with `test/mcu/handshake/record.sh` (OpenSSL 3.5+),
