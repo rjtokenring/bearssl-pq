@@ -75,8 +75,8 @@ First milestone (decided 2026-12-04):
   X.509 engine;
 - **no PSK**: no resumption, no 0-RTT, no external PSK. NewSessionTicket
   messages are read and ignored;
-- **TLS 1.2 kept as fallback**, reduced to ECDHE with AEAD suites (GCM,
-  ChaCha20-Poly1305), consistent with phase 2.
+- **TLS 1.2 kept as fallback**, reduced to ECDHE suites: AEAD (GCM,
+  ChaCha20-Poly1305, CCM) first, CBC with HMAC last (kept, see phase 2).
 
 Later: server side, ML-DSA certificates. PSK resumption only if
 battery-powered devices that reconnect often show a real need (a TLS 1.3
@@ -125,7 +125,7 @@ validation).
   Cortex-M33 numbers in the cost section below. Missing: other targets,
   tracking per commit.
 
-### 2. Remove obsolete and insecure code
+### 2. Remove obsolete and insecure code (done 2026-12-22)
 Goal: less attack surface, less code to carry into TLS 1.3, smaller
 default profiles. BearSSL only links what is referenced, so the real flash
 gain comes from the `*_full` init profiles (which reference every suite),
@@ -134,31 +134,62 @@ report decides what is worth it.
 
 **SSL 3.0 / SSL 2.0: nothing to remove.** BearSSL never implemented them:
 only the `BR_SSL30` constant exists, and the server uses `0x0300` as the
-floor below which it cannot even send an alert. Drop the constant, keep
-the check.
+floor below which it cannot even send an alert. The check stays.
 
-Remove:
-- **TLS 1.0 and TLS 1.1** (deprecated by RFC 8996): MD5+SHA-1 PRF
-  (`prf_md5sha1.c`), MD5+SHA-1 signatures, the 1/n-1 record split for CBC
-  with implicit IV (`ssl_engine.c`), version-specific handshake paths.
-  Minimum version becomes TLS 1.2.
-- **3DES** (Sweet32): `src/symcipher/des_*.c` and the
-  `*_3DES_EDE_CBC_*` suites.
-- **MD5** once TLS 1.0/1.1 are gone (`md5.c`, `md5sha1.c`).
-- **Static RSA key exchange** (`TLS_RSA_WITH_*`): no forward secrecy,
-  Bleichenbacher-class attack surface, absent from TLS 1.3. Also removes
-  RSA PKCS#1 v1.5 encryption from the TLS path.
-- **Static ECDH key exchange** (`TLS_ECDH_*`): no forward secrecy,
+Constraint (2026-12-22): the key exchange and the encryption that
+[ArduinoBearSSL](https://github.com/arduino-libraries/ArduinoBearSSL) uses
+must keep working. It is a client on top of `br_ssl_client_init_full()`,
+and it also exposes MD5, SHA-1, SHA-256, DES and AES-CBC to sketches: those
+primitives stay in the library.
+
+Removed:
+- [x] **TLS 1.0 and TLS 1.1** (deprecated by RFC 8996): MD5+SHA-1 PRF,
+  MD5+SHA-1 signatures, the 1/n-1 record split for CBC with implicit IV,
+  version-specific handshake paths. The minimum version is TLS 1.2:
+  `br_ssl_engine_set_versions()` raises lower values.
+- [x] **MD5** in TLS and X.509. The hash function stays as a primitive.
+- [x] **3DES** (Sweet32): the `*_3DES_EDE_CBC_*` suites. DES/3DES stays as
+  a primitive.
+- [x] **Static RSA key exchange** (`TLS_RSA_WITH_*`): no forward secrecy,
+  Bleichenbacher-class attack surface, absent from TLS 1.3. RSA PKCS#1
+  v1.5 decryption is gone from the library.
+- [x] **Static ECDH key exchange** (`TLS_ECDH_*`): no forward secrecy,
   practically unused.
-- **SHA-1 and SHA-224 in TLS and X.509**: no longer accepted in
-  `signature_algorithms` or certificate signatures. The hash functions stay
-  available as primitives (HMAC-SHA1 is still used by applications, e.g.
-  HOTP/TOTP).
+- [x] **SHA-1 and SHA-224 in signatures**, TLS and X.509: neither offered,
+  nor accepted, nor produced. Trust anchors and directly trusted
+  certificates are not affected (their signature is not checked). The
+  hash functions stay as primitives, and HMAC-SHA1 in the CBC suites.
 
-Make optional, off by default (decide with footprint and interop data):
-- **CBC cipher suites** with HMAC (and the constant-time Lucky13 code that
-  comes with them). TLS 1.2 with ECDHE + AEAD (GCM, ChaCha20-Poly1305,
-  CCM) covers modern servers.
+What a peer or an application can notice:
+- a server or client limited to one of the above no longer connects; a TLS
+  1.2 client that sends no `signature_algorithms` gets a
+  `handshake_failure` alert (the default of the standard is SHA-1);
+- a certificate chain with a MD5, SHA-1 or SHA-224 signature fails with
+  `BR_ERR_X509_UNSUPPORTED`;
+- a client certificate handler or a server policy handler that selects
+  such a hash function fails with `BR_ERR_INVALID_ALGORITHM`; `do_keyx()`
+  is never called and may be `NULL`;
+- the constants (versions, suite identifiers) are still defined.
+
+**CBC cipher suites: kept** (decided 2026-12-22). The 8 ECDHE suites with
+AES-CBC and HMAC (SHA-1, SHA-256, SHA-384) stay in the full profiles, last
+in preference order: ArduinoBearSSL uses the full profile, and its users
+would lose them. The alternatives, measured on the full client (Cortex-M33,
+`-Os`):
+
+| Alternative | flash | client context |
+|---|---|---|
+| not in the full profiles, opt-in | −4580 B (−7.6 %) | 0 |
+| code removed from the library (prototype) | −4848 B | −240 B |
+| only the four HMAC-SHA1 suites removed | −1208 B | 0 |
+
+A client that configures its own suites without CBC does not link this
+code (only 272 B of flash and the 240 B of context remain). None of the
+public MQTT brokers of `test/mqtt/mqtt.sh` needs CBC (2026-12-22: all its
+cases pass with AEAD suites only). The MAC and padding checks are constant
+time (Lucky13), and an attacker cannot force CBC when both sides support an
+AEAD suite. If ArduinoBearSSL can change, the first alternative is the
+one to take.
 
 Keep: ECDHE with AEAD suites, AES-CCM / CCM_8 (common in IoT and present in
 TLS 1.3), RSA signatures (PKCS#1 v1.5 and PSS) for certificate validation.
@@ -171,11 +202,39 @@ Every removal: tests updated, footprint delta recorded, interop re-checked.
 Conflicts with future upstream fixes in removed code are resolved by
 keeping the removal.
 
-- [x] The full client profile (`br_ssl_client_init_full()`) offers TLS
-  1.2 and 1.3 only, without MD5 and the TLS 1.0 PRF; it adds the TLS 1.3
-  suites, records and RSA-PSS. Test `TLS13_client_full` (testcrypto).
-  The library still implements TLS 1.0 and 1.1 (engine, server,
-  explicit `br_ssl_engine_set_versions()`).
+The full client profile (`br_ssl_client_init_full()`) offers TLS 1.2 and
+1.3, 21 suites instead of 48 before phase 2 (test `TLS13_client_full`).
+Each removal has a testcrypto or testx509 case that checks the refusal.
+
+Flash and RAM, before (`13e3099`) and after phase 2 (`49b7c7d`), same
+session and toolchain (`test/footprint/footprint.sh`, Cortex-M33, bytes of
+code + constants):
+
+| Client | before | after | Δ |
+|---|---|---|---|
+| TLS 1.2 | 51862 | 50662 | −1200 |
+| TLS 1.3 + 1.2 | 53818 | 52618 | −1200 |
+| + X25519MLKEM768 | 64258 | 63074 | −1184 |
+| full profile (no hybrid) | 64660 | 60652 | −4008 |
+
+The client context goes from 3600 to 3280 B, the X.509 context from 3048
+to 3032 B.
+
+Whole handshakes on the UNO Q MCU (`bearssl_pq_handshake`, p50; two
+sessions, 2026-12-21 and 2026-12-22, not interleaved):
+
+| Handshake | before | after |
+|---|---|---|
+| ECDSA P-256, TLS 1.2 | 374.6 ms | 361.0 ms |
+| ECDSA P-256, X25519 | 371.9 ms | 362.0 ms |
+| ECDSA P-256, X25519MLKEM768 | 399.8 ms | 388.6 ms |
+| RSA-2048, X25519MLKEM768 | 186.1 ms | 174.0 ms |
+| P-384 CA chain, X25519MLKEM768 | 1319.8 ms | 1308.4 ms |
+| ClientHello alone, TLS 1.2 | 12.9 ms | 3.8 ms |
+
+Most of the gain is in the ClientHello, whose cost follows the number of
+suites. The stack peak does not change (3984 to 5472 B before, 3968 to
+5456 B after).
 
 ### 3. Primitives
 - [x] **SHA3-224/256/384/512** (`src/hash/sha3.c`, API in `bearssl_kdf.h`
@@ -289,11 +348,9 @@ keeping the removal.
   KeyUpdate), each replayed into the application data. 10 minutes on 4
   cores, 1.2 M runs: no crash.
 - Downgrade protection sentinel in ServerHello.random.
-- TLS 1.2 keeps working alongside; version negotiated at runtime. With
-  TLS 1.3 enabled, the RSA premaster secret of a TLS 1.2 static RSA key
-  exchange carries the ClientHello version (0x0303), not 0x0304
-  (interop case `tls12-rsa-kx-offer13`). A renegotiation of a TLS 1.2
-  connection does not offer TLS 1.3 (test `TLS13_renegotiation`).
+- TLS 1.2 keeps working alongside; version negotiated at runtime. A
+  renegotiation of a TLS 1.2 connection does not offer TLS 1.3 (test
+  `TLS13_renegotiation`).
 
 ### 5. Hybrid key exchange
 - [x] Client (done 2026-12-18, details in `docs/tls13-client-design.md`):
@@ -440,7 +497,8 @@ back, its Finished included. Everything but the network runs:
 ClientHello, key shares, key schedule, record decryption, chain and
 CertificateVerify checks, Finished. n = 30 interleaved rounds after one
 warm-up; p5 and p95 are within 0.1 ms of p50. The suite is the client's
-first choice, ChaCha20-Poly1305. Stack: high-water mark of the
+first choice, ChaCha20-Poly1305. These are the times before phase 2,
+which also gives the later ones. Stack: high-water mark of the
 handshake thread, including the replay harness's frames; contexts,
 I/O buffer and decapsulation key are static.
 
@@ -461,8 +519,9 @@ I/O buffer and decapsulation key are static.
 - The ClientHello costs 12.9 ms even with no key share (TLS 1.2). On
   the host, the same reset takes 102 µs with the 48 suites of
   `init_full` and 13 µs with one suite, so the cost is probably the T0
-  handling of the suite list. Not measured on the MCU, nor against
-  upstream BearSSL: the TLS 1.2 column is this fork.
+  handling of the suite list: with the 21 suites left after phase 2 it
+  is 3.8 ms on the MCU. Not measured against upstream BearSSL: the TLS
+  1.2 column is this fork.
 - Measured handshakes exceed the sums of primitives above (2026-12-18,
   another build) by 27–43 ms: T0, X.509 decoding, transcript hashing,
   HKDF, records.
@@ -487,7 +546,8 @@ with `-mlong-calls` and comes out somewhat larger):
 The bearssl-pq rows were measured after phase 5, with the decapsulation
 key in a caller buffer (2026-12-18, same toolchain); the hybrid
 handshake code in T0 and C adds 0.7 KiB to every
-bearssl-pq profile.
+bearssl-pq profile. Phase 2 then removed 1.2 KiB from each of them (see
+there); the tables here are not updated for it.
 
 **Against the chip and what a sketch gets.** The Zephyr loader of
 arduino:zephyr 1.1.1 takes ~262 KiB of flash and ~335 KiB of SRAM; the
