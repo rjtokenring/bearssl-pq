@@ -2018,8 +2018,9 @@ test_name_extraction(void)
 }
 
 /*
- * br_x509_minimal_init_full() configures SHA-1 to SHA-512 for the
- * certificate hashes, but not MD5 (MD5 signatures are rejected anyway).
+ * br_x509_minimal_init_full() configures SHA-256, SHA-384 and SHA-512
+ * for the certificate hashes, but not MD5, SHA-1 and SHA-224 (signatures
+ * that use them are rejected anyway).
  */
 static void
 test_init_full_hashes(void)
@@ -2030,13 +2031,12 @@ test_init_full_hashes(void)
 	printf("Test init_full hash functions: ");
 	fflush(stdout);
 	br_x509_minimal_init_full(&xc, NULL, 0);
-	if (br_multihash_getimpl(&xc.mhash, br_md5_ID) != NULL) {
-		fprintf(stderr, "MD5 is configured\n");
-		exit(EXIT_FAILURE);
-	}
-	for (id = br_sha1_ID; id <= br_sha512_ID; id ++) {
-		if (br_multihash_getimpl(&xc.mhash, id) == NULL) {
-			fprintf(stderr, "hash %d is not configured\n", id);
+	for (id = br_md5_ID; id <= br_sha512_ID; id ++) {
+		if ((br_multihash_getimpl(&xc.mhash, id) != NULL)
+			!= (id >= br_sha256_ID))
+		{
+			fprintf(stderr, "hash %d is %sconfigured\n", id,
+				id >= br_sha256_ID ? "not " : "");
 			exit(EXIT_FAILURE);
 		}
 	}

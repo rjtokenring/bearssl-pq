@@ -258,8 +258,6 @@ do_verify(int argc, char *argv[])
 	}
 	br_x509_minimal_init(&mc, &br_sha256_vtable,
 		&VEC_ELT(anchors, 0), VEC_LEN(anchors));
-	br_x509_minimal_set_hash(&mc, br_sha1_ID, &br_sha1_vtable);
-	br_x509_minimal_set_hash(&mc, br_sha224_ID, &br_sha224_vtable);
 	br_x509_minimal_set_hash(&mc, br_sha256_ID, &br_sha256_vtable);
 	br_x509_minimal_set_hash(&mc, br_sha384_ID, &br_sha384_vtable);
 	br_x509_minimal_set_hash(&mc, br_sha512_ID, &br_sha512_vtable);

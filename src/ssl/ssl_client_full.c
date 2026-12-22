@@ -71,12 +71,9 @@ br_ssl_client_init_full(br_ssl_client_context *cc,
 	};
 
 	/*
-	 * All hash functions but MD5 are activated (MD5 only served the
-	 * TLS 1.0 and 1.1 PRF and signatures).
+	 * Hash functions for both the SSL engine and the X.509 engine.
 	 */
 	static const br_hash_class *hashes[] = {
-		&br_sha1_vtable,
-		&br_sha224_vtable,
 		&br_sha256_vtable,
 		&br_sha384_vtable,
 		&br_sha512_vtable
@@ -116,12 +113,15 @@ br_ssl_client_init_full(br_ssl_client_context *cc,
 
 	/*
 	 * Set supported hash functions, for the SSL engine and for the
-	 * X.509 engine.
+	 * X.509 engine. SHA-1 and SHA-224 are for the SSL engine only:
+	 * they are not accepted in certificate signatures.
 	 */
-	for (id = br_sha1_ID; id <= br_sha512_ID; id ++) {
+	br_ssl_engine_set_hash(&cc->eng, br_sha1_ID, &br_sha1_vtable);
+	br_ssl_engine_set_hash(&cc->eng, br_sha224_ID, &br_sha224_vtable);
+	for (id = br_sha256_ID; id <= br_sha512_ID; id ++) {
 		const br_hash_class *hc;
 
-		hc = hashes[id - br_sha1_ID];
+		hc = hashes[id - br_sha256_ID];
 		br_ssl_engine_set_hash(&cc->eng, id, hc);
 		br_x509_minimal_set_hash(xc, id, hc);
 	}

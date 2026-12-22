@@ -379,7 +379,8 @@ keyusage = KEYX
 hashes = md5 sha1 sha224 sha384 sha512
 status = 49
 
-; Hash function support: signature on EE uses SHA-1.
+; Hash function support: signature on EE uses SHA-1,
+; which is not accepted.
 [chain]
 name = hashSHA1
 anchors = root
@@ -388,9 +389,10 @@ servername = www.example.com
 keytype = RSA
 keyusage = KEYX
 eekey = ee-rsa2048
-status = 0
+status = 49
 
-; Hash function support: signature on EE uses SHA-224.
+; Hash function support: signature on EE uses SHA-224,
+; which is not accepted.
 [chain]
 name = hashSHA224
 anchors = root
@@ -399,7 +401,7 @@ servername = www.example.com
 keytype = RSA
 keyusage = KEYX
 eekey = ee-rsa2048
-status = 0
+status = 49
 
 ; Hash function support: signature on EE uses SHA-384.
 [chain]
@@ -617,7 +619,8 @@ keyusage = SIGN
 eekey = ee-p521
 status = 0
 
-; A chain using ECDSA with P-256, signature on EE uses SHA-1.
+; A chain using ECDSA with P-256, signature on EE uses SHA-1,
+; which is not accepted.
 [chain]
 name = secp256r1-sha1
 anchors = root-p256
@@ -626,9 +629,10 @@ servername = www.example.com
 keytype = EC
 keyusage = SIGN
 eekey = ee-p256
-status = 0
+status = 49
 
-; A chain using ECDSA with P-256, signature on EE uses SHA-224.
+; A chain using ECDSA with P-256, signature on EE uses SHA-224,
+; which is not accepted.
 [chain]
 name = secp256r1-sha224
 anchors = root-p256
@@ -637,7 +641,7 @@ servername = www.example.com
 keytype = EC
 keyusage = SIGN
 eekey = ee-p256
-status = 0
+status = 49
 
 ; A chain using ECDSA with P-256, signature on EE uses SHA-256.
 [chain]

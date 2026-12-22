@@ -1445,9 +1445,9 @@ OID: subjectInfoAccess             1.3.6.1.5.5.7.1.11
 	\ signature algorithm
 	read-tag check-sequence read-length-open-elt
 	\ Read and understand the OID. Right now, we support only
-	\ RSA with PKCS#1 v1.5 padding, and hash functions SHA-1,
-	\ SHA-224, SHA-256, SHA-384 and SHA-512. We purposely do NOT
-	\ support MD5 here.
+	\ RSA with PKCS#1 v1.5 padding or ECDSA, and hash functions
+	\ SHA-256, SHA-384 and SHA-512. We purposely do NOT support
+	\ MD5, SHA-1 and SHA-224 here.
 	\ TODO: add support for RSA/PSS
 	read-OID if
 		\ Based on the signature OID, we get:
@@ -1455,10 +1455,6 @@ OID: subjectInfoAccess             1.3.6.1.5.5.7.1.11
 		\ -- the hash function numeric identifier
 		\ -- the hash function OID
 		choice
-			sha1WithRSAEncryption   eqOID
-				uf 2 KEYTYPE_RSA id-sha1   enduf
-			sha224WithRSAEncryption eqOID
-				uf 3 KEYTYPE_RSA id-sha224 enduf
 			sha256WithRSAEncryption eqOID
 				uf 4 KEYTYPE_RSA id-sha256 enduf
 			sha384WithRSAEncryption eqOID
@@ -1466,10 +1462,6 @@ OID: subjectInfoAccess             1.3.6.1.5.5.7.1.11
 			sha512WithRSAEncryption eqOID
 				uf 6 KEYTYPE_RSA id-sha512 enduf
 
-			ecdsa-with-SHA1   eqOID
-				uf 2 KEYTYPE_EC id-sha1 enduf
-			ecdsa-with-SHA224 eqOID
-				uf 3 KEYTYPE_EC id-sha224 enduf
 			ecdsa-with-SHA256 eqOID
 				uf 4 KEYTYPE_EC id-sha256 enduf
 			ecdsa-with-SHA384 eqOID

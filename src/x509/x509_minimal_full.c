@@ -30,12 +30,10 @@ br_x509_minimal_init_full(br_x509_minimal_context *xc,
 	const br_x509_trust_anchor *trust_anchors, size_t trust_anchors_num)
 {
 	/*
-	 * All hash functions but MD5 are activated (the X.509 validation
-	 * engine refuses signatures that use MD5).
+	 * Hash functions for signatures: the X.509 validation engine
+	 * refuses signatures that use MD5, SHA-1 or SHA-224.
 	 */
 	static const br_hash_class *hashes[] = {
-		&br_sha1_vtable,
-		&br_sha224_vtable,
 		&br_sha256_vtable,
 		&br_sha384_vtable,
 		&br_sha512_vtable
@@ -48,10 +46,10 @@ br_x509_minimal_init_full(br_x509_minimal_context *xc,
 	br_x509_minimal_set_rsa(xc, &br_rsa_i31_pkcs1_vrfy);
 	br_x509_minimal_set_ecdsa(xc,
 		&br_ec_prime_i31, &br_ecdsa_i31_vrfy_asn1);
-	for (id = br_sha1_ID; id <= br_sha512_ID; id ++) {
+	for (id = br_sha256_ID; id <= br_sha512_ID; id ++) {
 		const br_hash_class *hc;
 
-		hc = hashes[id - br_sha1_ID];
+		hc = hashes[id - br_sha256_ID];
 		br_x509_minimal_set_hash(xc, id, hc);
 	}
 }
