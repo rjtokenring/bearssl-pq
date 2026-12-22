@@ -10315,12 +10315,14 @@ test_TLS13_downgrade(void)
 	fflush(stdout);
 }
 
-#define SCRIPTED_CH_LEN   50
+#define SCRIPTED_CH_LEN       62
+#define SCRIPTED_CH_SIG_OFF   58
 
 /*
  * Write in ch[] (SCRIPTED_CH_LEN bytes) a ClientHello record for
  * 'version' and one cipher suite: empty session ID, null compression,
- * no extension.
+ * and a signature_algorithms extension with SHA-256 for RSA (at offset
+ * SCRIPTED_CH_SIG_OFF) and ECDSA.
  */
 static void
 scripted_client_hello(unsigned char *ch, unsigned version, unsigned suite)
@@ -10339,6 +10341,12 @@ scripted_client_hello(unsigned char *ch, unsigned version, unsigned suite)
 	br_enc16be(ch + 46, suite);
 	ch[48] = 1;
 	ch[49] = 0;
+	br_enc16be(ch + 50, 10);
+	br_enc16be(ch + 52, 0x000D);
+	br_enc16be(ch + 54, 6);
+	br_enc16be(ch + 56, 4);
+	br_enc16be(ch + 58, 0x0401);
+	br_enc16be(ch + 60, 0x0403);
 }
 
 /*
@@ -10456,7 +10464,8 @@ test_TLS12_min_version(void)
  * Check that some cipher suites are not supported: the full client does
  * not offer them, a client configured with them fails, and a server
  * with a RSA or an EC key (also when configured with them) finds no
- * common suite with a client that offers suites[0] alone.
+ * common suite with a client that offers suites[0] alone, while it
+ * accepts the same ClientHello with a supported suite.
  */
 static void
 check_suites_refused(const uint16_t *suites, size_t num_suites)
@@ -10514,16 +10523,22 @@ check_suites_refused(const uint16_t *suites, size_t num_suites)
 	printf(".");
 	fflush(stdout);
 
-	scripted_client_hello(ch, BR_TLS12, suites[0]);
-	for (i = 0; i < 4; i ++) {
-		if (i < 2) {
+	for (i = 0; i < 6; i ++) {
+		int rsa;
+
+		/* RSA then EC key; i % 3 is 0 for the supported suite. */
+		rsa = i < 3;
+		scripted_client_hello(ch, BR_TLS12, (i % 3) != 0 ? suites[0]
+			: rsa ? BR_TLS_ECDHE_RSA_WITH_AES_128_CBC_SHA
+			: BR_TLS_ECDHE_ECDSA_WITH_AES_128_CBC_SHA);
+		if (rsa) {
 			br_ssl_server_init_full_rsa(&mv_sc,
 				&chain, 1, &RSA_SK);
 		} else {
 			br_ssl_server_init_full_ec(&mv_sc,
 				&chain, 1, BR_KEYTYPE_EC, &EC_P256_PRIV);
 		}
-		if ((i & 1) != 0) {
+		if ((i % 3) == 2) {
 			br_ssl_engine_set_suites(&mv_sc.eng,
 				suites, num_suites);
 		}
@@ -10535,7 +10550,7 @@ check_suites_refused(const uint16_t *suites, size_t num_suites)
 			exit(EXIT_FAILURE);
 		}
 		err = feed_records(&mv_sc.eng, ch, sizeof ch);
-		if (err != BR_ERR_SEND_FATAL_ALERT + 40) {
+		if (err != ((i % 3) == 0 ? 0 : BR_ERR_SEND_FATAL_ALERT + 40)) {
 			fprintf(stderr, "server (%d): error %d\n", i, err);
 			exit(EXIT_FAILURE);
 		}
