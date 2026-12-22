@@ -10453,35 +10453,26 @@ test_TLS12_min_version(void)
 }
 
 /*
- * 3DES is not supported in TLS: the full client does not offer it, a
- * client configured with such a suite fails, and a server (also when
- * configured with it) finds no common suite.
+ * Check that some cipher suites are not supported: the full client does
+ * not offer them, a client configured with them fails, and a server
+ * (also when configured with them) finds no common suite with a client
+ * that offers suites[0] alone.
  */
 static void
-test_TLS_no_3DES(void)
+check_suites_refused(const uint16_t *suites, size_t num_suites)
 {
 	static const unsigned char dummy_cert[] = { 0x30, 0x00 };
 	static const br_x509_certificate chain = {
 		(unsigned char *)dummy_cert, sizeof dummy_cert
-	};
-	static const uint16_t suites[] = {
-		BR_TLS_RSA_WITH_3DES_EDE_CBC_SHA,
-		BR_TLS_ECDH_ECDSA_WITH_3DES_EDE_CBC_SHA,
-		BR_TLS_ECDHE_ECDSA_WITH_3DES_EDE_CBC_SHA,
-		BR_TLS_ECDH_RSA_WITH_3DES_EDE_CBC_SHA,
-		BR_TLS_ECDHE_RSA_WITH_3DES_EDE_CBC_SHA
 	};
 	unsigned char ch[SCRIPTED_CH_LEN];
 	const unsigned char *buf;
 	size_t len, off, num, u, v;
 	int i, err;
 
-	printf("Test TLS without 3DES: ");
-	fflush(stdout);
-
 	br_ssl_client_init_full(&dg_cc, &dg_xc, NULL, 0);
 	br_ssl_engine_set_buffer(&dg_cc.eng, dg_buf, sizeof dg_buf, 1);
-	br_ssl_engine_inject_entropy(&dg_cc.eng, "no 3des", 7);
+	br_ssl_engine_inject_entropy(&dg_cc.eng, "no suite", 8);
 	if (!br_ssl_client_reset(&dg_cc, "localhost", 0)
 		|| (buf = br_ssl_engine_sendrec_buf(&dg_cc.eng, &len)) == NULL)
 	{
@@ -10497,7 +10488,7 @@ test_TLS_no_3DES(void)
 	for (u = 0; u < num; u ++) {
 		unsigned suite = br_dec16be(buf + off + 2 + (u << 1));
 
-		for (v = 0; v < sizeof suites / sizeof suites[0]; v ++) {
+		for (v = 0; v < num_suites; v ++) {
 			if (suite == suites[v]) {
 				fprintf(stderr, "0x%04X offered\n", suite);
 				exit(EXIT_FAILURE);
@@ -10507,28 +10498,32 @@ test_TLS_no_3DES(void)
 	printf(".");
 	fflush(stdout);
 
-	br_ssl_client_init_full(&dg_cc, &dg_xc, NULL, 0);
-	br_ssl_engine_set_suites(&dg_cc.eng, suites, 5);
-	br_ssl_engine_set_buffer(&dg_cc.eng, dg_buf, sizeof dg_buf, 1);
-	br_ssl_engine_inject_entropy(&dg_cc.eng, "no 3des", 7);
-	br_ssl_client_reset(&dg_cc, "localhost", 0);
-	err = br_ssl_engine_last_error(&dg_cc.eng);
-	if (err != BR_ERR_BAD_CIPHER_SUITE) {
-		fprintf(stderr, "client set to 3DES: error %d\n", err);
-		exit(EXIT_FAILURE);
+	for (u = 0; u < num_suites; u ++) {
+		br_ssl_client_init_full(&dg_cc, &dg_xc, NULL, 0);
+		br_ssl_engine_set_suites(&dg_cc.eng, suites + u, 1);
+		br_ssl_engine_set_buffer(&dg_cc.eng, dg_buf, sizeof dg_buf, 1);
+		br_ssl_engine_inject_entropy(&dg_cc.eng, "no suite", 8);
+		br_ssl_client_reset(&dg_cc, "localhost", 0);
+		err = br_ssl_engine_last_error(&dg_cc.eng);
+		if (err != BR_ERR_BAD_CIPHER_SUITE) {
+			fprintf(stderr, "client set to 0x%04X: error %d\n",
+				suites[u], err);
+			exit(EXIT_FAILURE);
+		}
 	}
 	printf(".");
 	fflush(stdout);
 
-	scripted_client_hello(ch, BR_TLS12, BR_TLS_RSA_WITH_3DES_EDE_CBC_SHA);
+	scripted_client_hello(ch, BR_TLS12, suites[0]);
 	for (i = 0; i < 2; i ++) {
 		br_ssl_server_init_full_rsa(&mv_sc, &chain, 1, &RSA_SK);
 		if (i == 1) {
-			br_ssl_engine_set_suites(&mv_sc.eng, suites, 5);
+			br_ssl_engine_set_suites(&mv_sc.eng,
+				suites, num_suites);
 		}
 		br_ssl_engine_set_buffer(&mv_sc.eng,
 			mv_sbuf, sizeof mv_sbuf, 1);
-		br_ssl_engine_inject_entropy(&mv_sc.eng, "no 3des", 7);
+		br_ssl_engine_inject_entropy(&mv_sc.eng, "no suite", 8);
 		if (!br_ssl_server_reset(&mv_sc)) {
 			fprintf(stderr, "server reset failed\n");
 			exit(EXIT_FAILURE);
@@ -10541,7 +10536,45 @@ test_TLS_no_3DES(void)
 		printf(".");
 		fflush(stdout);
 	}
+}
 
+static void
+test_TLS_no_3DES(void)
+{
+	static const uint16_t suites[] = {
+		BR_TLS_RSA_WITH_3DES_EDE_CBC_SHA,
+		BR_TLS_ECDH_ECDSA_WITH_3DES_EDE_CBC_SHA,
+		BR_TLS_ECDHE_ECDSA_WITH_3DES_EDE_CBC_SHA,
+		BR_TLS_ECDH_RSA_WITH_3DES_EDE_CBC_SHA,
+		BR_TLS_ECDHE_RSA_WITH_3DES_EDE_CBC_SHA
+	};
+
+	printf("Test TLS without 3DES: ");
+	fflush(stdout);
+	check_suites_refused(suites, sizeof suites / sizeof suites[0]);
+	printf(" done.\n");
+	fflush(stdout);
+}
+
+static void
+test_TLS_no_static_RSA(void)
+{
+	static const uint16_t suites[] = {
+		BR_TLS_RSA_WITH_AES_128_GCM_SHA256,
+		BR_TLS_RSA_WITH_AES_256_GCM_SHA384,
+		BR_TLS_RSA_WITH_AES_128_CCM,
+		BR_TLS_RSA_WITH_AES_256_CCM,
+		BR_TLS_RSA_WITH_AES_128_CCM_8,
+		BR_TLS_RSA_WITH_AES_256_CCM_8,
+		BR_TLS_RSA_WITH_AES_128_CBC_SHA256,
+		BR_TLS_RSA_WITH_AES_256_CBC_SHA256,
+		BR_TLS_RSA_WITH_AES_128_CBC_SHA,
+		BR_TLS_RSA_WITH_AES_256_CBC_SHA
+	};
+
+	printf("Test TLS without static RSA key exchange: ");
+	fflush(stdout);
+	check_suites_refused(suites, sizeof suites / sizeof suites[0]);
 	printf(" done.\n");
 	fflush(stdout);
 }
@@ -11531,6 +11564,7 @@ static const struct {
 	STU(TLS13_mlkem_hello),
 	STU(TLS12_min_version),
 	STU(TLS_no_3DES),
+	STU(TLS_no_static_RSA),
 	STU(TLS13_client_full),
 	STU(TLS13_renegotiation),
 	STU(TLS12_client_sign_hash),

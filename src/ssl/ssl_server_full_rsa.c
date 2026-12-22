@@ -31,12 +31,12 @@ br_ssl_server_init_full_rsa(br_ssl_server_context *cc,
 	const br_rsa_private_key *sk)
 {
 	/*
-	 * The "full" profile supports all implemented cipher suites.
+	 * The "full" profile supports all implemented cipher suites for
+	 * a RSA key. They all use ECDHE.
 	 *
 	 * Rationale for suite order, from most important to least
 	 * important rule:
 	 *
-	 * -- Try to have Forward Secrecy (ECDHE suite) if possible.
 	 * -- ChaCha20+Poly1305 is better than AES/GCM (faster, smaller).
 	 * -- GCM is better than CBC.
 	 * -- AES-128 is preferred over AES-256 (AES-128 is already
@@ -49,17 +49,7 @@ br_ssl_server_init_full_rsa(br_ssl_server_context *cc,
 		BR_TLS_ECDHE_RSA_WITH_AES_128_CBC_SHA256,
 		BR_TLS_ECDHE_RSA_WITH_AES_256_CBC_SHA384,
 		BR_TLS_ECDHE_RSA_WITH_AES_128_CBC_SHA,
-		BR_TLS_ECDHE_RSA_WITH_AES_256_CBC_SHA,
-		BR_TLS_RSA_WITH_AES_128_GCM_SHA256,
-		BR_TLS_RSA_WITH_AES_256_GCM_SHA384,
-		BR_TLS_RSA_WITH_AES_128_CCM,
-		BR_TLS_RSA_WITH_AES_256_CCM,
-		BR_TLS_RSA_WITH_AES_128_CCM_8,
-		BR_TLS_RSA_WITH_AES_256_CCM_8,
-		BR_TLS_RSA_WITH_AES_128_CBC_SHA256,
-		BR_TLS_RSA_WITH_AES_256_CBC_SHA256,
-		BR_TLS_RSA_WITH_AES_128_CBC_SHA,
-		BR_TLS_RSA_WITH_AES_256_CBC_SHA
+		BR_TLS_ECDHE_RSA_WITH_AES_256_CBC_SHA
 	};
 
 	/*
@@ -94,8 +84,8 @@ br_ssl_server_init_full_rsa(br_ssl_server_context *cc,
 	 * and private key operations.
 	 */
 	br_ssl_server_set_single_rsa(cc, chain, chain_len, sk,
-		BR_KEYTYPE_KEYX | BR_KEYTYPE_SIGN,
-		br_rsa_private_get_default(),
+		BR_KEYTYPE_SIGN,
+		0,
 		br_rsa_pkcs1_sign_get_default());
 
 	/*
@@ -118,7 +108,6 @@ br_ssl_server_init_full_rsa(br_ssl_server_context *cc,
 	 * Symmetric encryption.
 	 */
 	br_ssl_engine_set_default_aes_cbc(&cc->eng);
-	br_ssl_engine_set_default_aes_ccm(&cc->eng);
 	br_ssl_engine_set_default_aes_gcm(&cc->eng);
 	br_ssl_engine_set_default_chapol(&cc->eng);
 }

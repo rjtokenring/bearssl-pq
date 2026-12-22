@@ -2847,11 +2847,6 @@ struct br_ssl_client_context_ {
 		br_ssl_client_certificate_rsa_context single_rsa;
 		br_ssl_client_certificate_ec_context single_ec;
 	} client_auth;
-
-	/*
-	 * Implementations.
-	 */
-	br_rsa_public irsapub;
 #endif
 };
 
@@ -3013,32 +3008,6 @@ br_ssl_client_set_client_certificate(br_ssl_client_context *cc,
 {
 	cc->client_auth_vtable = pctx;
 }
-
-/**
- * \brief Set the RSA public-key operations implementation.
- *
- * This will be used to encrypt the pre-master secret with the server's
- * RSA public key (RSA-encryption cipher suites only).
- *
- * \param cc        client context.
- * \param irsapub   RSA public-key encryption implementation.
- */
-static inline void
-br_ssl_client_set_rsapub(br_ssl_client_context *cc, br_rsa_public irsapub)
-{
-	cc->irsapub = irsapub;
-}
-
-/**
- * \brief Set the "default" RSA implementation for public-key operations.
- *
- * This sets the RSA implementation in the client context (for encrypting
- * the pre-master secret, in `TLS_RSA_*` cipher suites) to the fastest
- * available on the current platform.
- *
- * \param cc   client context.
- */
-void br_ssl_client_set_default_rsapub(br_ssl_client_context *cc);
 
 /**
  * \brief Set the minimum ClientHello length (RFC 7685 padding).
@@ -3205,7 +3174,6 @@ void br_ssl_client_set_single_ec(br_ssl_client_context *cc,
  *
  *     | val | symbolic constant        | suite type  | details                                          |
  *     | :-- | :----------------------- | :---------- | :----------------------------------------------- |
- *     |  0  | `BR_SSLKEYX_RSA`         | RSA         | RSA key exchange, key is RSA (encryption)        |
  *     |  1  | `BR_SSLKEYX_ECDHE_RSA`   | ECDHE_RSA   | ECDHE key exchange, key is RSA (signature)       |
  *     |  2  | `BR_SSLKEYX_ECDHE_ECDSA` | ECDHE_ECDSA | ECDHE key exchange, key is EC (signature)        |
  *     |  3  | `BR_SSLKEYX_ECDH_RSA`    | ECDH_RSA    | Key is EC (key exchange), cert signed with RSA   |
@@ -3237,10 +3205,10 @@ void br_ssl_client_set_single_ec(br_ssl_client_context *cc,
  *     |  4  | `BR_SSLPRF_SHA256` | SHA-256       | Value matches `br_sha256_ID`         |
  *     |  5  | `BR_SSLPRF_SHA384` | SHA-384       | Value matches `br_sha384_ID`         |
  *
- * For instance, cipher suite `TLS_RSA_WITH_AES_128_GCM_SHA256` has
- * standard identifier 0x009C, and is translated to 0x0304, for, in
- * that order: RSA key exchange (0), AES-128/GCM (3), AEAD integrity (0),
- * SHA-256 in the TLS PRF (4).
+ * For instance, cipher suite `TLS_ECDHE_RSA_WITH_AES_128_GCM_SHA256` has
+ * standard identifier 0xC02F, and is translated to 0x1304, for, in
+ * that order: ECDHE key exchange with a RSA signature (1), AES-128/GCM
+ * (3), AEAD integrity (0), SHA-256 in the TLS PRF (4).
  */
 typedef uint16_t br_suite_translated[2];
 
@@ -3249,7 +3217,6 @@ typedef uint16_t br_suite_translated[2];
  * Constants are already documented in the br_suite_translated type.
  */
 
-#define BR_SSLKEYX_RSA           0
 #define BR_SSLKEYX_ECDHE_RSA     1
 #define BR_SSLKEYX_ECDHE_ECDSA   2
 #define BR_SSLKEYX_ECDH_RSA      3
@@ -3289,8 +3256,8 @@ typedef struct {
 	/**
 	 * \brief Hash function or algorithm for signing the ServerKeyExchange.
 	 *
-	 * This parameter is ignored for `TLS_RSA_*` and `TLS_ECDH_*`
-	 * cipher suites; it is used only for `TLS_ECDHE_*` suites, in
+	 * This parameter is ignored for `TLS_ECDH_*` cipher
+	 * suites; it is used only for `TLS_ECDHE_*` suites, in
 	 * which the server _signs_ the ephemeral EC Diffie-Hellman
 	 * parameters sent to the client.
 	 *
@@ -3393,32 +3360,10 @@ struct br_ssl_server_policy_class_ {
 	 * \brief Perform key exchange (server part).
 	 *
 	 * This callback is invoked to perform the server-side cryptographic
-	 * operation for a key exchange that is not ECDHE. This callback
-	 * uses the private key.
+	 * operation for a key exchange that is not ECDHE, i.e. static
+	 * ECDH. This callback uses the private key.
 	 *
-	 * **For RSA key exchange**, the provided `data` (of length `*len`
-	 * bytes) shall be decrypted with the server's private key, and
-	 * the 48-byte premaster secret copied back to the first 48 bytes
-	 * of `data`.
-	 *
-	 *   - The caller makes sure that `*len` is at least 59 bytes.
-	 *
-	 *   - This callback MUST check that the provided length matches
-	 *     that of the key modulus; it shall report an error otherwise.
-	 *
-	 *   - If the length matches that of the RSA key modulus, then
-	 *     processing MUST be constant-time, even if decryption fails,
-	 *     or the padding is incorrect, or the plaintext message length
-	 *     is not exactly 48 bytes.
-	 *
-	 *   - This callback needs not check the two first bytes of the
-	 *     obtained pre-master secret (the caller will do that).
-	 *
-	 *   - If an error is reported (0), then what the callback put
-	 *     in the first 48 bytes of `data` is unimportant (the caller
-	 *     will use random bytes instead).
-	 *
-	 * **For ECDH key exchange**, the provided `data` (of length `*len`
+	 * The provided `data` (of length `*len`
 	 * bytes) is the elliptic curve point from the client. The
 	 * callback shall multiply it with its private key, and store
 	 * the resulting X coordinate in `data`, starting at offset 0,
@@ -3751,7 +3696,6 @@ struct br_ssl_server_context_ {
  * Naming scheme for "minimal" profiles: min123
  *
  * -- character 1: key exchange
- *      r = RSA
  *      e = ECDHE_RSA
  *      f = ECDHE_ECDSA
  *      u = ECDH_RSA
@@ -3804,28 +3748,11 @@ void br_ssl_server_init_full_ec(br_ssl_server_context *cc,
 	unsigned cert_issuer_key_type, const br_ec_private_key *sk);
 
 /**
- * \brief SSL server profile: minr2g.
- *
- * This profile uses only TLS_RSA_WITH_AES_128_GCM_SHA256. Server key is
- * RSA, and RSA key exchange is used (not forward secure, but uses little
- * CPU in the client).
- *
- * \param cc          server context to initialise.
- * \param chain       server certificate chain.
- * \param chain_len   certificate chain length (number of certificate).
- * \param sk          RSA private key.
- */
-void br_ssl_server_init_minr2g(br_ssl_server_context *cc,
-	const br_x509_certificate *chain, size_t chain_len,
-	const br_rsa_private_key *sk);
-
-/**
  * \brief SSL server profile: mine2g.
  *
  * This profile uses only TLS_ECDHE_RSA_WITH_AES_128_GCM_SHA256. Server key
  * is RSA, and ECDHE key exchange is used. This suite provides forward
- * security, with a higher CPU expense on the client, and a somewhat
- * larger code footprint (compared to "minr2g").
+ * security.
  *
  * \param cc          server context to initialise.
  * \param chain       server certificate chain.
@@ -4037,17 +3964,17 @@ br_ssl_server_set_policy(br_ssl_server_context *cc,
  *
  * This function uses a policy context included in the server context.
  * It configures use of a single server certificate chain with a RSA
- * private key. The `allowed_usages` is a combination of usages, namely
- * `BR_KEYTYPE_KEYX` and/or `BR_KEYTYPE_SIGN`; this enables or disables
- * the corresponding cipher suites (i.e. `TLS_RSA_*` use the RSA key for
- * key exchange, while `TLS_ECDHE_RSA_*` use the RSA key for signatures).
+ * private key. The `allowed_usages` must include `BR_KEYTYPE_SIGN`: the
+ * supported cipher suites (`TLS_ECDHE_RSA_*`) use the RSA key for
+ * signatures only. `BR_KEYTYPE_KEYX` has no effect, and `irsacore` is
+ * not used (it can be 0): there is no RSA key exchange.
  *
  * \param cc               server context.
  * \param chain            server certificate chain to send to the client.
  * \param chain_len        chain length (number of certificates).
  * \param sk               server private key (RSA).
  * \param allowed_usages   allowed private key usages.
- * \param irsacore         RSA core implementation.
+ * \param irsacore         RSA core implementation (not used).
  * \param irsasign         RSA signature implementation (PKCS#1 v1.5).
  */
 void br_ssl_server_set_single_rsa(br_ssl_server_context *cc,

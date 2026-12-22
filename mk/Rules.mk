@@ -196,14 +196,12 @@ OBJ = $(OBJSETTINGS) \
  $(OBJDIR)$Prsa_pkcs1_sig_unpad$O \
  $(OBJDIR)$Prsa_pss_sig_pad$O \
  $(OBJDIR)$Prsa_pss_sig_unpad$O \
- $(OBJDIR)$Prsa_ssl_decrypt$O \
  $(OBJDIR)$Pprf$O \
  $(OBJDIR)$Pprf_sha256$O \
  $(OBJDIR)$Pprf_sha384$O \
  $(OBJDIR)$Pssl_ccert_single_ec$O \
  $(OBJDIR)$Pssl_ccert_single_rsa$O \
  $(OBJDIR)$Pssl_client$O \
- $(OBJDIR)$Pssl_client_default_rsapub$O \
  $(OBJDIR)$Pssl_client_full$O \
  $(OBJDIR)$Pssl_engine$O \
  $(OBJDIR)$Pssl_engine_default_aescbc$O \
@@ -235,7 +233,6 @@ OBJ = $(OBJSETTINGS) \
  $(OBJDIR)$Pssl_server_mine2g$O \
  $(OBJDIR)$Pssl_server_minf2c$O \
  $(OBJDIR)$Pssl_server_minf2g$O \
- $(OBJDIR)$Pssl_server_minr2g$O \
  $(OBJDIR)$Pssl_server_minu2g$O \
  $(OBJDIR)$Pssl_server_minv2g$O \
  $(OBJDIR)$Ptls13_kdf$O \
@@ -961,9 +958,6 @@ $(OBJDIR)$Prsa_pss_sig_pad$O: src$Prsa$Prsa_pss_sig_pad.c $(HEADERSPRIV) $(OBJSE
 $(OBJDIR)$Prsa_pss_sig_unpad$O: src$Prsa$Prsa_pss_sig_unpad.c $(HEADERSPRIV) $(OBJSETTINGS)
 	$(CC) $(CFLAGS) $(INCFLAGS) $(CCOUT)$(OBJDIR)$Prsa_pss_sig_unpad$O src$Prsa$Prsa_pss_sig_unpad.c
 
-$(OBJDIR)$Prsa_ssl_decrypt$O: src$Prsa$Prsa_ssl_decrypt.c $(HEADERSPRIV) $(OBJSETTINGS)
-	$(CC) $(CFLAGS) $(INCFLAGS) $(CCOUT)$(OBJDIR)$Prsa_ssl_decrypt$O src$Prsa$Prsa_ssl_decrypt.c
-
 $(OBJDIR)$Pprf$O: src$Pssl$Pprf.c $(HEADERSPRIV) $(OBJSETTINGS)
 	$(CC) $(CFLAGS) $(INCFLAGS) $(CCOUT)$(OBJDIR)$Pprf$O src$Pssl$Pprf.c
 
@@ -981,9 +975,6 @@ $(OBJDIR)$Pssl_ccert_single_rsa$O: src$Pssl$Pssl_ccert_single_rsa.c $(HEADERSPRI
 
 $(OBJDIR)$Pssl_client$O: src$Pssl$Pssl_client.c $(HEADERSPRIV) $(OBJSETTINGS)
 	$(CC) $(CFLAGS) $(INCFLAGS) $(CCOUT)$(OBJDIR)$Pssl_client$O src$Pssl$Pssl_client.c
-
-$(OBJDIR)$Pssl_client_default_rsapub$O: src$Pssl$Pssl_client_default_rsapub.c $(HEADERSPRIV) $(OBJSETTINGS)
-	$(CC) $(CFLAGS) $(INCFLAGS) $(CCOUT)$(OBJDIR)$Pssl_client_default_rsapub$O src$Pssl$Pssl_client_default_rsapub.c
 
 $(OBJDIR)$Pssl_client_full$O: src$Pssl$Pssl_client_full.c $(HEADERSPRIV) $(OBJSETTINGS)
 	$(CC) $(CFLAGS) $(INCFLAGS) $(CCOUT)$(OBJDIR)$Pssl_client_full$O src$Pssl$Pssl_client_full.c
@@ -1077,9 +1068,6 @@ $(OBJDIR)$Pssl_server_minf2c$O: src$Pssl$Pssl_server_minf2c.c $(HEADERSPRIV) $(O
 
 $(OBJDIR)$Pssl_server_minf2g$O: src$Pssl$Pssl_server_minf2g.c $(HEADERSPRIV) $(OBJSETTINGS)
 	$(CC) $(CFLAGS) $(INCFLAGS) $(CCOUT)$(OBJDIR)$Pssl_server_minf2g$O src$Pssl$Pssl_server_minf2g.c
-
-$(OBJDIR)$Pssl_server_minr2g$O: src$Pssl$Pssl_server_minr2g.c $(HEADERSPRIV) $(OBJSETTINGS)
-	$(CC) $(CFLAGS) $(INCFLAGS) $(CCOUT)$(OBJDIR)$Pssl_server_minr2g$O src$Pssl$Pssl_server_minr2g.c
 
 $(OBJDIR)$Pssl_server_minu2g$O: src$Pssl$Pssl_server_minu2g.c $(HEADERSPRIV) $(OBJSETTINGS)
 	$(CC) $(CFLAGS) $(INCFLAGS) $(CCOUT)$(OBJDIR)$Pssl_server_minu2g$O src$Pssl$Pssl_server_minu2g.c

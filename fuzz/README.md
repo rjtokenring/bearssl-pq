@@ -11,7 +11,7 @@ built with AddressSanitizer and UndefinedBehaviorSanitizer.
 | `fuzz_record` | records to the CBC+HMAC, GCM, ChaCha20-Poly1305 and CCM decryptors (several AES/MAC implementations), from heap buffers of exactly the record length | sanitizers; returned pointer/length inside the record; encrypt/decrypt round trip; a flipped bit must fail |
 | `fuzz_pubkey` | EC points and scalars, ECDSA and RSA (PKCS#1 v1.5, PSS) signatures with arbitrary keys | sanitizers; all EC implementations (and i15/i31/i62 for RSA) must agree |
 | `fuzz_client` | "server" bytes to a TLS client (full profile) after its ClientHello | sanitizers |
-| `fuzz_server` | "client" bytes to a TLS server (full RSA profile, session cache, ALPN) | sanitizers |
+| `fuzz_server` | "client" bytes to a TLS server (full RSA profile, session cache, ALPN; no CCM suite, which needs an EC key) | sanitizers |
 | `fuzz_client13` | "server" bytes to the TLS 1.3 client (X25519MLKEM768 and EC groups, EC client certificate) after its ClientHello, with null record protection | sanitizers |
 
 The TLS harnesses use a fixed RNG seed and a fixed date, so their behaviour

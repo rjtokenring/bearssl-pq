@@ -382,12 +382,6 @@ sp_choose(const br_ssl_server_policy_class **pctx,
 
 		tt = st[u][1];
 		switch (tt >> 12) {
-		case BR_SSLKEYX_RSA:
-			if (pc->sk->key_type == BR_KEYTYPE_RSA) {
-				choices->cipher_suite = st[u][0];
-				goto choose_ok;
-			}
-			break;
 		case BR_SSLKEYX_ECDHE_RSA:
 			if (pc->sk->key_type == BR_KEYTYPE_RSA) {
 				unsigned id;
@@ -460,10 +454,6 @@ sp_do_keyx(const br_ssl_server_policy_class **pctx,
 	switch (pc->sk->key_type) {
 		const br_ec_impl *iec;
 
-	case BR_KEYTYPE_RSA:
-		return br_rsa_ssl_decrypt(
-			br_rsa_private_get_default(),
-			&pc->sk->key.rsa, data, *len);
 	case BR_KEYTYPE_EC:
 		iec = br_ec_get_default();
 		r = iec->mul(data, *len, pc->sk->key.ec.x,
@@ -473,8 +463,8 @@ sp_do_keyx(const br_ssl_server_policy_class **pctx,
 		*len = xlen;
 		return r;
 	default:
-		fprintf(stderr, "ERROR: unknown private key type (%d)\n",
-			(int)pc->sk->key_type);
+		fprintf(stderr, "ERROR: no key exchange with private key"
+			" type %d\n", (int)pc->sk->key_type);
 		return 0;
 	}
 }

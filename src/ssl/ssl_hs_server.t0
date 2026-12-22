@@ -37,50 +37,6 @@ preamble {
 #define CTX  ((br_ssl_server_context *)ENG)
 
 /*
- * Decrypt the pre-master secret (RSA key exchange).
- */
-static void
-do_rsa_decrypt(br_ssl_server_context *ctx, int prf_id,
-	unsigned char *epms, size_t len)
-{
-	uint32_t x;
-	unsigned char rpms[48];
-
-	/*
-	 * Decrypt the PMS.
-	 */
-	x = (*ctx->policy_vtable)->do_keyx(ctx->policy_vtable, epms, &len);
-
-	/*
-	 * Set the first two bytes to the maximum supported client
-	 * protocol version. These bytes are used for version rollback
-	 * detection; forceing the two bytes will make the master secret
-	 * wrong if the bytes are not correct. This process is
-	 * recommended by RFC 5246 (section 7.4.7.1).
-	 */
-	br_enc16be(epms, ctx->client_max_version);
-
-	/*
-	 * Make a random PMS and copy it above the decrypted value if the
-	 * decryption failed. Note that we use a constant-time conditional
-	 * copy.
-	 */
-	br_hmac_drbg_generate(&ctx->eng.rng, rpms, sizeof rpms);
-	br_ccopy(x ^ 1, epms, rpms, sizeof rpms);
-
-	/*
-	 * Compute master secret.
-	 */
-	br_ssl_engine_compute_master(&ctx->eng, prf_id, epms, 48);
-
-	/*
-	 * Clear the pre-master secret from RAM: it is normally a buffer
-	 * in the context, hence potentially long-lived.
-	 */
-	memset(epms, 0, len);
-}
-
-/*
  * Common part for ECDH and ECDHE.
  */
 static void
@@ -1203,14 +1159,6 @@ cc: copy-dn-chunk ( -- len ) {
 : write-ServerHelloDone ( -- )
 	14 write8 0 write24 ;
 
-\ Perform RSA decryption of the client-sent pre-master secret. The value
-\ is in the pad, and its length is provided as parameter.
-cc: do-rsa-decrypt ( len prf_id -- ) {
-	int prf_id = T0_POPi();
-	size_t len = T0_POP();
-	do_rsa_decrypt(CTX, prf_id, ENG->pad, len);
-}
-
 \ Perform ECDH (not ECDHE). The point from the client is in the pad, and
 \ its length is provided as parameter.
 cc: do-ecdh ( len prf_id -- ) {
@@ -1238,23 +1186,11 @@ cc: do-static-ecdh ( prf_id -- ) {
 
 \ Read the Client Key Exchange contents (non-empty case).
 : read-ClientKeyExchange-contents ( lim -- )
-	\ What we should get depends on the cipher suite.
-	addr-cipher_suite get16 use-rsa-keyx? if
-		\ RSA key exchange: we expect a RSA-encrypted value.
-		read16
-		dup 512 > if ERR_LIMIT_EXCEEDED fail then
-		dup { enc-rsa-len }
-		addr-pad swap read-blob
-		enc-rsa-len addr-cipher_suite get16 prf-id do-rsa-decrypt
-	then
-	addr-cipher_suite get16 dup use-ecdhe? swap use-ecdh? { ecdhe ecdh }
-	ecdh ecdhe or if
-		\ ECDH or ECDHE key exchange: we expect an EC point.
-		read8 dup { ec-point-len }
-		addr-pad swap read-blob
-		ec-point-len addr-cipher_suite get16 prf-id
-		ecdhe if do-ecdhe-part2 else do-ecdh then
-	then
+	\ ECDH or ECDHE key exchange: we expect an EC point.
+	read8 dup { ec-point-len }
+	addr-pad swap read-blob
+	ec-point-len addr-cipher_suite get16 dup prf-id
+	swap use-ecdhe? if do-ecdhe-part2 else do-ecdh then
 	close-elt ;
 
 \ Read the Client Key Exchange (normal case).

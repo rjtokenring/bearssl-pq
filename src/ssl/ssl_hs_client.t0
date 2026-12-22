@@ -37,88 +37,6 @@ preamble {
 #define CTX  ((br_ssl_client_context *)ENG)
 
 /*
- * Generate the pre-master secret for RSA key exchange, and encrypt it
- * with the server's public key. Returned value is either the encrypted
- * data length (in bytes), or -x on error, with 'x' being an error code.
- *
- * This code assumes that the public key has been already verified (it
- * was properly obtained by the X.509 engine, and it has the right type,
- * i.e. it is of type RSA and suitable for encryption).
- */
-static int
-make_pms_rsa(br_ssl_client_context *ctx, int prf_id)
-{
-	const br_x509_class **xc;
-	const br_x509_pkey *pk;
-	const unsigned char *n;
-	unsigned char *pms;
-	size_t nlen, u;
-
-	xc = ctx->eng.x509ctx;
-	pk = (*xc)->get_pkey(xc, NULL);
-
-	/*
-	 * Compute actual RSA key length, in case there are leading zeros.
-	 */
-	n = pk->key.rsa.n;
-	nlen = pk->key.rsa.nlen;
-	while (nlen > 0 && *n == 0) {
-		n ++;
-		nlen --;
-	}
-
-	/*
-	 * We need at least 59 bytes (48 bytes for pre-master secret, and
-	 * 11 bytes for the PKCS#1 type 2 padding). Note that the X.509
-	 * minimal engine normally blocks RSA keys shorter than 128 bytes,
-	 * so this is mostly for public keys provided explicitly by the
-	 * caller.
-	 */
-	if (nlen < 59) {
-		return -BR_ERR_X509_WEAK_PUBLIC_KEY;
-	}
-	if (nlen > sizeof ctx->eng.pad) {
-		return -BR_ERR_LIMIT_EXCEEDED;
-	}
-
-	/*
-	 * Make PMS.
-	 */
-	/*
-	 * The PMS starts with the version sent in the ClientHello
-	 * (RFC 5246, 7.4.7.1), which is at most TLS 1.2 even when
-	 * TLS 1.3 is enabled.
-	 */
-	pms = ctx->eng.pad + nlen - 48;
-	br_enc16be(pms, ctx->eng.version_max > BR_TLS12
-		? BR_TLS12 : ctx->eng.version_max);
-	br_hmac_drbg_generate(&ctx->eng.rng, pms + 2, 46);
-	br_ssl_engine_compute_master(&ctx->eng, prf_id, pms, 48);
-
-	/*
-	 * Apply PKCS#1 type 2 padding.
-	 */
-	ctx->eng.pad[0] = 0x00;
-	ctx->eng.pad[1] = 0x02;
-	ctx->eng.pad[nlen - 49] = 0x00;
-	br_hmac_drbg_generate(&ctx->eng.rng, ctx->eng.pad + 2, nlen - 51);
-	for (u = 2; u < nlen - 49; u ++) {
-		while (ctx->eng.pad[u] == 0) {
-			br_hmac_drbg_generate(&ctx->eng.rng,
-				&ctx->eng.pad[u], 1);
-		}
-	}
-
-	/*
-	 * Compute RSA encryption.
-	 */
-	if (!ctx->irsapub(ctx->eng.pad, nlen, &pk->key.rsa)) {
-		return -BR_ERR_LIMIT_EXCEEDED;
-	}
-	return (int)nlen;
-}
-
-/*
  * TLS 1.3, X25519MLKEM768: clear the decapsulation key if the buffer
  * holds one (key share sent), and forget the key share and the server
  * choice (the supported_groups bit is kept). The buffer is not written
@@ -1957,18 +1875,6 @@ cc: get-client-chain ( auth_types -- ) {
 \ : write-empty-Certificate ( -- )
 \ 	11 write8 3 write24 0 write24 ;
 
-cc: do-rsa-encrypt ( prf_id -- nlen ) {
-	int x;
-
-	x = make_pms_rsa(CTX, T0_POP());
-	if (x < 0) {
-		br_ssl_engine_fail(ENG, -x);
-		T0_CO();
-	} else {
-		T0_PUSH(x);
-	}
-}
-
 cc: do-ecdh ( echde prf_id -- ulen ) {
 	unsigned prf_id = T0_POP();
 	unsigned ecdhe = T0_POP();
@@ -2007,17 +1913,10 @@ cc: do-client-sign ( -- sig_len ) {
 : write-ClientKeyExchange ( -- )
 	16 write8
 	addr-cipher_suite get16
-	dup use-rsa-keyx? if
-		prf-id do-rsa-encrypt
-		dup 2+ write24
-		dup write16
-		addr-pad swap write-blob
-	else
-		dup use-ecdhe? swap prf-id do-ecdh
-		dup 1+ write24
-		dup write8
-		addr-pad swap write-blob
-	then ;
+	dup use-ecdhe? swap prf-id do-ecdh
+	dup 1+ write24
+	dup write8
+	addr-pad swap write-blob ;
 
 \ Write CertificateVerify. This is invoked only if a client certificate
 \ was requested and sent, and the authentication is not full static ECDH.

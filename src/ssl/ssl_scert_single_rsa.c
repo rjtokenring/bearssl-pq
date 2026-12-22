@@ -46,12 +46,6 @@ sr_choose(const br_ssl_server_policy_class **pctx,
 
 		tt = st[u][1];
 		switch (tt >> 12) {
-		case BR_SSLKEYX_RSA:
-			if ((pc->allowed_usages & BR_KEYTYPE_KEYX) != 0) {
-				choices->cipher_suite = st[u][0];
-				return 1;
-			}
-			break;
 		case BR_SSLKEYX_ECDHE_RSA:
 			if ((pc->allowed_usages & BR_KEYTYPE_SIGN) != 0 && fh) {
 				choices->cipher_suite = st[u][0];
@@ -64,14 +58,17 @@ sr_choose(const br_ssl_server_policy_class **pctx,
 	return 0;
 }
 
+/*
+ * No supported cipher suite uses a RSA key for key exchange.
+ */
 static uint32_t
 sr_do_keyx(const br_ssl_server_policy_class **pctx,
 	unsigned char *data, size_t *len)
 {
-	br_ssl_server_policy_rsa_context *pc;
-
-	pc = (br_ssl_server_policy_rsa_context *)pctx;
-	return br_rsa_ssl_decrypt(pc->irsacore, pc->sk, data, *len);
+	(void)pctx;
+	(void)data;
+	(void)len;
+	return 0;
 }
 
 /*

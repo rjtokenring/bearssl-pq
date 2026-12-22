@@ -78,13 +78,7 @@ example_client_profile(br_ssl_client_context *cc
 		BR_TLS_ECDH_ECDSA_WITH_AES_128_CBC_SHA,
 		BR_TLS_ECDH_RSA_WITH_AES_128_CBC_SHA,
 		BR_TLS_ECDH_ECDSA_WITH_AES_256_CBC_SHA,
-		BR_TLS_ECDH_RSA_WITH_AES_256_CBC_SHA,
-		BR_TLS_RSA_WITH_AES_128_GCM_SHA256,
-		BR_TLS_RSA_WITH_AES_256_GCM_SHA384,
-		BR_TLS_RSA_WITH_AES_128_CBC_SHA256,
-		BR_TLS_RSA_WITH_AES_256_CBC_SHA256,
-		BR_TLS_RSA_WITH_AES_128_CBC_SHA,
-		BR_TLS_RSA_WITH_AES_256_CBC_SHA
+		BR_TLS_ECDH_RSA_WITH_AES_256_CBC_SHA
 	};
 
 	/*
@@ -108,7 +102,7 @@ example_client_profile(br_ssl_client_context *cc
 	 *  -- cipher suites with a name ending in "SHA384" need "prf_sha384";
 	 *  -- all others need "prf_sha256".
 	 *
-	 * Note that a cipher suite like TLS_RSA_WITH_AES_128_CBC_SHA will
+	 * Note that a cipher suite like TLS_ECDHE_RSA_WITH_AES_128_CBC_SHA will
 	 * use SHA-1 for the per-record MAC (that's what the final "SHA"
 	 * means), but still SHA-256 for the PRF when selected along with
 	 * the TLS-1.2 protocol version.
@@ -156,9 +150,6 @@ example_client_profile(br_ssl_client_context *cc
 
 	/*
 	 * Public-key algorithm implementations.
-	 *
-	 * -- RSA public core ("rsapub") is needed for "RSA" key exchange
-	 *    (cipher suites whose name starts with TLS_RSA).
 	 *
 	 * -- RSA signature verification ("rsavrfy") is needed for
 	 *    "ECDHE_RSA" cipher suites (not ECDH_RSA).
@@ -216,11 +207,9 @@ example_client_profile(br_ssl_client_context *cc
 	 * implementations directly will result in smaller code, but
 	 * support for fewer curves and possibly lower performance.
 	 */
-	br_ssl_client_set_default_rsapub(cc);
 	br_ssl_engine_set_default_rsavrfy(&cc->eng);
 	br_ssl_engine_set_default_ecdsa(&cc->eng);
 	/* Alternate: set implementations explicitly.
-	br_ssl_client_set_rsapub(cc, &br_rsa_i31_public);
 	br_ssl_client_set_rsavrfy(cc, &br_rsa_i31_pkcs1_vrfy);
 	br_ssl_engine_set_ec(&cc->eng, &br_ec_all_m31);
 	br_ssl_engine_set_ecdsa(&cc->eng, &br_ecdsa_i31_vrfy_asn1);
@@ -435,13 +424,7 @@ example_server_profile(br_ssl_server_context *cc,
 		BR_TLS_ECDHE_RSA_WITH_AES_128_CBC_SHA256,
 		BR_TLS_ECDHE_RSA_WITH_AES_256_CBC_SHA384,
 		BR_TLS_ECDHE_RSA_WITH_AES_128_CBC_SHA,
-		BR_TLS_ECDHE_RSA_WITH_AES_256_CBC_SHA,
-		BR_TLS_RSA_WITH_AES_128_GCM_SHA256,
-		BR_TLS_RSA_WITH_AES_256_GCM_SHA384,
-		BR_TLS_RSA_WITH_AES_128_CBC_SHA256,
-		BR_TLS_RSA_WITH_AES_256_CBC_SHA256,
-		BR_TLS_RSA_WITH_AES_128_CBC_SHA,
-		BR_TLS_RSA_WITH_AES_256_CBC_SHA
+		BR_TLS_ECDHE_RSA_WITH_AES_256_CBC_SHA
 	};
 
 	br_ssl_server_zero(cc);
@@ -476,16 +459,12 @@ example_server_profile(br_ssl_server_context *cc,
 
 	/*
 	 * Set the "server policy": handler for the certificate chain
-	 * and private key operations. Here, we indicate that the RSA
-	 * private key is fit for both signing and decrypting, and we
-	 * provide the two relevant implementations.
-
-	 * BR_KEYTYPE_KEYX allows TLS_RSA_*, BR_KEYTYPE_SIGN allows
-	 * TLS_ECDHE_RSA_*.
+	 * and private key operations. The RSA private key is used only
+	 * for signing (BR_KEYTYPE_SIGN allows TLS_ECDHE_RSA_*), hence no
+	 * RSA core implementation.
 	 */
 	br_ssl_server_set_single_rsa(cc, chain, chain_len, sk,
-		BR_KEYTYPE_KEYX | BR_KEYTYPE_SIGN,
-		br_rsa_i31_private, br_rsa_i31_pkcs1_sign);
+		BR_KEYTYPE_SIGN, 0, br_rsa_i31_pkcs1_sign);
 	/*
 	 * If the server used an EC private key, this call would look
 	 * like this:

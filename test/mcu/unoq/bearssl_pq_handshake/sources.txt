@@ -59,7 +59,6 @@ rand/hmac_drbg.c
 rand/sysrng.c
 rsa/rsa_default_pkcs1_vrfy.c
 rsa/rsa_default_pss_vrfy.c
-rsa/rsa_default_pub.c
 rsa/rsa_i31_pkcs1_vrfy.c
 rsa/rsa_i31_pss_vrfy.c
 rsa/rsa_i31_pub.c
@@ -70,7 +69,6 @@ ssl/prf_sha256.c
 ssl/prf_sha384.c
 ssl/ssl_ccert_single_ec.c
 ssl/ssl_client.c
-ssl/ssl_client_default_rsapub.c
 ssl/ssl_client_full.c
 ssl/ssl_engine.c
 ssl/ssl_engine_default_aescbc.c

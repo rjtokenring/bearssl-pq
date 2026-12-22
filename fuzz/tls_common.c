@@ -37,20 +37,20 @@ fixed_rng(br_ssl_engine_context *eng, const char *seed)
 static const char *
 client_config(fz_client *c, int flavor)
 {
-	static const uint16_t s_rsa_gcm[] = {
-		BR_TLS_RSA_WITH_AES_128_GCM_SHA256
+	static const uint16_t s_gcm128[] = {
+		BR_TLS_ECDHE_RSA_WITH_AES_128_GCM_SHA256
 	};
 	static const uint16_t s_ecdhe_cbc384[] = {
 		BR_TLS_ECDHE_RSA_WITH_AES_256_CBC_SHA384
 	};
-	static const uint16_t s_rsa_cbc[] = {
-		BR_TLS_RSA_WITH_AES_128_CBC_SHA
+	static const uint16_t s_ecdhe_cbc[] = {
+		BR_TLS_ECDHE_RSA_WITH_AES_128_CBC_SHA
 	};
 	static const uint16_t s_chapol[] = {
 		BR_TLS_ECDHE_RSA_WITH_CHACHA20_POLY1305_SHA256
 	};
-	static const uint16_t s_ccm[] = {
-		BR_TLS_RSA_WITH_AES_128_CCM
+	static const uint16_t s_gcm256[] = {
+		BR_TLS_ECDHE_RSA_WITH_AES_256_GCM_SHA384
 	};
 	static const uint16_t s_ecdhe_cbc256[] = {
 		BR_TLS_ECDHE_RSA_WITH_AES_128_CBC_SHA256
@@ -70,19 +70,19 @@ client_config(fz_client *c, int flavor)
 
 	switch (flavor) {
 	case 1:
-		br_ssl_engine_set_suites(eng, s_rsa_gcm, 1);
+		br_ssl_engine_set_suites(eng, s_gcm128, 1);
 		break;
 	case 2:
 		br_ssl_engine_set_suites(eng, s_ecdhe_cbc384, 1);
 		break;
 	case 3:
-		br_ssl_engine_set_suites(eng, s_rsa_cbc, 1);
+		br_ssl_engine_set_suites(eng, s_ecdhe_cbc, 1);
 		break;
 	case 4:
 		br_ssl_engine_set_suites(eng, s_chapol, 1);
 		break;
 	case 5:
-		br_ssl_engine_set_suites(eng, s_ccm, 1);
+		br_ssl_engine_set_suites(eng, s_gcm256, 1);
 		break;
 	case 6:
 		br_ssl_engine_set_suites(eng, s_ecdhe_cbc256, 1);
@@ -132,8 +132,8 @@ fz_server_setup(fz_server *s, int flavor)
 	static const uint16_t s_chapol[] = {
 		BR_TLS_ECDHE_RSA_WITH_CHACHA20_POLY1305_SHA256
 	};
-	static const uint16_t s_rsa_cbc[] = {
-		BR_TLS_RSA_WITH_AES_128_CBC_SHA
+	static const uint16_t s_ecdhe_cbc256sha[] = {
+		BR_TLS_ECDHE_RSA_WITH_AES_256_CBC_SHA
 	};
 	static const uint16_t s_ecdhe_cbc[] = {
 		BR_TLS_ECDHE_RSA_WITH_AES_128_CBC_SHA
@@ -174,7 +174,7 @@ fz_server_setup(fz_server *s, int flavor)
 		br_ssl_engine_set_suites(eng, s_chapol, 1);
 		break;
 	case 2:
-		br_ssl_engine_set_suites(eng, s_rsa_cbc, 1);
+		br_ssl_engine_set_suites(eng, s_ecdhe_cbc256sha, 1);
 		break;
 	case 3:
 		br_ssl_engine_set_suites(eng, s_ecdhe_cbc, 1);

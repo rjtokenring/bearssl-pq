@@ -54,8 +54,8 @@
  *      suite).
  *
  *   SERVER_PROFILE_MIN_NOFS
- *      Select a "minimal" profile without forward security (RSA or ECDH
- *      cipher suite, but not ECDHE).
+ *      Select a "minimal" profile without forward security (ECDH
+ *      cipher suite, not ECDHE). It needs an EC server key.
  *
  *   SERVER_CHACHA20
  *      If SERVER_PROFILE_MIN_FS is selected, then this macro selects
@@ -332,7 +332,7 @@ main(int argc, char *argv[])
 		 * Depending on the defined macros, we may select one of
 		 * the "minimal" profiles. Key exchange algorithm depends
 		 * on the key type:
-		 *   RSA key: RSA or ECDHE_RSA
+		 *   RSA key: ECDHE_RSA
 		 *   EC key, cert signed with ECDSA: ECDH_ECDSA or ECDHE_ECDSA
 		 *   EC key, cert signed with RSA: ECDH_RSA or ECDHE_ECDSA
 		 */
@@ -344,7 +344,7 @@ main(int argc, char *argv[])
 		br_ssl_server_init_mine2g(&sc, CHAIN, CHAIN_LEN, &SKEY);
 #endif
 #elif SERVER_PROFILE_MIN_NOFS
-		br_ssl_server_init_minr2g(&sc, CHAIN, CHAIN_LEN, &SKEY);
+#error SERVER_PROFILE_MIN_NOFS needs an EC server key.
 #else
 		br_ssl_server_init_full_rsa(&sc, CHAIN, CHAIN_LEN, &SKEY);
 #endif

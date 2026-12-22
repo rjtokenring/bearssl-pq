@@ -722,9 +722,6 @@ do_twrch(int argc, char *argv[])
 		if ((req & REQ_CHAPOL) != 0) {
 			br_ssl_engine_set_default_chapol(&cc.eng);
 		}
-		if (is_client && (req & REQ_RSAKEYX) != 0) {
-			br_ssl_client_set_default_rsapub(&cc.cnt);
-		}
 		if (is_client && (req & REQ_ECDHE_RSA) != 0) {
 			br_ssl_engine_set_default_rsavrfy(&cc.eng);
 		}
@@ -782,8 +779,7 @@ do_twrch(int argc, char *argv[])
 		case BR_KEYTYPE_RSA:
 			br_ssl_server_set_single_rsa(&cc.srv,
 				chain, chain_len, &sk->key.rsa,
-				BR_KEYTYPE_KEYX | BR_KEYTYPE_SIGN,
-				br_rsa_private_get_default(),
+				BR_KEYTYPE_SIGN, 0,
 				br_rsa_pkcs1_sign_get_default());
 			break;
 		case BR_KEYTYPE_EC:

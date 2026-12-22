@@ -245,14 +245,12 @@ coresrc=" \
 	src/rsa/rsa_pkcs1_sig_unpad.c \
 	src/rsa/rsa_pss_sig_pad.c \
 	src/rsa/rsa_pss_sig_unpad.c \
-	src/rsa/rsa_ssl_decrypt.c \
 	src/ssl/prf.c \
 	src/ssl/prf_sha256.c \
 	src/ssl/prf_sha384.c \
 	src/ssl/ssl_ccert_single_ec.c \
 	src/ssl/ssl_ccert_single_rsa.c \
 	src/ssl/ssl_client.c \
-	src/ssl/ssl_client_default_rsapub.c \
 	src/ssl/ssl_client_full.c \
 	src/ssl/ssl_engine.c \
 	src/ssl/ssl_engine_default_aescbc.c \
@@ -284,7 +282,6 @@ coresrc=" \
 	src/ssl/ssl_server_mine2g.c \
 	src/ssl/ssl_server_minf2c.c \
 	src/ssl/ssl_server_minf2g.c \
-	src/ssl/ssl_server_minr2g.c \
 	src/ssl/ssl_server_minu2g.c \
 	src/ssl/ssl_server_minv2g.c \
 	src/ssl/tls13_kdf.c \
