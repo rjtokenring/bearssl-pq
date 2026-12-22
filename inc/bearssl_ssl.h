@@ -386,8 +386,8 @@ extern const br_sslrec_out_class br_sslrec_out_clear_vtable;
  * This class type extends the decryption engine class with an
  * initialisation method that receives the parameters needed
  * for CBC processing: block cipher implementation, block cipher key,
- * HMAC parameters (hash function, key, MAC length), and IV. If the
- * IV is `NULL`, then a per-record IV will be used (TLS 1.1+).
+ * HMAC parameters (hash function, key, MAC length). Each record has an
+ * explicit IV.
  */
 typedef struct br_sslrec_in_cbc_class_ br_sslrec_in_cbc_class;
 struct br_sslrec_in_cbc_class_ {
@@ -409,14 +409,12 @@ struct br_sslrec_in_cbc_class_ {
 	 * \param mac_key       HMAC key.
 	 * \param mac_key_len   HMAC key length (in bytes).
 	 * \param mac_out_len   HMAC output length (in bytes).
-	 * \param iv            initial IV (or `NULL`).
 	 */
 	void (*init)(const br_sslrec_in_cbc_class **ctx,
 		const br_block_cbcdec_class *bc_impl,
 		const void *bc_key, size_t bc_key_len,
 		const br_hash_class *dig_impl,
-		const void *mac_key, size_t mac_key_len, size_t mac_out_len,
-		const void *iv);
+		const void *mac_key, size_t mac_key_len, size_t mac_out_len);
 };
 
 /**
@@ -425,8 +423,8 @@ struct br_sslrec_in_cbc_class_ {
  * This class type extends the encryption engine class with an
  * initialisation method that receives the parameters needed
  * for CBC processing: block cipher implementation, block cipher key,
- * HMAC parameters (hash function, key, MAC length), and IV. If the
- * IV is `NULL`, then a per-record IV will be used (TLS 1.1+).
+ * HMAC parameters (hash function, key, MAC length). Each record has an
+ * explicit IV.
  */
 typedef struct br_sslrec_out_cbc_class_ br_sslrec_out_cbc_class;
 struct br_sslrec_out_cbc_class_ {
@@ -448,14 +446,12 @@ struct br_sslrec_out_cbc_class_ {
 	 * \param mac_key       HMAC key.
 	 * \param mac_key_len   HMAC key length (in bytes).
 	 * \param mac_out_len   HMAC output length (in bytes).
-	 * \param iv            initial IV (or `NULL`).
 	 */
 	void (*init)(const br_sslrec_out_cbc_class **ctx,
 		const br_block_cbcenc_class *bc_impl,
 		const void *bc_key, size_t bc_key_len,
 		const br_hash_class *dig_impl,
-		const void *mac_key, size_t mac_key_len, size_t mac_out_len,
-		const void *iv);
+		const void *mac_key, size_t mac_key_len, size_t mac_out_len);
 };
 
 /**
@@ -478,7 +474,6 @@ typedef struct {
 	br_hmac_key_context mac;
 	size_t mac_len;
 	unsigned char iv[16];
-	int explicit_IV;
 #endif
 } br_sslrec_in_cbc_context;
 
@@ -507,7 +502,6 @@ typedef struct {
 	br_hmac_key_context mac;
 	size_t mac_len;
 	unsigned char iv[16];
-	int explicit_IV;
 #endif
 } br_sslrec_out_cbc_context;
 

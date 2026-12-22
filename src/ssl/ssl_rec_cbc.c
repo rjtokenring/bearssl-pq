@@ -29,21 +29,14 @@ in_cbc_init(br_sslrec_in_cbc_context *cc,
 	const br_block_cbcdec_class *bc_impl,
 	const void *bc_key, size_t bc_key_len,
 	const br_hash_class *dig_impl,
-	const void *mac_key, size_t mac_key_len, size_t mac_out_len,
-	const void *iv)
+	const void *mac_key, size_t mac_key_len, size_t mac_out_len)
 {
 	cc->vtable = &br_sslrec_in_cbc_vtable;
 	cc->seq = 0;
 	bc_impl->init(&cc->bc.vtable, bc_key, bc_key_len);
 	br_hmac_key_init(&cc->mac, dig_impl, mac_key, mac_key_len);
 	cc->mac_len = mac_out_len;
-	if (iv == NULL) {
-		memset(cc->iv, 0, sizeof cc->iv);
-		cc->explicit_IV = 1;
-	} else {
-		memcpy(cc->iv, iv, bc_impl->block_size);
-		cc->explicit_IV = 0;
-	}
+	memset(cc->iv, 0, sizeof cc->iv);
 }
 
 static int
@@ -53,7 +46,7 @@ cbc_check_length(const br_sslrec_in_cbc_context *cc, size_t rlen)
 	 * Plaintext size: at most 16384 bytes
 	 * Padding: at most 256 bytes
 	 * MAC: mac_len extra bytes
-	 * TLS 1.1+: each record has an explicit IV
+	 * Explicit IV: one block per record
 	 *
 	 * Minimum length includes at least one byte of padding, and the
 	 * MAC.
@@ -64,12 +57,8 @@ cbc_check_length(const br_sslrec_in_cbc_context *cc, size_t rlen)
 	size_t min_len, max_len;
 
 	blen = cc->bc.vtable->block_size;
-	min_len = (blen + cc->mac_len) & ~(blen - 1);
-	max_len = (16384 + 256 + cc->mac_len) & ~(blen - 1);
-	if (cc->explicit_IV) {
-		min_len += blen;
-		max_len += blen;
-	}
+	min_len = ((blen + cc->mac_len) & ~(blen - 1)) + blen;
+	max_len = ((16384 + 256 + cc->mac_len) & ~(blen - 1)) + blen;
 	return min_len <= rlen && rlen <= max_len && (rlen & (blen - 1)) == 0;
 }
 
@@ -115,17 +104,14 @@ cbc_decrypt(br_sslrec_in_cbc_context *cc,
 	blen = cc->bc.vtable->block_size;
 
 	/*
-	 * Decrypt data, and skip the explicit IV (if applicable). Note
-	 * that the total length is supposed to have been verified by
-	 * the caller. If there is an explicit IV, then we actually
-	 * "decrypt" it using the implicit IV (from previous record),
-	 * which is useless but harmless.
+	 * Decrypt data, and skip the explicit IV. Note that the total
+	 * length is supposed to have been verified by the caller. We
+	 * actually "decrypt" the explicit IV using the last block of
+	 * the previous record, which is useless but harmless.
 	 */
 	cc->bc.vtable->run(&cc->bc.vtable, cc->iv, data, len);
-	if (cc->explicit_IV) {
-		buf += blen;
-		len -= blen;
-	}
+	buf += blen;
+	len -= blen;
 
 	/*
 	 * Compute minimum and maximum length of plaintext + MAC. These
@@ -241,15 +227,12 @@ const br_sslrec_in_cbc_class br_sslrec_in_cbc_vtable = {
 	},
 	(void (*)(const br_sslrec_in_cbc_class **,
 		const br_block_cbcdec_class *, const void *, size_t,
-		const br_hash_class *, const void *, size_t, size_t,
-		const void *))
+		const br_hash_class *, const void *, size_t, size_t))
 		&in_cbc_init
 };
 
 /*
- * For CBC output:
- *
- * -- With TLS 1.1+, there is an explicit IV. Generation method uses
+ * For CBC output, each record has an explicit IV. Generation method uses
  * HMAC, computed over the current sequence number, and the current MAC
  * key. The resulting value is truncated to the size of a block, and
  * added at the head of the plaintext; it will get encrypted along with
@@ -258,10 +241,6 @@ const br_sslrec_in_cbc_class br_sslrec_in_cbc_vtable = {
  * a record is computed over the concatenation of the sequence number,
  * the record header and the plaintext, the HMAC-for-IV will not collide
  * with the normal HMAC.
- *
- * -- With TLS 1.0, for application data, we want to enforce a 1/n-1
- * split, as a countermeasure against chosen-plaintext attacks. We thus
- * need to leave some room in the buffer for that extra record.
  */
 
 static void
@@ -269,21 +248,14 @@ out_cbc_init(br_sslrec_out_cbc_context *cc,
 	const br_block_cbcenc_class *bc_impl,
 	const void *bc_key, size_t bc_key_len,
 	const br_hash_class *dig_impl,
-	const void *mac_key, size_t mac_key_len, size_t mac_out_len,
-	const void *iv)
+	const void *mac_key, size_t mac_key_len, size_t mac_out_len)
 {
 	cc->vtable = &br_sslrec_out_cbc_vtable;
 	cc->seq = 0;
 	bc_impl->init(&cc->bc.vtable, bc_key, bc_key_len);
 	br_hmac_key_init(&cc->mac, dig_impl, mac_key, mac_key_len);
 	cc->mac_len = mac_out_len;
-	if (iv == NULL) {
-		memset(cc->iv, 0, sizeof cc->iv);
-		cc->explicit_IV = 1;
-	} else {
-		memcpy(cc->iv, iv, bc_impl->block_size);
-		cc->explicit_IV = 0;
-	}
+	memset(cc->iv, 0, sizeof cc->iv);
 }
 
 static void
@@ -293,11 +265,7 @@ cbc_max_plaintext(const br_sslrec_out_cbc_context *cc,
 	size_t blen, len;
 
 	blen = cc->bc.vtable->block_size;
-	if (cc->explicit_IV) {
-		*start += blen;
-	} else {
-		*start += 4 + ((cc->mac_len + blen + 1) & ~(blen - 1));
-	}
+	*start += blen;
 	len = (*end - *start) & ~(blen - 1);
 	len -= 1 + cc->mac_len;
 	if (len > 16384) {
@@ -320,59 +288,18 @@ cbc_encrypt(br_sslrec_out_cbc_context *cc,
 	blen = cc->bc.vtable->block_size;
 
 	/*
-	 * If using TLS 1.0, with more than one byte of plaintext, and
-	 * the record is application data, then we need to compute
-	 * a "split". We do not perform the split on other record types
-	 * because it turned out that some existing, deployed
-	 * implementations of SSL/TLS do not tolerate the splitting of
-	 * some message types (in particular the Finished message).
-	 *
-	 * If using TLS 1.1+, then there is an explicit IV. We produce
-	 * that IV by adding an extra initial plaintext block, whose
+	 * The explicit IV is an extra initial plaintext block, whose
 	 * value is computed with HMAC over the record sequence number.
+	 * We use here the fact that all the HMAC variants we support
+	 * can produce at least 16 bytes, while all the block ciphers we
+	 * support have blocks of no more than 16 bytes. Thus, we can
+	 * always truncate the HMAC output down to the block size.
 	 */
-	if (cc->explicit_IV) {
-		/*
-		 * We use here the fact that all the HMAC variants we
-		 * support can produce at least 16 bytes, while all the
-		 * block ciphers we support have blocks of no more than
-		 * 16 bytes. Thus, we can always truncate the HMAC output
-		 * down to the block size.
-		 */
-		br_enc64be(tmp, cc->seq);
-		br_hmac_init(&hc, &cc->mac, blen);
-		br_hmac_update(&hc, tmp, 8);
-		br_hmac_out(&hc, buf - blen);
-		rbuf = buf - blen - 5;
-	} else {
-		if (len > 1 && record_type == BR_SSL_APPLICATION_DATA) {
-			/*
-			 * To do the split, we use a recursive invocation;
-			 * since we only give one byte to the inner call,
-			 * the recursion stops there.
-			 *
-			 * We need to compute the exact size of the extra
-			 * record, so that the two resulting records end up
-			 * being sequential in RAM.
-			 *
-			 * We use here the fact that cbc_max_plaintext()
-			 * adjusted the start offset to leave room for the
-			 * initial fragment.
-			 */
-			size_t xlen;
-
-			rbuf = buf - 4
-				- ((cc->mac_len + blen + 1) & ~(blen - 1));
-			rbuf[0] = buf[0];
-			xlen = 1;
-			rbuf = cbc_encrypt(cc, record_type,
-				version, rbuf, &xlen);
-			buf ++;
-			len --;
-		} else {
-			rbuf = buf - 5;
-		}
-	}
+	br_enc64be(tmp, cc->seq);
+	br_hmac_init(&hc, &cc->mac, blen);
+	br_hmac_update(&hc, tmp, 8);
+	br_hmac_out(&hc, buf - blen);
+	rbuf = buf - blen - 5;
 
 	/*
 	 * Compute MAC.
@@ -395,19 +322,16 @@ cbc_encrypt(br_sslrec_out_cbc_context *cc,
 	len += plen;
 
 	/*
-	 * If an explicit IV is used, the corresponding extra block was
-	 * already put in place earlier; we just have to account for it
-	 * here.
+	 * The explicit IV block was already put in place earlier; we
+	 * just have to account for it here.
 	 */
-	if (cc->explicit_IV) {
-		buf -= blen;
-		len += blen;
-	}
+	buf -= blen;
+	len += blen;
 
 	/*
-	 * Encrypt the whole thing. If there is an explicit IV, we also
-	 * encrypt it, which is fine (encryption of a uniformly random
-	 * block is still a uniformly random block).
+	 * Encrypt the whole thing, explicit IV included, which is fine
+	 * (encryption of a uniformly random block is still a uniformly
+	 * random block).
 	 */
 	cc->bc.vtable->run(&cc->bc.vtable, cc->iv, buf, len);
 
@@ -434,7 +358,6 @@ const br_sslrec_out_cbc_class br_sslrec_out_cbc_vtable = {
 	},
 	(void (*)(const br_sslrec_out_cbc_class **,
 		const br_block_cbcenc_class *, const void *, size_t,
-		const br_hash_class *, const void *, size_t, size_t,
-		const void *))
+		const br_hash_class *, const void *, size_t, size_t))
 		&out_cbc_init
 };

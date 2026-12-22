@@ -53,14 +53,12 @@ typedef union {
 static void
 setup_cbc(in_ctx *ic, out_ctx *oc,
 	const br_block_cbcdec_class *dec, const br_block_cbcenc_class *enc,
-	size_t klen, const br_hash_class *h, size_t mlen, int explicit_iv)
+	size_t klen, const br_hash_class *h, size_t mlen)
 {
-	const void *iv = explicit_iv ? NULL : IV;
-
 	br_sslrec_in_cbc_vtable.init((void *)ic,
-		dec, KEY, klen, h, MACKEY, mlen, mlen, iv);
+		dec, KEY, klen, h, MACKEY, mlen, mlen);
 	br_sslrec_out_cbc_vtable.init((void *)oc,
-		enc, KEY, klen, h, MACKEY, mlen, mlen, iv);
+		enc, KEY, klen, h, MACKEY, mlen, mlen);
 }
 
 /* Returns the protocol version to use, or 0 if unsupported. */
@@ -70,37 +68,37 @@ setup(in_ctx *ic, out_ctx *oc, unsigned sel)
 	switch (sel & 15) {
 	case 0:
 		setup_cbc(ic, oc, &br_aes_ct_cbcdec_vtable,
-			&br_aes_ct_cbcenc_vtable, 16, &br_sha1_vtable, 20, 1);
+			&br_aes_ct_cbcenc_vtable, 16, &br_sha1_vtable, 20);
 		return BR_TLS12;
 	case 1:
 		setup_cbc(ic, oc, &br_aes_small_cbcdec_vtable,
 			&br_aes_small_cbcenc_vtable, 16,
-			&br_sha256_vtable, 32, 1);
+			&br_sha256_vtable, 32);
 		return BR_TLS12;
 	case 2:
 		setup_cbc(ic, oc, &br_aes_big_cbcdec_vtable,
 			&br_aes_big_cbcenc_vtable, 32,
-			&br_sha384_vtable, 48, 0);
-		return BR_TLS10;
+			&br_sha384_vtable, 48);
+		return BR_TLS12;
 	case 3:
 		setup_cbc(ic, oc, &br_des_ct_cbcdec_vtable,
-			&br_des_ct_cbcenc_vtable, 24, &br_sha1_vtable, 20, 1);
-		return BR_TLS11;
+			&br_des_ct_cbcenc_vtable, 24, &br_sha1_vtable, 20);
+		return BR_TLS12;
 	case 4:
 		setup_cbc(ic, oc, &br_des_tab_cbcdec_vtable,
 			&br_des_tab_cbcenc_vtable, 24,
-			&br_sha1_vtable, 20, 0);
-		return BR_TLS10;
+			&br_sha1_vtable, 20);
+		return BR_TLS12;
 	case 5:
 		setup_cbc(ic, oc, &br_aes_ct64_cbcdec_vtable,
 			&br_aes_ct64_cbcenc_vtable, 16,
-			&br_sha256_vtable, 32, 1);
+			&br_sha256_vtable, 32);
 		return BR_TLS12;
 	case 6:
 		setup_cbc(ic, oc, &br_aes_small_cbcdec_vtable,
 			&br_aes_small_cbcenc_vtable, 32,
-			&br_sha1_vtable, 20, 0);
-		return BR_TLS10;
+			&br_sha1_vtable, 20);
+		return BR_TLS12;
 	case 7:
 		br_sslrec_in_gcm_vtable.init((void *)ic,
 			&br_aes_ct_ctr_vtable, KEY, 16, &br_ghash_ctmul, IV);
@@ -141,7 +139,7 @@ setup(in_ctx *ic, out_ctx *oc, unsigned sel)
 		return BR_TLS12;
 	case 13:
 		setup_cbc(ic, oc, &br_aes_big_cbcdec_vtable,
-			&br_aes_big_cbcenc_vtable, 16, &br_md5_vtable, 16, 1);
+			&br_aes_big_cbcenc_vtable, 16, &br_md5_vtable, 16);
 		return BR_TLS12;
 	default:
 		return 0;
@@ -218,8 +216,7 @@ roundtrip(in_ctx *ic, out_ctx *oc, unsigned version, int type,
 	if (flip) {
 		/*
 		 * Flip one payload bit. Headers are skipped: they are not
-		 * given to decrypt(), and there may be two records (TLS 1.0
-		 * 1/n-1 split).
+		 * given to decrypt().
 		 */
 		size_t total, pos;
 
@@ -246,7 +243,7 @@ roundtrip(in_ctx *ic, out_ctx *oc, unsigned version, int type,
 		}
 	}
 
-	/* The output may hold two records (TLS 1.0 1/n-1 split). */
+	/* Decrypt the output, record by record. */
 	got = 0;
 	for (off = 0; off < rlen;) {
 		size_t len;

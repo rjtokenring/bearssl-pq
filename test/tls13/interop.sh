@@ -184,6 +184,46 @@ ku_case() {
 	fi
 }
 
+# Bulk case: TLS 1.2 with a CBC suite, interactive s_server (no -www).
+# Each side sends 40 lines of 1000 bytes (more than 16 KB, so several
+# full-size records) then an end marker; both markers must arrive.
+# bulk_case NAME OPENSSL-CIPHER BEARSSL-SUITE
+bulk_case() {
+	name=$1; ocs=$2; bcs=$3
+	if [ -n "$ONLY" ] && ! echo " $ONLY " | grep -q " $name "; then
+		return
+	fi
+	port=$((20000 + $(od -An -N2 -tu2 /dev/urandom | tr -d ' ') % 20000))
+	nap() { perl -e "select(undef, undef, undef, $1)"; }
+	bulk() { perl -e "print 'x' x 999, \"\\n\" for 1..40; print \"$1\\n\""; }
+	(nap 2; bulk server-bulk-end; nap 2) \
+		| limit 15 "$OPENSSL" s_server -accept "127.0.0.1:$port" \
+		-naccept 1 -tls1_2 -cipher "$ocs" $RSA_SRV \
+		> "$WORK/$name.srv" 2>&1 &
+	spid=$!
+	i=0
+	while ! grep -q ACCEPT "$WORK/$name.srv" 2>/dev/null; do
+		i=$((i + 1))
+		if [ $i -gt 50 ]; then break; fi
+		nap 0.1
+	done
+	(bulk client-bulk-end; nap 3.5) \
+		| limit 12 "$BRSSL" client "127.0.0.1:$port" -sni localhost \
+		$RSA_CA -cs "$bcs" > "$WORK/$name.cli" 2>&1
+	wait $spid 2>/dev/null
+	if grep -q 'server-bulk-end' "$WORK/$name.cli" \
+		&& grep -q 'client-bulk-end' "$WORK/$name.srv"
+	then
+		echo "PASS  $name"
+		PASSED=$((PASSED + 1))
+	else
+		echo "FAIL  $name"
+		sed 's/^/        cli: /' "$WORK/$name.cli" | tail -6
+		sed 's/^/        srv: /' "$WORK/$name.srv" | tail -6
+		FAILED=$((FAILED + 1))
+	fi
+}
+
 ONLY="$*"
 
 # TLS 1.2 servers: the client must keep negotiating TLS 1.2, also when it
@@ -313,6 +353,12 @@ run_case tls13-mlkem-small-obuf 'Supported groups: x25519:secp256r1:' \
 # Post-handshake KeyUpdate from the server.
 ku_case tls13-keyupdate-requested K
 ku_case tls13-keyupdate-not-requested k
+
+# TLS 1.2 CBC records (explicit IV), HMAC-SHA1 and HMAC-SHA384: bulk
+# application data both ways.
+bulk_case tls12-cbc-sha1 ECDHE-RSA-AES128-SHA ECDHE_RSA_WITH_AES_128_CBC_SHA
+bulk_case tls12-cbc-sha384 ECDHE-RSA-AES256-SHA384 \
+	ECDHE_RSA_WITH_AES_256_CBC_SHA384
 
 echo "$PASSED passed, $FAILED failed"
 exit $FAILED
