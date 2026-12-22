@@ -12,6 +12,7 @@ ec/ec_secp256r1.c
 ec/ec_secp384r1.c
 ec/ec_secp521r1.c
 ec/ecdsa_atr.c
+ec/ecdsa_default_sign_asn1.c
 ec/ecdsa_default_vrfy_asn1.c
 ec/ecdsa_i31_bits.c
 ec/ecdsa_i31_sign_asn1.c
@@ -45,6 +46,7 @@ kdf/shake.c
 kem/mlkem768.c
 mac/hmac.c
 rand/hmac_drbg.c
+rsa/rsa_default_pkcs1_sign.c
 rsa/rsa_default_pkcs1_vrfy.c
 rsa/rsa_i31_pkcs1_sign.c
 rsa/rsa_i31_pkcs1_vrfy.c

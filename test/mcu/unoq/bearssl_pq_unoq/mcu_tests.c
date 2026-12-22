@@ -1,24 +1,19 @@
 /*
- * On-target checks of the bearssl-pq SHA-3 and ML-KEM-768 code
- * (Zephyr, Arduino UNO Q MCU). Each job runs in its own thread with a
- * freshly painted stack, so its stack high-water mark can be read.
+ * On-target checks of the bearssl-pq SHA-3 and ML-KEM-768 code. Each
+ * job runs in its own thread with a freshly painted stack (port.h), so
+ * its stack high-water mark can be read.
  */
 #include <string.h>
-#include <zephyr/kernel.h>
 #include "bearssl.h"
 #include "mcu_tests.h"
+#include "port.h"
 #include "mlkem_vectors.h"   /* copied from test/ by run.sh */
-
-#define STACK_SIZE   32768
 
 /*
  * Stack bound of one ML-KEM operation, the work buffer being elsewhere
  * (about 2 kB measured; 12 to 20 kB when everything was on the stack).
  */
 #define MLKEM_STACK_MAX   4096
-
-K_THREAD_STACK_DEFINE(job_stack, STACK_SIZE);
-static struct k_thread job_thread;
 
 struct mcu_results R;
 
@@ -192,7 +187,7 @@ job_vectors(void)
 	R.vectors_ok = 1;
 }
 
-/* Timing: NSAMP calls of each operation, cycles per call. */
+/* Timing: NSAMP calls of each operation, clock ticks per call. */
 static void
 job_timing(void)
 {
@@ -208,13 +203,13 @@ job_timing(void)
 
 		seed[0] = (unsigned char)i;
 		m[0] = (unsigned char)i;
-		t0 = k_cycle_get_32();
+		t0 = port_clock();
 		br_mlkem768_keygen(ek, dk, seed, mlkem_work, sizeof mlkem_work);
-		t1 = k_cycle_get_32();
+		t1 = port_clock();
 		br_mlkem768_encaps(ct, k, ek, m, mlkem_work, sizeof mlkem_work);
-		t2 = k_cycle_get_32();
+		t2 = port_clock();
 		br_mlkem768_decaps(k, ct, dk, mlkem_work, sizeof mlkem_work);
-		t3 = k_cycle_get_32();
+		t3 = port_clock();
 		R.cyc[0][i] = t1 - t0;
 		R.cyc[1][i] = t2 - t1;
 		R.cyc[2][i] = t3 - t2;
@@ -254,42 +249,25 @@ static void (*const jobs[])(void) = {
 };
 
 static void
-job_entry(void *p1, void *p2, void *p3)
+job_entry(int job)
 {
-	(void)p2;
-	(void)p3;
-	jobs[(int)(intptr_t)p1]();
+	jobs[job]();
 }
 
 int
 mcu_run_job(int idx)
 {
-	unsigned char *buf;
-	size_t size, unused;
-	k_tid_t tid;
 	uint32_t t0;
 
-	/*
-	 * Paint the whole stack, run the job, then count the bytes at the
-	 * low end (the stack grows down) that are still untouched.
-	 */
-	buf = (unsigned char *)K_THREAD_STACK_BUFFER(job_stack);
-	size = K_THREAD_STACK_SIZEOF(job_stack);
-	memset(buf, 0xAA, size);
-	t0 = k_cycle_get_32();
-	tid = k_thread_create(&job_thread, job_stack, size, job_entry,
-		(void *)(intptr_t)idx, NULL, NULL,
-		K_PRIO_PREEMPT(5), 0, K_NO_WAIT);
-	k_thread_join(tid, K_FOREVER);
-	R.job_cycles[idx] = k_cycle_get_32() - t0;
-	for (unused = 0; unused < size && buf[unused] == 0xAA; unused ++);
-	R.stack_used[idx] = (uint32_t)(size - unused);
+	t0 = port_clock();
+	R.stack_used[idx] = port_run_job(job_entry, idx);
+	R.job_cycles[idx] = port_clock() - t0;
 	if ((jobs[idx] == job_keygen || jobs[idx] == job_encaps
 		|| jobs[idx] == job_decaps) && R.stack_used[idx] > MLKEM_STACK_MAX)
 	{
 		fail("mlkem stack over 4096 B");
 	}
-	return unused > 0 ? 0 : -1;
+	return R.stack_used[idx] < PORT_STACK_SIZE ? 0 : -1;
 }
 
 int

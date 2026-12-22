@@ -3,10 +3,11 @@
  * client: classic ECDHE (X25519, P-256), certificate signature checks
  * (ECDSA P-256 / P-384, RSA-2048) and ML-KEM-768, plus one Keccak-f
  * figure. The implementations are the ones BearSSL selects by default
- * on a 32-bit target without BR_LOMUL: ec_all_m31, ecdsa_i31, rsa_i31.
+ * on the target: ec_all_m31, ecdsa_i31 and rsa_i31, or with BR_LOMUL
+ * ec_all_m15, ecdsa_i15 and rsa_i15.
  */
 #include <string.h>
-#include "bearssl.h"
+#include "inner.h"
 #include "bench.h"
 #include "bench_rsa2048.h"
 
@@ -20,7 +21,7 @@ const char *const bench_op_names[NOPS] = {
 	"keccak-f x10"
 };
 
-#define EC   (&br_ec_all_m31)
+#define EC   (br_ec_get_default())
 
 static const br_rsa_public_key rsa_pk = {
 	(unsigned char *)RSA2048_N, sizeof RSA2048_N,
@@ -78,15 +79,32 @@ fail(const char *what)
 	}
 }
 
+const char *
+bench_impl(void)
+{
+#if BR_LOMUL
+	if (br_ec_get_default() == &br_ec_all_m15
+		&& br_ecdsa_vrfy_asn1_get_default() == &br_ecdsa_i15_vrfy_asn1
+		&& br_rsa_pkcs1_vrfy_get_default() == &br_rsa_i15_pkcs1_vrfy)
+	{
+		return "m15/i15";
+	}
+#else
+	if (br_ec_get_default() == &br_ec_all_m31
+		&& br_ecdsa_vrfy_asn1_get_default() == &br_ecdsa_i31_vrfy_asn1
+		&& br_rsa_pkcs1_vrfy_get_default() == &br_rsa_i31_pkcs1_vrfy)
+	{
+		return "m31/i31";
+	}
+#endif
+	return "other";
+}
+
 int
 bench_setup(void)
 {
 	unsigned char e256_x[32], e384_x[48], tmp[32];
 	br_ec_private_key sk;
-
-	B.defaults_match = br_ec_get_default() == &br_ec_all_m31
-		&& br_ecdsa_vrfy_asn1_get_default() == &br_ecdsa_i31_vrfy_asn1
-		&& br_rsa_pkcs1_vrfy_get_default() == &br_rsa_i31_pkcs1_vrfy;
 
 	fill(x_priv, sizeof x_priv, 1);
 	fill(tmp, sizeof tmp, 2);
@@ -111,17 +129,17 @@ bench_setup(void)
 	sk.curve = BR_EC_secp256r1;
 	sk.x = e256_x;
 	sk.xlen = sizeof e256_x;
-	e256_siglen = br_ecdsa_i31_sign_asn1(EC, &br_sha256_vtable,
+	e256_siglen = br_ecdsa_sign_asn1_get_default()(EC, &br_sha256_vtable,
 		hash256, &sk, e256_sig);
 	sk.curve = BR_EC_secp384r1;
 	sk.x = e384_x;
 	sk.xlen = sizeof e384_x;
-	e384_siglen = br_ecdsa_i31_sign_asn1(EC, &br_sha384_vtable,
+	e384_siglen = br_ecdsa_sign_asn1_get_default()(EC, &br_sha384_vtable,
 		hash384, &sk, e384_sig);
 	if (e256_siglen == 0 || e384_siglen == 0) {
 		fail("setup: ecdsa sign");
 	}
-	if (!br_rsa_i31_pkcs1_sign(BR_HASH_OID_SHA256, hash256, 32,
+	if (!br_rsa_pkcs1_sign_get_default()(BR_HASH_OID_SHA256, hash256, 32,
 		&rsa_sk, rsa_sig))
 	{
 		fail("setup: rsa sign");
@@ -164,16 +182,16 @@ bench_op(int op)
 		pk.curve = BR_EC_secp256r1;
 		pk.q = e256_q;
 		pk.qlen = sizeof e256_q;
-		return br_ecdsa_i31_vrfy_asn1(EC, hash256, sizeof hash256,
+		return br_ecdsa_vrfy_asn1_get_default()(EC, hash256, sizeof hash256,
 			&pk, e256_sig, e256_siglen) == 1;
 	case 5:
 		pk.curve = BR_EC_secp384r1;
 		pk.q = e384_q;
 		pk.qlen = sizeof e384_q;
-		return br_ecdsa_i31_vrfy_asn1(EC, hash384, sizeof hash384,
+		return br_ecdsa_vrfy_asn1_get_default()(EC, hash384, sizeof hash384,
 			&pk, e384_sig, e384_siglen) == 1;
 	case 6:
-		return br_rsa_i31_pkcs1_vrfy(rsa_sig, sizeof rsa_sig,
+		return br_rsa_pkcs1_vrfy_get_default()(rsa_sig, sizeof rsa_sig,
 			BR_HASH_OID_SHA256, sizeof hout, &rsa_pk, hout) == 1
 			&& memcmp(hout, hash256, sizeof hout) == 0;
 	case 7:

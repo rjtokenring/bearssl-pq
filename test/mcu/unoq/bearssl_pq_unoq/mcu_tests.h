@@ -7,7 +7,9 @@
 extern "C" {
 #endif
 
+#ifndef NSAMP
 #define NSAMP   100
+#endif
 #define NJOBS   7
 
 struct mcu_results {
@@ -15,6 +17,7 @@ struct mcu_results {
 	int sha3_ok;
 	int vectors_ok;
 	int acc_done;
+	/* In ticks of port_clock(). */
 	uint32_t cyc[3][NSAMP];
 	uint32_t job_cycles[NJOBS];
 	uint32_t stack_used[NJOBS];

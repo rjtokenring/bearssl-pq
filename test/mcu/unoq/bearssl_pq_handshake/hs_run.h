@@ -1,5 +1,5 @@
-#ifndef HS_ZEPHYR_H__
-#define HS_ZEPHYR_H__
+#ifndef HS_RUN_H__
+#define HS_RUN_H__
 
 #include <stdint.h>
 
@@ -8,7 +8,9 @@ extern "C" {
 #endif
 
 /* Timed rounds; each round replays every case once. */
+#ifndef NSAMP
 #define NSAMP        30
+#endif
 #define HS_MAXCASES  16
 
 /* Phases: br_ssl_client_reset() (ClientHello), the rest, both. */
@@ -17,6 +19,7 @@ extern "C" {
 #define PH_TOTAL   2
 
 struct hs_results {
+	/* In ticks of port_clock(), hz per second. */
 	uint32_t cyc[HS_MAXCASES][3][NSAMP];
 	uint32_t stack_used[HS_MAXCASES];
 	uint32_t hz;

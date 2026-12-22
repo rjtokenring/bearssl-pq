@@ -1,18 +1,16 @@
 /*
- * bearssl-pq on the Arduino UNO Q MCU (STM32U585, Cortex-M33, 160 MHz,
- * Zephyr): cycles and stack of the TLS client key exchange and
- * authentication primitives, classic and ML-KEM-768. Results are printed
- * with Monitor, repeated every 10 seconds.
- * Build and run with: test/mcu/unoq/run.sh bearssl_pq_bench
+ * bearssl-pq on a microcontroller: time and stack of the TLS client key
+ * exchange and authentication primitives, classic and ML-KEM-768. The
+ * report is repeated every 10 seconds. Build and run with:
+ *   Arduino UNO Q (STM32U585, Cortex-M33, Zephyr):
+ *     test/mcu/unoq/run.sh bearssl_pq_bench
+ *   Arduino Nano RP2040 Connect (RP2040, Cortex-M0+, Mbed OS):
+ *     test/mcu/rp2040/run.sh bearssl_pq_bench
  */
-#include <Arduino_RouterBridge.h>
 #include "bench.h"
-#include "bench_zephyr.h"
-
-/* Must match the --serial-baudrate of arduino-router (run.sh reads it). */
-#ifndef BRIDGE_BAUD
-#define BRIDGE_BAUD   115200
-#endif
+#include "bench_run.h"
+#include "port.h"
+#include "port_serial.h"
 
 static uint32_t stack_setup;
 static uint32_t ms_timing;
@@ -33,21 +31,22 @@ static void sort_u32(uint32_t *v, int n)
 
 static void report()
 {
-	char line[200];
+	char line[240];
 	uintptr_t code, rodata, data;
 
-	Monitor.println("=== bearssl-pq UNO Q MCU report ===");
+	PORT_OUT.println("=== bearssl-pq " PORT_BOARD " report ===");
 	snprintf(line, sizeof line, "result: %s",
 		B.fail[0] ? B.fail : "ALL PASS");
-	Monitor.println(line);
+	PORT_OUT.println(line);
 	bench_addresses(&code, &rodata, &data);
 	snprintf(line, sizeof line,
-		"defaults ec_all_m31/ecdsa_i31/rsa_i31: %s; code@%08lx rodata@%08lx data@%08lx; setup stack %lu B; timing %lu ms",
-		B.defaults_match ? "yes" : "NO", (unsigned long)code,
+		"defaults %s; CPU %lu Hz; clock %lu Hz; code@%08lx rodata@%08lx data@%08lx; setup stack %lu B; timing %lu ms",
+		bench_impl(), (unsigned long)port_cpu_hz(),
+		(unsigned long)port_clock_hz(), (unsigned long)code,
 		(unsigned long)rodata, (unsigned long)data,
 		(unsigned long)stack_setup, (unsigned long)ms_timing);
-	Monitor.println(line);
-	Monitor.println("op | stack B | cycles p5 | p50 | p95 | p50 us");
+	PORT_OUT.println(line);
+	PORT_OUT.println("op | stack B | ticks p5 | p50 | p95 | p50 us");
 	for (int k = 0; k < NOPS; k ++) {
 		uint32_t *v = B.cyc[k];
 		snprintf(line, sizeof line, "%s | %lu | %lu | %lu | %lu | %lu",
@@ -55,16 +54,16 @@ static void report()
 			(unsigned long)v[NSAMP * 5 / 100],
 			(unsigned long)v[NSAMP / 2],
 			(unsigned long)v[NSAMP * 95 / 100],
-			(unsigned long)(v[NSAMP / 2] / 160));
-		Monitor.println(line);
+			(unsigned long)((uint64_t)v[NSAMP / 2] * 1000000u
+				/ port_clock_hz()));
+		PORT_OUT.println(line);
 	}
-	Monitor.println("=== end ===");
+	PORT_OUT.println("=== end ===");
 }
 
 void setup()
 {
-	Bridge.begin(BRIDGE_BAUD);
-	Monitor.begin();
+	port_serial_begin();
 	delay(2000);
 	stack_setup = bench_run_job(JOB_SETUP);
 	for (int k = 0; k < NOPS; k ++) {

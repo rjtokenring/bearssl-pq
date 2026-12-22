@@ -1,0 +1,6 @@
+codec/dec32be.c
+codec/enc32be.c
+kem/mlkem768.c
+hash/sha2small.c
+hash/sha3.c
+kdf/shake.c

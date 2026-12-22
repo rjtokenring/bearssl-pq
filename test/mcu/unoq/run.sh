@@ -5,6 +5,7 @@
 #
 #   test/mcu/unoq/run.sh [sketch]                (default: bearssl_pq_unoq)
 #   ADB=/path/to/adb test/mcu/unoq/run.sh       (default: adb in PATH)
+#   NSAMP=5 test/mcu/unoq/run.sh sketch  (default: the sketch's rounds)
 #
 # Sketches: bearssl_pq_unoq (SHA-3 and ML-KEM-768 tests),
 # bearssl_pq_bench (cycles and stack of the TLS client primitives),
@@ -33,6 +34,7 @@ trap 'rm -rf "$STAGE"' EXIT
 S="$STAGE/$SKETCH"
 cp -r "$ROOT/test/mcu/unoq/$SKETCH" "$S"
 cp "$ROOT/test/mlkem_vectors.h" "$S/"
+cp "$ROOT"/test/mcu/port/port*.h "$ROOT"/test/mcu/port/port_zephyr.c "$S/"
 mkdir "$S/bearssl"
 cp -r "$ROOT/src" "$ROOT/inc" "$S/bearssl/"
 if [ -f "$S/sources.txt" ] ; then
@@ -44,6 +46,7 @@ fi
 
 {
 echo "SKETCH=$SKETCH"
+echo "NSAMP=$NSAMP"
 cat <<'EOF'
 set -e
 D=/tmp/$SKETCH
@@ -54,7 +57,7 @@ BAUD=$(ps -eo args | grep -o -- '--serial-baudrate [0-9]*' | head -1 | awk '{pri
 BAUD=${BAUD:-115200}
 echo "core: $P"
 echo "bridge baud: $BAUD"
-F="-I$D/bearssl/src -I$D/bearssl/inc -DBR_USE_UNIX_TIME=0"
+F="-I$D/bearssl/src -I$D/bearssl/inc -DBR_USE_UNIX_TIME=0${NSAMP:+ -DNSAMP=$NSAMP}"
 arduino-cli compile --fqbn arduino:zephyr:unoq --build-path "$B" \
 	--build-property "compiler.c.extra_flags=$F" \
 	--build-property "compiler.cpp.extra_flags=$F -DBRIDGE_BAUD=$BAUD" \

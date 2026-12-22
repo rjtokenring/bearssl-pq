@@ -1,5 +1,5 @@
-#ifndef BENCH_ZEPHYR_H__
-#define BENCH_ZEPHYR_H__
+#ifndef BENCH_RUN_H__
+#define BENCH_RUN_H__
 
 #include <stdint.h>
 
