@@ -279,7 +279,6 @@ typedef struct {
 	int verbose;
 	br_x509_certificate *chain;
 	size_t chain_len;
-	int cert_signer_algo;
 	private_key *sk;
 	int cbhash;
 } policy_context;
@@ -410,22 +409,6 @@ sp_choose(const br_ssl_server_policy_class **pctx,
 				goto choose_ok;
 			}
 			break;
-		case BR_SSLKEYX_ECDH_RSA:
-			if (pc->sk->key_type == BR_KEYTYPE_EC
-				&& pc->cert_signer_algo == BR_KEYTYPE_RSA)
-			{
-				choices->cipher_suite = st[u][0];
-				goto choose_ok;
-			}
-			break;
-		case BR_SSLKEYX_ECDH_ECDSA:
-			if (pc->sk->key_type == BR_KEYTYPE_EC
-				&& pc->cert_signer_algo == BR_KEYTYPE_EC)
-			{
-				choices->cipher_suite = st[u][0];
-				goto choose_ok;
-			}
-			break;
 		}
 	}
 	return 0;
@@ -440,33 +423,6 @@ choose_ok:
 		fprintf(stderr, "Using: %s\n", csn);
 	}
 	return 1;
-}
-
-static uint32_t
-sp_do_keyx(const br_ssl_server_policy_class **pctx,
-	unsigned char *data, size_t *len)
-{
-	policy_context *pc;
-	uint32_t r;
-	size_t xoff, xlen;
-
-	pc = (policy_context *)pctx;
-	switch (pc->sk->key_type) {
-		const br_ec_impl *iec;
-
-	case BR_KEYTYPE_EC:
-		iec = br_ec_get_default();
-		r = iec->mul(data, *len, pc->sk->key.ec.x,
-			pc->sk->key.ec.xlen, pc->sk->key.ec.curve);
-		xoff = iec->xoff(pc->sk->key.ec.curve, &xlen);
-		memmove(data, data + xoff, xlen);
-		*len = xlen;
-		return r;
-	default:
-		fprintf(stderr, "ERROR: no key exchange with private key"
-			" type %d\n", (int)pc->sk->key_type);
-		return 0;
-	}
 }
 
 static size_t
@@ -578,7 +534,7 @@ sp_do_sign(const br_ssl_server_policy_class **pctx,
 static const br_ssl_server_policy_class policy_vtable = {
 	sizeof(policy_context),
 	sp_choose,
-	sp_do_keyx,
+	0, /* do_keyx: not used */
 	sp_do_sign
 };
 
@@ -606,7 +562,6 @@ do_server(int argc, char *argv[])
 	int cbhash;
 	br_x509_certificate *chain;
 	size_t chain_len;
-	int cert_signer_algo;
 	private_key *sk;
 	anchor_list anchors = VEC_INIT;
 	VECTOR(char *) alpn_names = VEC_INIT;
@@ -944,23 +899,6 @@ do_server(int argc, char *argv[])
 			sk->key_type);
 		break;
 	}
-	cert_signer_algo = get_cert_signer_algo(chain);
-	if (cert_signer_algo == 0) {
-		goto server_exit_error;
-	}
-	if (verbose) {
-		const char *csas;
-
-		switch (cert_signer_algo) {
-		case BR_KEYTYPE_RSA: csas = "RSA"; break;
-		case BR_KEYTYPE_EC:  csas = "EC"; break;
-		default:
-			csas = "unknown";
-			break;
-		}
-		fprintf(stderr, "Issuing CA key type: %d (%s)\n",
-			cert_signer_algo, csas);
-	}
 	if (iobuf_len == 0) {
 		if (bidi) {
 			iobuf_len = BR_SSL_BUFSIZE_BIDI;
@@ -1070,7 +1008,6 @@ do_server(int argc, char *argv[])
 	pc.verbose = verbose;
 	pc.chain = chain;
 	pc.chain_len = chain_len;
-	pc.cert_signer_algo = cert_signer_algo;
 	pc.sk = sk;
 	pc.cbhash = cbhash;
 	br_ssl_server_set_policy(&cc, &pc.vtable);

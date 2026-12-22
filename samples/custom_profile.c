@@ -66,19 +66,7 @@ example_client_profile(br_ssl_client_context *cc
 		BR_TLS_ECDHE_ECDSA_WITH_AES_128_CBC_SHA,
 		BR_TLS_ECDHE_RSA_WITH_AES_128_CBC_SHA,
 		BR_TLS_ECDHE_ECDSA_WITH_AES_256_CBC_SHA,
-		BR_TLS_ECDHE_RSA_WITH_AES_256_CBC_SHA,
-		BR_TLS_ECDH_ECDSA_WITH_AES_128_GCM_SHA256,
-		BR_TLS_ECDH_RSA_WITH_AES_128_GCM_SHA256,
-		BR_TLS_ECDH_ECDSA_WITH_AES_256_GCM_SHA384,
-		BR_TLS_ECDH_RSA_WITH_AES_256_GCM_SHA384,
-		BR_TLS_ECDH_ECDSA_WITH_AES_128_CBC_SHA256,
-		BR_TLS_ECDH_RSA_WITH_AES_128_CBC_SHA256,
-		BR_TLS_ECDH_ECDSA_WITH_AES_256_CBC_SHA384,
-		BR_TLS_ECDH_RSA_WITH_AES_256_CBC_SHA384,
-		BR_TLS_ECDH_ECDSA_WITH_AES_128_CBC_SHA,
-		BR_TLS_ECDH_RSA_WITH_AES_128_CBC_SHA,
-		BR_TLS_ECDH_ECDSA_WITH_AES_256_CBC_SHA,
-		BR_TLS_ECDH_RSA_WITH_AES_256_CBC_SHA
+		BR_TLS_ECDHE_RSA_WITH_AES_256_CBC_SHA
 	};
 
 	/*
@@ -124,8 +112,8 @@ example_client_profile(br_ssl_client_context *cc
 	 * Moreover, these hash functions are also used to compute
 	 * hashes supporting signatures on the server side (for ECDHE_*
 	 * cipher suites), and on the client side (for client
-	 * certificates, except in the case of full static ECDH). These
-	 * hash functions are negotiated between client and server;
+	 * certificates). These hash functions are negotiated between
+	 * client and server;
 	 * SHA-256 and/or SHA-384 should be sufficient in practice.
 	 *
 	 * Note that with current implementations, SHA-224 and SHA-256
@@ -152,14 +140,13 @@ example_client_profile(br_ssl_client_context *cc
 	 * Public-key algorithm implementations.
 	 *
 	 * -- RSA signature verification ("rsavrfy") is needed for
-	 *    "ECDHE_RSA" cipher suites (not ECDH_RSA).
+	 *    "ECDHE_RSA" cipher suites.
 	 *
-	 * -- Elliptic curve implementation ("ec") is needed for cipher
-	 *    suites that use elliptic curves (both "ECDH" and "ECDHE"
-	 *    cipher suites).
+	 * -- Elliptic curve implementation ("ec") is needed for all
+	 *    cipher suites (ECDHE key exchange).
 	 *
 	 * -- ECDSA signature verification is needed for "ECDHE_ECDSA"
-	 *    cipher suites (but not for ECDHE_RSA, ECDH_ECDSA or ECDH_RSA).
+	 *    cipher suites (but not for ECDHE_RSA).
 	 *
 	 * Normally, you use the "default" implementations, obtained
 	 * through relevant function calls. These functions return
@@ -452,8 +439,7 @@ example_server_profile(br_ssl_server_context *cc,
 		(sizeof suites) / (sizeof suites[0]));
 
 	/*
-	 * Elliptic curve implementation is used for ECDHE suites (but
-	 * not for ECDH).
+	 * Elliptic curve implementation is used for ECDHE.
 	 */
 	br_ssl_engine_set_ec(&cc->eng, &br_ec_prime_i31);
 
@@ -470,26 +456,12 @@ example_server_profile(br_ssl_server_context *cc,
 	 * like this:
 
 	br_ssl_server_set_single_ec(cc, chain, chain_len, sk,
-		BR_KEYTYPE_KEYX | BR_KEYTYPE_SIGN,
-		cert_issuer_key_type,
+		BR_KEYTYPE_SIGN, 0,
 		&br_ec_prime_i31, br_ecdsa_i31_sign_asn1);
 
-	 * Note the tricky points:
-	 *
-	 * -- "ECDH" cipher suites use only the EC code (&br_ec_prime_i31);
-	 *    the ECDHE_ECDSA cipher suites need both the EC code and
-	 *    the ECDSA signature implementation.
-	 *
-	 * -- For "ECDH" (not "ECDHE") cipher suites, the engine must
-	 *    know the key type (RSA or EC) for the intermediate CA that
-	 *    issued the server's certificate; this is an artefact of
-	 *    how the protocol is defined. BearSSL won't try to decode
-	 *    the server's certificate to obtain that information (it
-	 *    could do that, the code is there, but it would increase the
-	 *    footprint). So this must be provided by the caller.
-	 *
-	 * -- BR_KEYTYPE_KEYX allows ECDH, BR_KEYTYPE_SIGN allows
-	 *    ECDHE_ECDSA.
+	 * The EC private key is used only for signing (BR_KEYTYPE_SIGN
+	 * allows TLS_ECDHE_ECDSA_*); the key type of the issuing CA is
+	 * not used.
 	 */
 
 	br_ssl_engine_set_cbc(&cc->eng,

@@ -42,9 +42,6 @@ br_ssl_server_init_full_ec(br_ssl_server_context *cc,
 	 * -- CCM is better than CCM_8.
 	 * -- AES-128 is preferred over AES-256 (AES-128 is already
 	 *    strong enough, and AES-256 is 40% more expensive).
-	 *
-	 * Note that for ECDH suites, the list will be automatically
-	 * filtered based on the issuing CA key type.
 	 */
 	static const uint16_t suites[] = {
 		BR_TLS_ECDHE_ECDSA_WITH_CHACHA20_POLY1305_SHA256,
@@ -57,19 +54,7 @@ br_ssl_server_init_full_ec(br_ssl_server_context *cc,
 		BR_TLS_ECDHE_ECDSA_WITH_AES_128_CBC_SHA256,
 		BR_TLS_ECDHE_ECDSA_WITH_AES_256_CBC_SHA384,
 		BR_TLS_ECDHE_ECDSA_WITH_AES_128_CBC_SHA,
-		BR_TLS_ECDHE_ECDSA_WITH_AES_256_CBC_SHA,
-		BR_TLS_ECDH_ECDSA_WITH_AES_128_GCM_SHA256,
-		BR_TLS_ECDH_RSA_WITH_AES_128_GCM_SHA256,
-		BR_TLS_ECDH_ECDSA_WITH_AES_256_GCM_SHA384,
-		BR_TLS_ECDH_RSA_WITH_AES_256_GCM_SHA384,
-		BR_TLS_ECDH_ECDSA_WITH_AES_128_CBC_SHA256,
-		BR_TLS_ECDH_RSA_WITH_AES_128_CBC_SHA256,
-		BR_TLS_ECDH_ECDSA_WITH_AES_256_CBC_SHA384,
-		BR_TLS_ECDH_RSA_WITH_AES_256_CBC_SHA384,
-		BR_TLS_ECDH_ECDSA_WITH_AES_128_CBC_SHA,
-		BR_TLS_ECDH_RSA_WITH_AES_128_CBC_SHA,
-		BR_TLS_ECDH_ECDSA_WITH_AES_256_CBC_SHA,
-		BR_TLS_ECDH_RSA_WITH_AES_256_CBC_SHA
+		BR_TLS_ECDHE_ECDSA_WITH_AES_256_CBC_SHA
 	};
 
 	/*
@@ -104,7 +89,7 @@ br_ssl_server_init_full_ec(br_ssl_server_context *cc,
 	 * and private key operations.
 	 */
 	br_ssl_server_set_single_ec(cc, chain, chain_len, sk,
-		BR_KEYTYPE_KEYX | BR_KEYTYPE_SIGN,
+		BR_KEYTYPE_SIGN,
 		cert_issuer_key_type,
 		br_ssl_engine_get_ec(&cc->eng),
 #if BR_LOMUL

@@ -798,31 +798,19 @@ hexb| 1301 5304 | \ TLS_AES_128_GCM_SHA256 (TLS 1.3)
 hexb| 1302 5405 | \ TLS_AES_256_GCM_SHA384 (TLS 1.3)
 hexb| 1303 5504 | \ TLS_CHACHA20_POLY1305_SHA256 (TLS 1.3)
 
-hexb| C004 4124 | \ TLS_ECDH_ECDSA_WITH_AES_128_CBC_SHA
-hexb| C005 4224 | \ TLS_ECDH_ECDSA_WITH_AES_256_CBC_SHA
 hexb| C009 2124 | \ TLS_ECDHE_ECDSA_WITH_AES_128_CBC_SHA
 hexb| C00A 2224 | \ TLS_ECDHE_ECDSA_WITH_AES_256_CBC_SHA
-hexb| C00E 3124 | \ TLS_ECDH_RSA_WITH_AES_128_CBC_SHA
-hexb| C00F 3224 | \ TLS_ECDH_RSA_WITH_AES_256_CBC_SHA
 hexb| C013 1124 | \ TLS_ECDHE_RSA_WITH_AES_128_CBC_SHA
 hexb| C014 1224 | \ TLS_ECDHE_RSA_WITH_AES_256_CBC_SHA
 
 hexb| C023 2144 | \ TLS_ECDHE_ECDSA_WITH_AES_128_CBC_SHA256
 hexb| C024 2255 | \ TLS_ECDHE_ECDSA_WITH_AES_256_CBC_SHA384
-hexb| C025 4144 | \ TLS_ECDH_ECDSA_WITH_AES_128_CBC_SHA256
-hexb| C026 4255 | \ TLS_ECDH_ECDSA_WITH_AES_256_CBC_SHA384
 hexb| C027 1144 | \ TLS_ECDHE_RSA_WITH_AES_128_CBC_SHA256
 hexb| C028 1255 | \ TLS_ECDHE_RSA_WITH_AES_256_CBC_SHA384
-hexb| C029 3144 | \ TLS_ECDH_RSA_WITH_AES_128_CBC_SHA256
-hexb| C02A 3255 | \ TLS_ECDH_RSA_WITH_AES_256_CBC_SHA384
 hexb| C02B 2304 | \ TLS_ECDHE_ECDSA_WITH_AES_128_GCM_SHA256
 hexb| C02C 2405 | \ TLS_ECDHE_ECDSA_WITH_AES_256_GCM_SHA384
-hexb| C02D 4304 | \ TLS_ECDH_ECDSA_WITH_AES_128_GCM_SHA256
-hexb| C02E 4405 | \ TLS_ECDH_ECDSA_WITH_AES_256_GCM_SHA384
 hexb| C02F 1304 | \ TLS_ECDHE_RSA_WITH_AES_128_GCM_SHA256
 hexb| C030 1405 | \ TLS_ECDHE_RSA_WITH_AES_256_GCM_SHA384
-hexb| C031 3304 | \ TLS_ECDH_RSA_WITH_AES_128_GCM_SHA256
-hexb| C032 3405 | \ TLS_ECDH_RSA_WITH_AES_256_GCM_SHA384
 
 hexb| C0AC 2604 | \ TLS_ECDHE_ECDSA_WITH_AES_128_CCM
 hexb| C0AD 2704 | \ TLS_ECDHE_ECDSA_WITH_AES_256_CCM
@@ -853,16 +841,13 @@ hexb| 0000 | \ List terminator.
 	cipher-suite-to-elements 0<> ;
 
 \ Get expected key type for cipher suite. The key type is one of
-\ BR_KEYTYPE_RSA or BR_KEYTYPE_EC, combined with either BR_KEYTYPE_KEYX
-\ (static ECDH) or BR_KEYTYPE_SIGN (RSA or ECDSA signature, for ECDHE
-\ cipher suites).
+\ BR_KEYTYPE_RSA or BR_KEYTYPE_EC, combined with BR_KEYTYPE_SIGN (the
+\ key signs the ECDHE parameters).
 : expected-key-type ( suite -- key-type )
 	cipher-suite-to-elements 12 >>
 	case
 		1 of CX 0 63 { BR_KEYTYPE_RSA | BR_KEYTYPE_SIGN } endof
 		2 of CX 0 63 { BR_KEYTYPE_EC  | BR_KEYTYPE_SIGN } endof
-		3 of CX 0 63 { BR_KEYTYPE_EC  | BR_KEYTYPE_KEYX } endof
-		4 of CX 0 63 { BR_KEYTYPE_EC  | BR_KEYTYPE_KEYX } endof
 		0 swap
 	endcase ;
 
@@ -873,14 +858,6 @@ hexb| 0000 | \ List terminator.
 \ Test whether the cipher suite uses ECDHE key exchange, signed with ECDSA.
 : use-ecdsa-ecdhe? ( suite -- bool )
 	cipher-suite-to-elements 12 >> 2 = ;
-
-\ Test whether the cipher suite uses ECDHE key exchange (with RSA or ECDSA).
-: use-ecdhe? ( suite -- bool )
-	cipher-suite-to-elements 12 >> dup 0> swap 3 < and ;
-
-\ Test whether the cipher suite uses ECDH (static) key exchange.
-: use-ecdh? ( suite -- bool )
-	cipher-suite-to-elements 12 >> 2 > ;
 
 \ Test whether the cipher suite is a TLS 1.3 suite.
 : use-tls13? ( suite -- bool )

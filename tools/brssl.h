@@ -256,7 +256,6 @@ extern const cipher_suite cipher_suites[];
 #define REQ_CHAPOL         0x0080   /* suite needs ChaCha20+Poly1305 */
 #define REQ_ECDHE_RSA      0x0400   /* suite uses ECDHE_RSA key exchange */
 #define REQ_ECDHE_ECDSA    0x0800   /* suite uses ECDHE_ECDSA key exchange */
-#define REQ_ECDH           0x1000   /* suite uses static ECDH key exchange */
 #define REQ_TLS13          0x2000   /* TLS 1.3 suite (needs TLS 1.3) */
 
 /*
@@ -413,12 +412,6 @@ void free_ta_contents(br_x509_trust_anchor *ta);
  * all is considered an error). An appropriate error message is displayed.
  */
 size_t read_trust_anchors(anchor_list *dst, const char *fname);
-
-/*
- * Get the "signer key type" for the certificate (key type of the
- * issuing CA). On error, this prints a message on stderr, and returns 0.
- */
-int get_cert_signer_algo(br_x509_certificate *xc);
 
 /*
  * Special "no anchor" X.509 validator that wraps around another X.509

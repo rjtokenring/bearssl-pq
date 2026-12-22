@@ -291,7 +291,7 @@ typedef struct {
  * This value is combined (with bitwise OR) with the algorithm
  * (`BR_KEYTYPE_RSA` or `BR_KEYTYPE_EC`) when informing the X.509
  * validation engine that it should find a public key of that type,
- * fit for key exchanges (e.g. `TLS_ECDH_*` cipher suites).
+ * fit for key exchanges. No supported cipher suite needs it.
  */
 #define BR_KEYTYPE_KEYX   0x10
 

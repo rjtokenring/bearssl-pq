@@ -59,19 +59,6 @@ sr_choose(const br_ssl_server_policy_class **pctx,
 }
 
 /*
- * No supported cipher suite uses a RSA key for key exchange.
- */
-static uint32_t
-sr_do_keyx(const br_ssl_server_policy_class **pctx,
-	unsigned char *data, size_t *len)
-{
-	(void)pctx;
-	(void)data;
-	(void)len;
-	return 0;
-}
-
-/*
  * OID for hash functions in RSA signatures.
  */
 static const unsigned char HASH_OID_SHA1[] = {
@@ -128,7 +115,7 @@ sr_do_sign(const br_ssl_server_policy_class **pctx,
 static const br_ssl_server_policy_class sr_policy_vtable = {
 	sizeof(br_ssl_server_policy_rsa_context),
 	sr_choose,
-	sr_do_keyx,
+	0, /* do_keyx: not used */
 	sr_do_sign
 };
 

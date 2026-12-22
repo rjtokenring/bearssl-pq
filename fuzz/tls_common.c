@@ -144,8 +144,8 @@ fz_server_setup(fz_server *s, int flavor)
 	static const uint16_t s_ccm8[] = {
 		BR_TLS_ECDHE_ECDSA_WITH_AES_128_CCM_8
 	};
-	static const uint16_t s_ecdh[] = {
-		BR_TLS_ECDH_ECDSA_WITH_AES_128_CBC_SHA256
+	static const uint16_t s_ecdsa_cbc[] = {
+		BR_TLS_ECDHE_ECDSA_WITH_AES_128_CBC_SHA256
 	};
 	static const uint16_t s_gcm[] = {
 		BR_TLS_ECDHE_RSA_WITH_AES_256_GCM_SHA384
@@ -186,7 +186,7 @@ fz_server_setup(fz_server *s, int flavor)
 		br_ssl_engine_set_suites(eng, s_ccm8, 1);
 		break;
 	case 7:
-		br_ssl_engine_set_suites(eng, s_ecdh, 1);
+		br_ssl_engine_set_suites(eng, s_ecdsa_cbc, 1);
 		break;
 	case 8:
 		/* Request a client certificate; tolerate its absence. */

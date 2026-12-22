@@ -53,7 +53,6 @@ cc_choose(const br_ssl_client_certificate_class **pctx,
 {
 	br_ssl_client_certificate_ec_context *zc;
 	int x;
-	int scurve;
 
 	zc = (br_ssl_client_certificate_ec_context *)pctx;
 
@@ -80,21 +79,6 @@ cc_choose(const br_ssl_client_certificate_class **pctx,
 		return;
 	}
 
-	scurve = br_ssl_client_get_server_curve(cc);
-
-	if ((zc->allowed_usages & BR_KEYTYPE_KEYX) != 0
-		&& scurve == zc->sk->curve)
-	{
-		x = (zc->issuer_key_type == BR_KEYTYPE_RSA) ? 16 : 17;
-		if (((auth_types >> x) & 1) != 0) {
-			choices->auth_type = BR_AUTH_ECDH;
-			choices->hash_id = -1;
-			choices->chain = zc->chain;
-			choices->chain_len = zc->chain_len;
-			return;
-		}
-	}
-
 	/*
 	 * For ECDSA authentication, we must choose an appropriate
 	 * hash function.
@@ -108,22 +92,6 @@ cc_choose(const br_ssl_client_certificate_class **pctx,
 	choices->hash_id = x;
 	choices->chain = zc->chain;
 	choices->chain_len = zc->chain_len;
-}
-
-static uint32_t
-cc_do_keyx(const br_ssl_client_certificate_class **pctx,
-	unsigned char *data, size_t *len)
-{
-	br_ssl_client_certificate_ec_context *zc;
-	uint32_t r;
-	size_t xoff, xlen;
-
-	zc = (br_ssl_client_certificate_ec_context *)pctx;
-	r = zc->iec->mul(data, *len, zc->sk->x, zc->sk->xlen, zc->sk->curve);
-	xoff = zc->iec->xoff(zc->sk->curve, &xlen);
-	memmove(data, data + xoff, xlen);
-	*len = xlen;
-	return r;
 }
 
 static size_t
@@ -154,7 +122,7 @@ static const br_ssl_client_certificate_class ccert_vtable = {
 	cc_none0, /* end_name */
 	cc_none0, /* end_name_list */
 	cc_choose,
-	cc_do_keyx,
+	0, /* do_keyx: not used */
 	cc_do_sign
 };
 

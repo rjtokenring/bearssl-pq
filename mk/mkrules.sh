@@ -282,8 +282,6 @@ coresrc=" \
 	src/ssl/ssl_server_mine2g.c \
 	src/ssl/ssl_server_minf2c.c \
 	src/ssl/ssl_server_minf2g.c \
-	src/ssl/ssl_server_minu2g.c \
-	src/ssl/ssl_server_minv2g.c \
 	src/ssl/tls13_kdf.c \
 	src/symcipher/aes_big_cbcdec.c \
 	src/symcipher/aes_big_cbcenc.c \

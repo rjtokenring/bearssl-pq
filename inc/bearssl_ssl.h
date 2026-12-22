@@ -1325,9 +1325,6 @@ br_ssl_engine_remove_flags(br_ssl_engine_context *cc, uint32_t flags)
  *   - If the client's certificate can be validated and its public key is
  *     supported, then a wrong signature value terminates the connection
  *     regardless of that flag.
- *
- *   - If using full-static ECDH, then a failure to validate the client's
- *     certificate prevents the handshake from succeeding.
  */
 #define BR_OPT_TOLERATE_NO_CLIENT_AUTH         ((uint32_t)1 << 2)
 
@@ -1883,8 +1880,8 @@ br_ssl_engine_get_rsavrfy(br_ssl_engine_context *cc)
  * On the client, this is used to verify the server's signature on its
  * ServerKeyExchange message (for ECDHE_ECDSA cipher suites). On the server,
  * this is used to verify the client's CertificateVerify message (if a
- * client certificate is requested, that certificate contains an EC key,
- * and full-static ECDH is not used).
+ * client certificate is requested and that certificate contains an EC
+ * key).
  *
  * The ECDSA implementation will use the EC core implementation configured
  * in the engine context.
@@ -2093,12 +2090,10 @@ br_ssl_engine_set_session_parameters(br_ssl_engine_context *cc,
 /**
  * \brief Get identifier for the curve used for key exchange.
  *
- * If the cipher suite uses ECDHE, then this function returns the
- * identifier for the curve used for transient parameters. This is
- * defined during the course of the handshake, when the ServerKeyExchange
- * is sent (on the server) or received (on the client). If the
- * cipher suite does not use ECDHE (e.g. static ECDH, or RSA key
- * exchange), then this value is indeterminate.
+ * This function returns the identifier for the curve used for transient
+ * parameters. This is defined during the course of the handshake, when
+ * the ServerKeyExchange is sent (on the server) or received (on the
+ * client).
  *
  * @param cc   SSL engine context.
  * @return  the ECDHE curve identifier.
@@ -2448,8 +2443,8 @@ typedef struct {
 	/**
 	 * \brief Authentication type.
 	 *
-	 * This is either `BR_AUTH_RSA` (RSA signature), `BR_AUTH_ECDSA`
-	 * (ECDSA signature), or `BR_AUTH_ECDH` (static ECDH key exchange).
+	 * This is either `BR_AUTH_RSA` (RSA signature) or `BR_AUTH_ECDSA`
+	 * (ECDSA signature).
 	 */
 	int auth_type;
 
@@ -2458,11 +2453,8 @@ typedef struct {
 	 *
 	 * This is the symbolic identifier for the hash function that
 	 * will be used to produce the hash of handshake messages, to
-	 * be signed into the CertificateVerify. For full static ECDH
-	 * (client and server certificates are both EC in the same
-	 * curve, and static ECDH is used), this value is set to -1.
-	 * Otherwise it is one of the SHA-* functions (2 to 6): the
-	 * engine rejects other values.
+	 * be signed into the CertificateVerify. It is one of the SHA-*
+	 * functions (2 to 6): the engine rejects other values.
 	 */
 	int hash_id;
 
@@ -2491,8 +2483,6 @@ typedef struct {
  * Note: the constants below for signatures match the TLS constants.
  */
 
-/** \brief Client authentication type: static ECDH. */
-#define BR_AUTH_ECDH    0
 /** \brief Client authentication type: RSA signature. */
 #define BR_AUTH_RSA     1
 /** \brief Client authentication type: ECDSA signature. */
@@ -2506,13 +2496,13 @@ typedef struct {
  * the list of trust anchor DN from the server, and supported types
  * of certificates and signatures, and returns the chain to use. It
  * is also invoked to perform the corresponding private key operation
- * (a signature, or an ECDH computation).
+ * (a signature).
  *
  * The SSL client engine will first push the trust anchor DN with
  * `start_name_list()`, `start_name()`, `append_name()`, `end_name()`
  * and `end_name_list()`. Then it will call `choose()`, to select the
  * actual chain (and signature/hash algorithms). Finally, it will call
- * either `do_sign()` or `do_keyx()`, depending on the algorithm choices.
+ * `do_sign()`.
  */
 typedef struct br_ssl_client_certificate_class_ br_ssl_client_certificate_class;
 struct br_ssl_client_certificate_class_ {
@@ -2596,12 +2586,6 @@ struct br_ssl_client_certificate_class_ {
 	 *   - If ECDSA signatures with hash function x are supported,
 	 *     then bit 8+x is set.
 	 *
-	 *   - If static ECDH is supported, with a RSA-signed certificate,
-	 *     then bit 16 is set.
-	 *
-	 *   - If static ECDH is supported, with an ECDSA-signed certificate,
-	 *     then bit 17 is set.
-	 *
 	 * Note: with TLS 1.2, the list of hash functions is trimmed
 	 * down to include only hash functions that the client context
 	 * can support. The actual server list can be obtained with
@@ -2618,46 +2602,11 @@ struct br_ssl_client_certificate_class_ {
 		br_ssl_client_certificate *choices);
 
 	/**
-	 * \brief Perform key exchange (client part).
+	 * \brief Perform key exchange (client part): not used.
 	 *
-	 * This callback is invoked in case of a full static ECDH key
-	 * exchange:
-	 *
-	 *   - the cipher suite uses `ECDH_RSA` or `ECDH_ECDSA`;
-	 *
-	 *   - the server requests a client certificate;
-	 *
-	 *   - the client has, and sends, a client certificate that
-	 *     uses an EC key in the same curve as the server's key,
-	 *     and chooses static ECDH (the `hash_id` field in the choice
-	 *     structure was set to -1).
-	 *
-	 * In that situation, this callback is invoked to compute the
-	 * client-side ECDH: the provided `data` (of length `*len` bytes)
-	 * is the server's public key point (as decoded from its
-	 * certificate), and the client shall multiply that point with
-	 * its own private key, and write back the X coordinate of the
-	 * resulting point in the same buffer, starting at offset 0.
-	 * The `*len` value shall be modified to designate the actual
-	 * length of the X coordinate.
-	 *
-	 * The callback must uphold the following:
-	 *
-	 *   - If the input array does not have the proper length for
-	 *     an encoded curve point, then an error (0) shall be reported.
-	 *
-	 *   - If the input array has the proper length, then processing
-	 *     MUST be constant-time, even if the data is not a valid
-	 *     encoded point.
-	 *
-	 *   - This callback MUST check that the input point is valid.
-	 *
-	 * Returned value is 1 on success, 0 on error.
-	 *
-	 * \param pctx   certificate handler context.
-	 * \param data   server public key point.
-	 * \param len    public key point length / X coordinate length.
-	 * \return  1 on success, 0 on error.
+	 * No supported cipher suite uses the client key for key
+	 * exchange: the engine never invokes this callback, which may
+	 * be `NULL`.
 	 */
 	uint32_t (*do_keyx)(const br_ssl_client_certificate_class **pctx,
 		unsigned char *data, size_t *len);
@@ -2665,8 +2614,8 @@ struct br_ssl_client_certificate_class_ {
 	/**
 	 * \brief Perform a signature (client authentication).
 	 *
-	 * This callback is invoked when a client certificate was sent,
-	 * and static ECDH is not used. It shall compute a signature,
+	 * This callback is invoked when a client certificate was sent.
+	 * It shall compute a signature,
 	 * using the client's private key, over the provided hash value
 	 * (which is the hash of all previous handshake messages).
 	 *
@@ -2738,11 +2687,8 @@ typedef struct {
 /**
  * \brief A single-chain EC client certificate handler.
  *
- * This handler uses a single certificate chain, with a RSA
+ * This handler uses a single certificate chain, with an ECDSA
  * signature. The list of trust anchor DN is ignored.
- *
- * This handler may support both static ECDH, and ECDSA signatures
- * (either usage may be selectively disabled).
  *
  * Apart from the first field (vtable pointer), its contents are
  * opaque and shall not be accessed directly.
@@ -2818,11 +2764,6 @@ struct br_ssl_client_context_ {
 	uint32_t hashes;
 
 	/*
-	 * Server's public key curve.
-	 */
-	int server_curve;
-
-	/*
 	 * Context for certificate handler.
 	 */
 	const br_ssl_client_certificate_class **client_auth_vtable;
@@ -2833,8 +2774,7 @@ struct br_ssl_client_context_ {
 	unsigned char auth_type;
 
 	/*
-	 * Hash function to use for the client signature. This is 0xFF
-	 * if static ECDH is used.
+	 * Hash function to use for the client signature.
 	 */
 	unsigned char hash_id;
 
@@ -2933,21 +2873,6 @@ static inline uint32_t
 br_ssl_client_get_server_hashes(const br_ssl_client_context *cc)
 {
 	return cc->hashes;
-}
-
-/**
- * \brief Get the server key curve.
- *
- * This function returns the ID for the curve used by the server's public
- * key. This is set when the server's certificate chain is processed;
- * this value is 0 if the server's key is not an EC key.
- *
- * \return  the server's public key curve ID, or 0.
- */
-static inline int
-br_ssl_client_get_server_curve(const br_ssl_client_context *cc)
-{
-	return cc->server_curve;
 }
 
 /*
@@ -3132,26 +3057,18 @@ void br_ssl_client_set_single_rsa_pss(br_ssl_client_context *cc,
  * for the duration of the connection, since they might be invoked
  * again upon renegotiations.
  *
- * The `allowed_usages` is a combination of usages, namely
- * `BR_KEYTYPE_KEYX` and/or `BR_KEYTYPE_SIGN`. The `BR_KEYTYPE_KEYX`
- * value allows full static ECDH, while the `BR_KEYTYPE_SIGN` value
- * allows ECDSA signatures. If ECDSA signatures are used, then an ECDSA
- * signature implementation must be provided; otherwise, the `iecdsa`
- * parameter may be 0.
- *
- * The `cert_issuer_key_type` value is either `BR_KEYTYPE_RSA` or
- * `BR_KEYTYPE_EC`; it is the type of the public key used the the CA
- * that issued (signed) the client certificate. That value is used with
- * full static ECDH: support of the certificate by the server depends
- * on how the certificate was signed. (Note: TLS 1.2 ignores this
- * parameter.)
+ * The private key is used only for ECDSA signatures: `allowed_usages`
+ * must include `BR_KEYTYPE_SIGN` (otherwise no certificate is sent).
+ * `BR_KEYTYPE_KEYX` is accepted but has no effect, and
+ * `cert_issuer_key_type` is not used: there is no static ECDH key
+ * exchange.
  *
  * \param cc                     server context.
  * \param chain                  server certificate chain to send.
  * \param chain_len              chain length (number of certificates).
  * \param sk                     server private key (EC).
  * \param allowed_usages         allowed private key usages.
- * \param cert_issuer_key_type   issuing CA's key type.
+ * \param cert_issuer_key_type   issuing CA's key type (not used).
  * \param iec                    EC core implementation.
  * \param iecdsa                 ECDSA signature implementation ("asn1" format).
  */
@@ -3176,8 +3093,6 @@ void br_ssl_client_set_single_ec(br_ssl_client_context *cc,
  *     | :-- | :----------------------- | :---------- | :----------------------------------------------- |
  *     |  1  | `BR_SSLKEYX_ECDHE_RSA`   | ECDHE_RSA   | ECDHE key exchange, key is RSA (signature)       |
  *     |  2  | `BR_SSLKEYX_ECDHE_ECDSA` | ECDHE_ECDSA | ECDHE key exchange, key is EC (signature)        |
- *     |  3  | `BR_SSLKEYX_ECDH_RSA`    | ECDH_RSA    | Key is EC (key exchange), cert signed with RSA   |
- *     |  4  | `BR_SSLKEYX_ECDH_ECDSA`  | ECDH_ECDSA  | Key is EC (key exchange), cert signed with ECDSA |
  *
  *   - Bits 8 to 11: symmetric encryption algorithm
  *
@@ -3219,8 +3134,6 @@ typedef uint16_t br_suite_translated[2];
 
 #define BR_SSLKEYX_ECDHE_RSA     1
 #define BR_SSLKEYX_ECDHE_ECDSA   2
-#define BR_SSLKEYX_ECDH_RSA      3
-#define BR_SSLKEYX_ECDH_ECDSA    4
 
 #define BR_SSLENC_AES128_CBC     1
 #define BR_SSLENC_AES256_CBC     2
@@ -3256,9 +3169,7 @@ typedef struct {
 	/**
 	 * \brief Hash function or algorithm for signing the ServerKeyExchange.
 	 *
-	 * This parameter is ignored for `TLS_ECDH_*` cipher
-	 * suites; it is used only for `TLS_ECDHE_*` suites, in
-	 * which the server _signs_ the ephemeral EC Diffie-Hellman
+	 * The server _signs_ the ephemeral EC Diffie-Hellman
 	 * parameters sent to the client.
 	 *
 	 * This identifier must be one of the following values:
@@ -3311,8 +3222,7 @@ typedef struct {
  * its permanent private key.
  *
  * The SSL server engine will invoke first `choose()`, once the
- * ClientHello message has been received, then either `do_keyx()`
- * `do_sign()`, depending on the cipher suite.
+ * ClientHello message has been received, then `do_sign()`.
  */
 typedef struct br_ssl_server_policy_class_ br_ssl_server_policy_class;
 struct br_ssl_server_policy_class_ {
@@ -3357,33 +3267,11 @@ struct br_ssl_server_policy_class_ {
 		br_ssl_server_choices *choices);
 
 	/**
-	 * \brief Perform key exchange (server part).
+	 * \brief Perform key exchange (server part): not used.
 	 *
-	 * This callback is invoked to perform the server-side cryptographic
-	 * operation for a key exchange that is not ECDHE, i.e. static
-	 * ECDH. This callback uses the private key.
-	 *
-	 * The provided `data` (of length `*len`
-	 * bytes) is the elliptic curve point from the client. The
-	 * callback shall multiply it with its private key, and store
-	 * the resulting X coordinate in `data`, starting at offset 0,
-	 * and set `*len` to the length of the X coordinate.
-	 *
-	 *   - If the input array does not have the proper length for
-	 *     an encoded curve point, then an error (0) shall be reported.
-	 *
-	 *   - If the input array has the proper length, then processing
-	 *     MUST be constant-time, even if the data is not a valid
-	 *     encoded point.
-	 *
-	 *   - This callback MUST check that the input point is valid.
-	 *
-	 * Returned value is 1 on success, 0 on error.
-	 *
-	 * \param pctx   policy context.
-	 * \param data   key exchange data from the client.
-	 * \param len    key exchange data length (in bytes).
-	 * \return  1 on success, 0 on error.
+	 * No supported cipher suite uses the server key for key
+	 * exchange: the engine never invokes this callback, which may
+	 * be `NULL`.
 	 */
 	uint32_t (*do_keyx)(const br_ssl_server_policy_class **pctx,
 		unsigned char *data, size_t *len);
@@ -3458,12 +3346,7 @@ typedef struct {
  * \brief A single-chain EC policy handler.
  *
  * This policy context uses a single certificate chain, and an EC
- * private key. The context can be restricted to only signatures or
- * only key exchange.
- *
- * Due to how TLS is defined, this context must be made aware whether
- * the server certificate was itself signed with RSA or ECDSA. The code
- * does not try to decode the certificate to obtain that information.
+ * private key (for signatures).
  *
  * Apart from the first field (vtable pointer), its contents are
  * opaque and shall not be accessed directly.
@@ -3698,8 +3581,6 @@ struct br_ssl_server_context_ {
  * -- character 1: key exchange
  *      e = ECDHE_RSA
  *      f = ECDHE_ECDSA
- *      u = ECDH_RSA
- *      v = ECDH_ECDSA
  * -- character 2: version / PRF
  *      2 = TLS 1.2 with SHA-256
  *      3 = TLS 1.2 with SHA-384
@@ -3732,15 +3613,13 @@ void br_ssl_server_init_full_rsa(br_ssl_server_context *cc,
  * all supported algorithms and cipher suites that rely on an EC
  * key pair. The protocol version is TLS 1.2.
  *
- * The key type of the CA that issued the server's certificate must
- * be provided, since it matters for ECDH cipher suites (ECDH_RSA
- * suites require a RSA-powered CA). The key type is either
- * `BR_KEYTYPE_RSA` or `BR_KEYTYPE_EC`.
+ * `cert_issuer_key_type` is not used: there is no static ECDH key
+ * exchange.
  *
  * \param cc                     server context to initialise.
  * \param chain                  server certificate chain.
  * \param chain_len              chain length (number of certificates).
- * \param cert_issuer_key_type   certificate issuer's key type.
+ * \param cert_issuer_key_type   certificate issuer's key type (not used).
  * \param sk                     EC private key.
  */
 void br_ssl_server_init_full_ec(br_ssl_server_context *cc,
@@ -3768,9 +3647,7 @@ void br_ssl_server_init_mine2g(br_ssl_server_context *cc,
  *
  * This profile uses only TLS_ECDHE_ECDSA_WITH_AES_128_GCM_SHA256.
  * Server key is EC, and ECDHE key exchange is used. This suite provides
- * forward security, with a higher CPU expense on the client and server
- * (by a factor of about 3 to 4), and a somewhat larger code footprint
- * (compared to "minu2g" and "minv2g").
+ * forward security.
  *
  * \param cc          server context to initialise.
  * \param chain       server certificate chain.
@@ -3778,46 +3655,6 @@ void br_ssl_server_init_mine2g(br_ssl_server_context *cc,
  * \param sk          EC private key.
  */
 void br_ssl_server_init_minf2g(br_ssl_server_context *cc,
-	const br_x509_certificate *chain, size_t chain_len,
-	const br_ec_private_key *sk);
-
-/**
- * \brief SSL server profile: minu2g.
- *
- * This profile uses only TLS_ECDH_RSA_WITH_AES_128_GCM_SHA256.
- * Server key is EC, and ECDH key exchange is used; the issuing CA used
- * a RSA key.
- *
- * The "minu2g" and "minv2g" profiles do not provide forward secrecy,
- * but are the lightest on the server (for CPU usage), and are rather
- * inexpensive on the client as well.
- *
- * \param cc          server context to initialise.
- * \param chain       server certificate chain.
- * \param chain_len   certificate chain length (number of certificate).
- * \param sk          EC private key.
- */
-void br_ssl_server_init_minu2g(br_ssl_server_context *cc,
-	const br_x509_certificate *chain, size_t chain_len,
-	const br_ec_private_key *sk);
-
-/**
- * \brief SSL server profile: minv2g.
- *
- * This profile uses only TLS_ECDH_ECDSA_WITH_AES_128_GCM_SHA256.
- * Server key is EC, and ECDH key exchange is used; the issuing CA used
- * an EC key.
- *
- * The "minu2g" and "minv2g" profiles do not provide forward secrecy,
- * but are the lightest on the server (for CPU usage), and are rather
- * inexpensive on the client as well.
- *
- * \param cc          server context to initialise.
- * \param chain       server certificate chain.
- * \param chain_len   certificate chain length (number of certificate).
- * \param sk          EC private key.
- */
-void br_ssl_server_init_minv2g(br_ssl_server_context *cc,
 	const br_x509_certificate *chain, size_t chain_len,
 	const br_ec_private_key *sk);
 
@@ -3987,22 +3824,18 @@ void br_ssl_server_set_single_rsa(br_ssl_server_context *cc,
  *
  * This function uses a policy context included in the server context.
  * It configures use of a single server certificate chain with an EC
- * private key. The `allowed_usages` is a combination of usages, namely
- * `BR_KEYTYPE_KEYX` and/or `BR_KEYTYPE_SIGN`; this enables or disables
- * the corresponding cipher suites (i.e. `TLS_ECDH_*` use the EC key for
- * key exchange, while `TLS_ECDHE_ECDSA_*` use the EC key for signatures).
- *
- * In order to support `TLS_ECDH_*` cipher suites (non-ephemeral ECDH),
- * the algorithm type of the key used by the issuing CA to sign the
- * server's certificate must be provided, as `cert_issuer_key_type`
- * parameter (this value is either `BR_KEYTYPE_RSA` or `BR_KEYTYPE_EC`).
+ * private key. The `allowed_usages` must include `BR_KEYTYPE_SIGN`: the
+ * supported cipher suites (`TLS_ECDHE_ECDSA_*`) use the EC key for
+ * signatures only. `BR_KEYTYPE_KEYX` has no effect, and
+ * `cert_issuer_key_type` is not used: there is no static ECDH key
+ * exchange.
  *
  * \param cc                     server context.
  * \param chain                  server certificate chain to send.
  * \param chain_len              chain length (number of certificates).
  * \param sk                     server private key (EC).
  * \param allowed_usages         allowed private key usages.
- * \param cert_issuer_key_type   issuing CA's key type.
+ * \param cert_issuer_key_type   issuing CA's key type (not used).
  * \param iec                    EC core implementation.
  * \param iecdsa                 ECDSA signature implementation ("asn1" format).
  */

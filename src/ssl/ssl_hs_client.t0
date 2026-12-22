@@ -594,16 +594,14 @@ verify_SKE_sig(br_ssl_client_context *ctx,
 }
 
 /*
- * Perform client-side ECDH (or ECDHE). The point that should be sent to
+ * Perform client-side ECDHE. The point that should be sent to
  * the server is written in the pad; returned value is either the point
  * length (in bytes), or -x on error, with 'x' being an error code.
  *
- * The point _from_ the server is taken from ecdhe_point[] if 'ecdhe'
- * is non-zero, or from the X.509 engine context if 'ecdhe' is zero
- * (for static ECDH).
+ * The point _from_ the server is taken from ecdhe_point[].
  */
 static int
-make_pms_ecdh(br_ssl_client_context *ctx, unsigned ecdhe, int prf_id)
+make_pms_ecdh(br_ssl_client_context *ctx, int prf_id)
 {
 	int curve;
 	unsigned char key[66], point[133];
@@ -611,20 +609,9 @@ make_pms_ecdh(br_ssl_client_context *ctx, unsigned ecdhe, int prf_id)
 	size_t glen, olen, point_len, xoff, xlen;
 	unsigned char mask;
 
-	if (ecdhe) {
-		curve = ctx->eng.ecdhe_curve;
-		point_src = ctx->eng.ecdhe_point;
-		point_len = ctx->eng.ecdhe_point_len;
-	} else {
-		const br_x509_class **xc;
-		const br_x509_pkey *pk;
-
-		xc = ctx->eng.x509ctx;
-		pk = (*xc)->get_pkey(xc, NULL);
-		curve = pk->key.ec.curve;
-		point_src = pk->key.ec.q;
-		point_len = pk->key.ec.qlen;
-	}
+	curve = ctx->eng.ecdhe_curve;
+	point_src = ctx->eng.ecdhe_point;
+	point_len = ctx->eng.ecdhe_point_len;
 	if ((ctx->eng.iec->supported_curves & ((uint32_t)1 << curve)) == 0) {
 		return -BR_ERR_INVALID_ALGORITHM;
 	}
@@ -685,41 +672,6 @@ make_pms_ecdh(br_ssl_client_context *ctx, unsigned ecdhe, int prf_id)
 	ctx->eng.iec->mulgen(point, key, olen, curve);
 	memcpy(ctx->eng.pad, point, glen);
 	return (int)glen;
-}
-
-/*
- * Perform full static ECDH. This occurs only in the context of client
- * authentication with certificates: the server uses an EC public key,
- * the cipher suite is of type ECDH (not ECDHE), the server requested a
- * client certificate and accepts static ECDH, the client has a
- * certificate with an EC public key in the same curve, and accepts
- * static ECDH as well.
- *
- * Returned value is 0 on success, -1 on error.
- */
-static int
-make_pms_static_ecdh(br_ssl_client_context *ctx, int prf_id)
-{
-	unsigned char point[133];
-	size_t point_len;
-	const br_x509_class **xc;
-	const br_x509_pkey *pk;
-
-	xc = ctx->eng.x509ctx;
-	pk = (*xc)->get_pkey(xc, NULL);
-	point_len = pk->key.ec.qlen;
-	if (point_len > sizeof point) {
-		return -1;
-	}
-	memcpy(point, pk->key.ec.q, point_len);
-	if (!(*ctx->client_auth_vtable)->do_keyx(
-		ctx->client_auth_vtable, point, &point_len))
-	{
-		return -1;
-	}
-	br_ssl_engine_compute_master(&ctx->eng,
-		prf_id, point, point_len);
-	return 0;
 }
 
 /*
@@ -1628,26 +1580,13 @@ cc: DEBUG-BLOB ( addr len -- ) {
 	then
 	;
 
-cc: set-server-curve ( -- ) {
-	const br_x509_class *xc;
-	const br_x509_pkey *pk;
-
-	xc = *(ENG->x509ctx);
-	pk = xc->get_pkey(ENG->x509ctx, NULL);
-	CTX->server_curve =
-		(pk->key_type == BR_KEYTYPE_EC) ? pk->key.ec.curve : 0;
-}
-
 \ Read Certificate message from server.
 : read-Certificate-from-server ( -- )
 	addr-cipher_suite get16 expected-key-type
 	-1 read-Certificate
 	dup 0< if neg fail then
 	dup ifnot ERR_UNEXPECTED fail then
-	over and <> if ERR_WRONG_KEY_USAGE fail then
-
-	\ Set server curve (used for static ECDH).
-	set-server-curve ;
+	over and <> if ERR_WRONG_KEY_USAGE fail then ;
 
 \ Verify signature on ECDHE point sent by the server.
 \   'hash' is the hash function to use (2 to 6), plus 0x10 for RSA-PSS
@@ -1812,53 +1751,28 @@ cc: get-client-chain ( auth_types -- ) {
 \ Parse CertificateRequest. Header has already been read.
 : read-contents-CertificateRequest ( lim -- )
 	\ Read supported client authentication types. We keep only
-	\ RSA, ECDSA, and ECDH.
+	\ RSA and ECDSA signatures.
 	0 { auth_types }
 	read8 open-elt
 	begin dup while
 		read8 case
 			1  of 0x0000FF endof
 			64 of 0x00FF00 endof
-			65 of 0x010000 endof
-			66 of 0x020000 endof
 			0 swap
 		endcase
 		auth_types or >auth_types
 	repeat
 	close-elt
 
-	\ Full static ECDH is allowed only if the cipher suite is ECDH
-	\ (not ECDHE). It would be theoretically feasible to use static
-	\ ECDH on the client side with an ephemeral key pair from the
-	\ server, but RFC 4492 (section 3) forbids it because ECDHE suites
-	\ are supposed to provide forward secrecy, and static ECDH would
-	\ negate that property.
-	addr-cipher_suite get16 use-ecdh? ifnot
-		auth_types 0xFFFF and >auth_types
-	then
-
-	\ Note: if the cipher suite is ECDH, then the X.509 validation
-	\ engine was invoked with the BR_KEYTYPE_EC | BR_KEYTYPE_KEYX
-	\ combination, so the server's public key has already been
-	\ checked to be fit for a key exchange.
-
-	\ With TLS 1.2:
-	\  - rsa_fixed_ecdh and ecdsa_fixed_ecdh are synoymous.
-	\  - There is an explicit list of supported sign+hash.
-	\  - The ECDH flags must be adjusted for RSA/ECDSA support.
+	\ With TLS 1.2, there is an explicit list of supported sign+hash.
 	read-list-sign-algos dup addr-hashes set32
 
 	\ Trim down the list depending on what hash functions
 	\ we support (since the hashing itself is done by the SSL
 	\ engine, not by the certificate handler).
-	supported-hash-functions drop dup 8 << or 0x030000 or and
+	supported-hash-functions drop dup 8 << or and
 
-	auth_types and
-	auth_types 0x030000 and if
-		dup 0x0000FF and if 0x010000 or then
-		dup 0x00FF00 and if 0x020000 or then
-	then
-	>auth_types
+	auth_types and >auth_types
 
 	\ Parse list of anchor DN.
 	read-anchor-dn-list
@@ -1875,26 +1789,16 @@ cc: get-client-chain ( auth_types -- ) {
 \ : write-empty-Certificate ( -- )
 \ 	11 write8 3 write24 0 write24 ;
 
-cc: do-ecdh ( echde prf_id -- ulen ) {
+cc: do-ecdh ( prf_id -- ulen ) {
 	unsigned prf_id = T0_POP();
-	unsigned ecdhe = T0_POP();
 	int x;
 
-	x = make_pms_ecdh(CTX, ecdhe, prf_id);
+	x = make_pms_ecdh(CTX, prf_id);
 	if (x < 0) {
 		br_ssl_engine_fail(ENG, -x);
 		T0_CO();
 	} else {
 		T0_PUSH(x);
-	}
-}
-
-cc: do-static-ecdh ( prf-id -- ) {
-	unsigned prf_id = T0_POP();
-
-	if (make_pms_static_ecdh(CTX, prf_id) < 0) {
-		br_ssl_engine_fail(ENG, BR_ERR_INVALID_ALGORITHM);
-		T0_CO();
 	}
 }
 
@@ -1912,14 +1816,13 @@ cc: do-client-sign ( -- sig_len ) {
 \ Write ClientKeyExchange.
 : write-ClientKeyExchange ( -- )
 	16 write8
-	addr-cipher_suite get16
-	dup use-ecdhe? swap prf-id do-ecdh
+	addr-cipher_suite get16 prf-id do-ecdh
 	dup 1+ write24
 	dup write8
 	addr-pad swap write-blob ;
 
 \ Write CertificateVerify. This is invoked only if a client certificate
-\ was requested and sent, and the authentication is not full static ECDH.
+\ was requested and sent.
 : write-CertificateVerify ( -- )
 	do-client-sign
 	15 write8 dup 4 + write24
@@ -2292,12 +2195,8 @@ cc: tls13-client-sign ( -- scheme sig-len ) {
 		\ cipher suite.
 		read-Certificate-from-server
 
-		\ Depending on cipher suite, we may now expect a
-		\ ServerKeyExchange.
-		addr-cipher_suite get16 expected-key-type
-		CX 0 63 { BR_KEYTYPE_SIGN } and if
-			read-ServerKeyExchange
-		then
+		\ All cipher suites use ECDHE.
+		read-ServerKeyExchange
 
 		\ Get next header.
 		read-handshake-header
@@ -2327,19 +2226,10 @@ cc: tls13-client-sign ( -- scheme sig-len ) {
 			\ empty).
 			write-Certificate
 
-			\ If using static ECDH, then the ClientKeyExchange
-			\ is empty, and there is no CertificateVerify.
-			\ Otherwise, there is a ClientKeyExchange; there
-			\ will then be a CertificateVerify if a client chain
+			\ There is a CertificateVerify if a client chain
 			\ was indeed sent.
-			addr-hash_id get8 0xFF = if
-				drop
-				16 write8 0 write24
-				addr-cipher_suite get16 prf-id do-static-ecdh
-			else
-				write-ClientKeyExchange
-				if write-CertificateVerify then
-			then
+			write-ClientKeyExchange
+			if write-CertificateVerify then
 		else
 			write-ClientKeyExchange
 		then

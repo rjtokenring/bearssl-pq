@@ -148,7 +148,6 @@ typedef struct {
 	br_x509_certificate *chain;
 	size_t chain_len;
 	private_key *sk;
-	int issuer_key_type;
 	br_ssl_engine_context *eng;
 } ccert_context;
 
@@ -258,15 +257,13 @@ cc_choose(const br_ssl_client_certificate_class **pctx,
 	br_ssl_client_certificate *choices)
 {
 	ccert_context *zc;
-	int scurve;
 
 	zc = (ccert_context *)pctx;
 	zc->eng = (br_ssl_engine_context *)&cc->eng;
-	scurve = br_ssl_client_get_server_curve(cc);
 
 	/*
 	 * TLS 1.3: RSA-PSS (any of the allowed hashes) or ECDSA with the
-	 * hash of the key curve; no static ECDH.
+	 * hash of the key curve.
 	 */
 	if (br_ssl_engine_get_version(&cc->eng) >= BR_TLS13) {
 		int h;
@@ -320,20 +317,6 @@ cc_choose(const br_ssl_client_certificate_class **pctx,
 			print_hashes(auth_types >> 8, hashes >> 8);
 			fprintf(stderr, "\n");
 		}
-		if ((auth_types & 0x010000) != 0) {
-			fprintf(stderr, "supported:"
-				" fixed ECDH (cert signed with RSA)\n");
-		}
-		if ((auth_types & 0x020000) != 0) {
-			fprintf(stderr, "supported:"
-				" fixed ECDH (cert signed with ECDSA)\n");
-		}
-		if (scurve) {
-			fprintf(stderr, "server key curve: %s (%d)\n",
-				ec_curve_name(scurve), scurve);
-		} else {
-			fprintf(stderr, "server key is not EC\n");
-		}
 	}
 	switch (zc->sk->key_type) {
 	case BR_KEYTYPE_RSA:
@@ -350,23 +333,6 @@ cc_choose(const br_ssl_client_certificate_class **pctx,
 		}
 		break;
 	case BR_KEYTYPE_EC:
-		if (zc->issuer_key_type != 0
-			&& scurve == zc->sk->key.ec.curve)
-		{
-			int x;
-
-			x = (zc->issuer_key_type == BR_KEYTYPE_RSA) ? 16 : 17;
-			if (((auth_types >> x) & 1) != 0) {
-				if (zc->verbose) {
-					fprintf(stderr, "using static ECDH\n");
-				}
-				choices->auth_type = BR_AUTH_ECDH;
-				choices->hash_id = -1;
-				choices->chain = zc->chain;
-				choices->chain_len = zc->chain_len;
-				return;
-			}
-		}
 		if ((choices->hash_id = choose_hash(auth_types >> 8)) >= 0) {
 			if (zc->verbose) {
 				fprintf(stderr, "using ECDSA, hash = %d (%s)\n",
@@ -385,25 +351,6 @@ cc_choose(const br_ssl_client_certificate_class **pctx,
 	}
 	choices->chain = NULL;
 	choices->chain_len = 0;
-}
-
-static uint32_t
-cc_do_keyx(const br_ssl_client_certificate_class **pctx,
-	unsigned char *data, size_t *len)
-{
-	const br_ec_impl *iec;
-	ccert_context *zc;
-	size_t xoff, xlen;
-	uint32_t r;
-
-	zc = (ccert_context *)pctx;
-	iec = br_ec_get_default();
-	r = iec->mul(data, *len, zc->sk->key.ec.x,
-		zc->sk->key.ec.xlen, zc->sk->key.ec.curve);
-	xoff = iec->xoff(zc->sk->key.ec.curve, &xlen);
-	memmove(data, data + xoff, xlen);
-	*len = xlen;
-	return r;
 }
 
 static size_t
@@ -504,7 +451,7 @@ static const br_ssl_client_certificate_class ccert_vtable = {
 	cc_end_name,
 	cc_end_name_list,
 	cc_choose,
-	cc_do_keyx,
+	0, /* do_keyx: not used */
 	cc_do_sign
 };
 
@@ -539,8 +486,6 @@ usage_client(void)
 "   -cert file      set client certificate chain\n");
 	fprintf(stderr,
 "   -key file       set client private key (for certificate authentication)\n");
-	fprintf(stderr,
-"   -nostaticecdh   prohibit full-static ECDH (client certificate)\n");
 	fprintf(stderr,
 "   -list           list supported names (protocols, algorithms...)\n");
 	fprintf(stderr,
@@ -591,7 +536,6 @@ do_client(int argc, char *argv[])
 	br_x509_certificate *chain;
 	size_t chain_len;
 	private_key *sk;
-	int nostaticecdh;
 	unsigned char *iobuf;
 	size_t iobuf_len;
 	size_t minhello_len;
@@ -616,7 +560,6 @@ do_client(int argc, char *argv[])
 	chain = NULL;
 	chain_len = 0;
 	sk = NULL;
-	nostaticecdh = 0;
 	iobuf = NULL;
 	iobuf_len = 0;
 	minhello_len = (size_t)-1;
@@ -732,8 +675,6 @@ do_client(int argc, char *argv[])
 			if (sk == NULL) {
 				goto client_exit_error;
 			}
-		} else if (eqstr(arg, "-nostaticecdh")) {
-			nostaticecdh = 1;
 		} else if (eqstr(arg, "-list")) {
 			list_names();
 			goto client_exit;
@@ -1027,9 +968,6 @@ do_client(int argc, char *argv[])
 		if ((req & REQ_ECDHE_ECDSA) != 0) {
 			br_ssl_engine_set_default_ecdsa(&cc.eng);
 		}
-		if ((req & REQ_ECDH) != 0) {
-			br_ssl_engine_set_default_ec(&cc.eng);
-		}
 		if ((req & REQ_TLS13) != 0) {
 			/*
 			 * TLS 1.3: key share (X25519MLKEM768 too), both
@@ -1117,14 +1055,6 @@ do_client(int argc, char *argv[])
 		zc.chain = chain;
 		zc.chain_len = chain_len;
 		zc.sk = sk;
-		if (nostaticecdh || sk->key_type != BR_KEYTYPE_EC) {
-			zc.issuer_key_type = 0;
-		} else {
-			zc.issuer_key_type = get_cert_signer_algo(&chain[0]);
-			if (zc.issuer_key_type == 0) {
-				goto client_exit_error;
-			}
-		}
 		br_ssl_client_set_client_certificate(&cc, &zc.vtable);
 	}
 

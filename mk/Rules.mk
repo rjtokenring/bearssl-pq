@@ -233,8 +233,6 @@ OBJ = $(OBJSETTINGS) \
  $(OBJDIR)$Pssl_server_mine2g$O \
  $(OBJDIR)$Pssl_server_minf2c$O \
  $(OBJDIR)$Pssl_server_minf2g$O \
- $(OBJDIR)$Pssl_server_minu2g$O \
- $(OBJDIR)$Pssl_server_minv2g$O \
  $(OBJDIR)$Ptls13_kdf$O \
  $(OBJDIR)$Paes_big_cbcdec$O \
  $(OBJDIR)$Paes_big_cbcenc$O \
@@ -1068,12 +1066,6 @@ $(OBJDIR)$Pssl_server_minf2c$O: src$Pssl$Pssl_server_minf2c.c $(HEADERSPRIV) $(O
 
 $(OBJDIR)$Pssl_server_minf2g$O: src$Pssl$Pssl_server_minf2g.c $(HEADERSPRIV) $(OBJSETTINGS)
 	$(CC) $(CFLAGS) $(INCFLAGS) $(CCOUT)$(OBJDIR)$Pssl_server_minf2g$O src$Pssl$Pssl_server_minf2g.c
-
-$(OBJDIR)$Pssl_server_minu2g$O: src$Pssl$Pssl_server_minu2g.c $(HEADERSPRIV) $(OBJSETTINGS)
-	$(CC) $(CFLAGS) $(INCFLAGS) $(CCOUT)$(OBJDIR)$Pssl_server_minu2g$O src$Pssl$Pssl_server_minu2g.c
-
-$(OBJDIR)$Pssl_server_minv2g$O: src$Pssl$Pssl_server_minv2g.c $(HEADERSPRIV) $(OBJSETTINGS)
-	$(CC) $(CFLAGS) $(INCFLAGS) $(CCOUT)$(OBJDIR)$Pssl_server_minv2g$O src$Pssl$Pssl_server_minv2g.c
 
 $(OBJDIR)$Ptls13_kdf$O: src$Pssl$Ptls13_kdf.c $(HEADERSPRIV) $(OBJSETTINGS)
 	$(CC) $(CFLAGS) $(INCFLAGS) $(CCOUT)$(OBJDIR)$Ptls13_kdf$O src$Pssl$Ptls13_kdf.c

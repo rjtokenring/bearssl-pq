@@ -10455,8 +10455,8 @@ test_TLS12_min_version(void)
 /*
  * Check that some cipher suites are not supported: the full client does
  * not offer them, a client configured with them fails, and a server
- * (also when configured with them) finds no common suite with a client
- * that offers suites[0] alone.
+ * with a RSA or an EC key (also when configured with them) finds no
+ * common suite with a client that offers suites[0] alone.
  */
 static void
 check_suites_refused(const uint16_t *suites, size_t num_suites)
@@ -10515,9 +10515,15 @@ check_suites_refused(const uint16_t *suites, size_t num_suites)
 	fflush(stdout);
 
 	scripted_client_hello(ch, BR_TLS12, suites[0]);
-	for (i = 0; i < 2; i ++) {
-		br_ssl_server_init_full_rsa(&mv_sc, &chain, 1, &RSA_SK);
-		if (i == 1) {
+	for (i = 0; i < 4; i ++) {
+		if (i < 2) {
+			br_ssl_server_init_full_rsa(&mv_sc,
+				&chain, 1, &RSA_SK);
+		} else {
+			br_ssl_server_init_full_ec(&mv_sc,
+				&chain, 1, BR_KEYTYPE_EC, &EC_P256_PRIV);
+		}
+		if ((i & 1) != 0) {
 			br_ssl_engine_set_suites(&mv_sc.eng,
 				suites, num_suites);
 		}
@@ -10575,6 +10581,100 @@ test_TLS_no_static_RSA(void)
 	printf("Test TLS without static RSA key exchange: ");
 	fflush(stdout);
 	check_suites_refused(suites, sizeof suites / sizeof suites[0]);
+	printf(" done.\n");
+	fflush(stdout);
+}
+
+static void
+test_TLS_no_static_ECDH(void)
+{
+	static const uint16_t suites[] = {
+		BR_TLS_ECDH_ECDSA_WITH_AES_128_GCM_SHA256,
+		BR_TLS_ECDH_RSA_WITH_AES_128_GCM_SHA256,
+		BR_TLS_ECDH_ECDSA_WITH_AES_256_GCM_SHA384,
+		BR_TLS_ECDH_RSA_WITH_AES_256_GCM_SHA384,
+		BR_TLS_ECDH_ECDSA_WITH_AES_128_CBC_SHA256,
+		BR_TLS_ECDH_RSA_WITH_AES_128_CBC_SHA256,
+		BR_TLS_ECDH_ECDSA_WITH_AES_256_CBC_SHA384,
+		BR_TLS_ECDH_RSA_WITH_AES_256_CBC_SHA384,
+		BR_TLS_ECDH_ECDSA_WITH_AES_128_CBC_SHA,
+		BR_TLS_ECDH_RSA_WITH_AES_128_CBC_SHA,
+		BR_TLS_ECDH_ECDSA_WITH_AES_256_CBC_SHA,
+		BR_TLS_ECDH_RSA_WITH_AES_256_CBC_SHA
+	};
+
+	printf("Test TLS without static ECDH key exchange: ");
+	fflush(stdout);
+	check_suites_refused(suites, sizeof suites / sizeof suites[0]);
+	printf(" done.\n");
+	fflush(stdout);
+}
+
+/*
+ * EC client certificate set with BR_KEYTYPE_KEYX | BR_KEYTYPE_SIGN: the
+ * handler signs with ECDSA (TLS 1.2 and 1.3), whatever the server also
+ * claims to accept (bits 16 and 17). With BR_KEYTYPE_KEYX alone, it has
+ * no certificate to send.
+ */
+static void
+test_TLS_client_ec_usages(void)
+{
+	static const unsigned char dummy_cert[] = { 0x30, 0x00 };
+	static const br_x509_certificate chain = {
+		(unsigned char *)dummy_cert, sizeof dummy_cert
+	};
+	static const unsigned versions[] = { BR_TLS12, BR_TLS13 };
+	unsigned char hv[br_sha256_SIZE], sig[139];
+	size_t u, sig_len;
+
+	printf("Test TLS client EC key usages: ");
+	fflush(stdout);
+	memset(hv, 0x5A, sizeof hv);
+	for (u = 0; u < 4; u ++) {
+		const br_ssl_client_certificate_class **vt;
+		br_ssl_client_certificate choices;
+		int sign;
+
+		sign = (u < 2);
+		br_ssl_client_init_full(&dg_cc, &dg_xc, NULL, 0);
+		br_ssl_client_set_single_ec(&dg_cc, &chain, 1, &EC_P256_PRIV,
+			BR_KEYTYPE_KEYX | (sign ? BR_KEYTYPE_SIGN : 0),
+			BR_KEYTYPE_EC, br_ec_get_default(),
+			br_ecdsa_sign_asn1_get_default());
+		dg_cc.eng.session.version = versions[u & 1];
+		vt = dg_cc.client_auth_vtable;
+		memset(&choices, 0xFF, sizeof choices);
+		(*vt)->choose(vt, &dg_cc,
+			0x030000 | ((uint32_t)1 << (8 + br_sha256_ID)),
+			&choices);
+		if (!sign) {
+			if (choices.chain != NULL || choices.chain_len != 0) {
+				fprintf(stderr, "certificate selected\n");
+				exit(EXIT_FAILURE);
+			}
+			continue;
+		}
+		if (choices.auth_type != BR_AUTH_ECDSA
+			|| choices.hash_id != br_sha256_ID
+			|| choices.chain != &chain || choices.chain_len != 1)
+		{
+			fprintf(stderr, "wrong choice: auth %d, hash %d\n",
+				choices.auth_type, choices.hash_id);
+			exit(EXIT_FAILURE);
+		}
+		memcpy(sig, hv, sizeof hv);
+		sig_len = (*vt)->do_sign(vt, choices.hash_id,
+			sizeof hv, sig, sizeof sig);
+		if (sig_len == 0 || !br_ecdsa_vrfy_asn1_get_default()(
+			br_ec_get_default(), hv, sizeof hv,
+			&EC_P256_PUB, sig, sig_len))
+		{
+			fprintf(stderr, "wrong signature\n");
+			exit(EXIT_FAILURE);
+		}
+		printf(".");
+		fflush(stdout);
+	}
 	printf(" done.\n");
 	fflush(stdout);
 }
@@ -11565,6 +11665,8 @@ static const struct {
 	STU(TLS12_min_version),
 	STU(TLS_no_3DES),
 	STU(TLS_no_static_RSA),
+	STU(TLS_no_static_ECDH),
+	STU(TLS_client_ec_usages),
 	STU(TLS13_client_full),
 	STU(TLS13_renegotiation),
 	STU(TLS12_client_sign_hash),
