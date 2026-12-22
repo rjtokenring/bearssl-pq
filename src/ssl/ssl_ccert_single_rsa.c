@@ -70,6 +70,7 @@ cc_choose(const br_ssl_client_certificate_class **pctx,
 	x = br_ssl_choose_hash((unsigned)auth_types);
 	if (x == 0 && (auth_types & 1) == 0) {
 		memset(choices, 0, sizeof *choices);
+		return;
 	}
 	choices->auth_type = BR_AUTH_RSA;
 	choices->hash_id = x;
@@ -168,7 +169,16 @@ br_ssl_client_set_single_rsa(br_ssl_client_context *cc,
 	cc->client_auth.single_rsa.chain_len = chain_len;
 	cc->client_auth.single_rsa.sk = sk;
 	cc->client_auth.single_rsa.irsasign = irsasign;
-	cc->client_auth.single_rsa.irsapsssign = 0;
+
+	/*
+	 * TLS 1.3 needs RSA-PSS. The default PKCS#1 v1.5 implementation
+	 * computes with the key values in *sk, hence the default RSA-PSS
+	 * implementation can use that key too. Another implementation may
+	 * keep the key elsewhere, e.g. in a secure element.
+	 */
+	cc->client_auth.single_rsa.irsapsssign =
+		irsasign == br_rsa_pkcs1_sign_get_default()
+		? br_rsa_pss_sign_get_default() : 0;
 	cc->client_auth.single_rsa.eng = NULL;
 	cc->client_auth_vtable = &cc->client_auth.single_rsa.vtable;
 }

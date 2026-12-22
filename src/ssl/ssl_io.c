@@ -43,6 +43,60 @@ br_sslio_init(br_sslio_context *ctx,
 }
 
 /*
+ * Send some record data (the engine state must include SENDREC). Returned
+ * value is 0 on success, -1 on error.
+ */
+static int
+send_rec(br_sslio_context *ctx)
+{
+	unsigned char *buf;
+	size_t len;
+	int wlen;
+
+	buf = br_ssl_engine_sendrec_buf(ctx->engine, &len);
+	wlen = ctx->low_write(ctx->write_context, buf, len);
+	if (wlen < 0) {
+		/*
+		 * If we received a close_notify and we still send
+		 * something, then we have our own response close_notify to
+		 * send, and the peer is allowed by RFC 5246 not to wait
+		 * for it.
+		 */
+		if (!ctx->engine->shutdown_recv) {
+			br_ssl_engine_fail(ctx->engine, BR_ERR_IO);
+		}
+		return -1;
+	}
+	if (wlen > 0) {
+		br_ssl_engine_sendrec_ack(ctx->engine, wlen);
+	}
+	return 0;
+}
+
+/*
+ * Receive some record data (the engine state must include RECVREC), with
+ * a single call to low_read(). Returned value is 0 on success, -1 on error.
+ */
+static int
+recv_rec(br_sslio_context *ctx)
+{
+	unsigned char *buf;
+	size_t len;
+	int rlen;
+
+	buf = br_ssl_engine_recvrec_buf(ctx->engine, &len);
+	rlen = ctx->low_read(ctx->read_context, buf, len);
+	if (rlen < 0) {
+		br_ssl_engine_fail(ctx->engine, BR_ERR_IO);
+		return -1;
+	}
+	if (rlen > 0) {
+		br_ssl_engine_recvrec_ack(ctx->engine, rlen);
+	}
+	return 0;
+}
+
+/*
  * Run the engine, until the specified target state is achieved, or
  * an error occurs. The target state is SENDAPP, RECVAPP, or the
  * combination of both (the combination matches either). When a match is
@@ -64,28 +118,8 @@ run_until(br_sslio_context *ctx, unsigned target)
 		 * precedence over everything else.
 		 */
 		if (state & BR_SSL_SENDREC) {
-			unsigned char *buf;
-			size_t len;
-			int wlen;
-
-			buf = br_ssl_engine_sendrec_buf(ctx->engine, &len);
-			wlen = ctx->low_write(ctx->write_context, buf, len);
-			if (wlen < 0) {
-				/*
-				 * If we received a close_notify and we
-				 * still send something, then we have our
-				 * own response close_notify to send, and
-				 * the peer is allowed by RFC 5246 not to
-				 * wait for it.
-				 */
-				if (!ctx->engine->shutdown_recv) {
-					br_ssl_engine_fail(
-						ctx->engine, BR_ERR_IO);
-				}
+			if (send_rec(ctx) < 0) {
 				return -1;
-			}
-			if (wlen > 0) {
-				br_ssl_engine_sendrec_ack(ctx->engine, wlen);
 			}
 			continue;
 		}
@@ -115,18 +149,8 @@ run_until(br_sslio_context *ctx, unsigned target)
 		 * until a new record is obtained.
 		 */
 		if (state & BR_SSL_RECVREC) {
-			unsigned char *buf;
-			size_t len;
-			int rlen;
-
-			buf = br_ssl_engine_recvrec_buf(ctx->engine, &len);
-			rlen = ctx->low_read(ctx->read_context, buf, len);
-			if (rlen < 0) {
-				br_ssl_engine_fail(ctx->engine, BR_ERR_IO);
+			if (recv_rec(ctx) < 0) {
 				return -1;
-			}
-			if (rlen > 0) {
-				br_ssl_engine_recvrec_ack(ctx->engine, rlen);
 			}
 			continue;
 		}
@@ -161,6 +185,72 @@ br_sslio_read(br_sslio_context *ctx, void *dst, size_t len)
 	}
 	memcpy(dst, buf, alen);
 	br_ssl_engine_recvapp_ack(ctx->engine, alen);
+	return (int)alen;
+}
+
+/*
+ * Send the pending record data, then, if there is no application data to
+ * read, call low_read() once. The application data (possibly none) is
+ * returned in *buf and *len. Returned value is 0 on success, -1 on error
+ * or closure.
+ */
+static int
+poll_recvapp(br_sslio_context *ctx, unsigned char **buf, size_t *len)
+{
+	unsigned state;
+
+	state = br_ssl_engine_current_state(ctx->engine);
+	while (state & BR_SSL_SENDREC) {
+		if (send_rec(ctx) < 0) {
+			return -1;
+		}
+		state = br_ssl_engine_current_state(ctx->engine);
+	}
+	if ((state & (BR_SSL_RECVREC | BR_SSL_RECVAPP)) == BR_SSL_RECVREC) {
+		if (recv_rec(ctx) < 0) {
+			return -1;
+		}
+		state = br_ssl_engine_current_state(ctx->engine);
+	}
+	if (state & BR_SSL_CLOSED) {
+		return -1;
+	}
+	*buf = br_ssl_engine_recvapp_buf(ctx->engine, len);
+	return 0;
+}
+
+/* see bearssl_ssl.h */
+int
+br_sslio_read_available(br_sslio_context *ctx)
+{
+	unsigned char *buf;
+	size_t alen;
+
+	if (poll_recvapp(ctx, &buf, &alen) < 0) {
+		return -1;
+	}
+	return (int)alen;
+}
+
+/* see bearssl_ssl.h */
+int
+br_sslio_peek(br_sslio_context *ctx, void *dst, size_t len)
+{
+	unsigned char *buf;
+	size_t alen;
+
+	if (len == 0) {
+		return 0;
+	}
+	if (poll_recvapp(ctx, &buf, &alen) < 0) {
+		return -1;
+	}
+	if (alen > len) {
+		alen = len;
+	}
+	if (alen > 0) {
+		memcpy(dst, buf, alen);
+	}
 	return (int)alen;
 }
 

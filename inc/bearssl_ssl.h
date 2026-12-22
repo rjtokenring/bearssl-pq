@@ -3019,6 +3019,12 @@ br_ssl_client_forget_session(br_ssl_client_context *cc)
  * for the duration of the connection, since they might be invoked
  * again upon renegotiations.
  *
+ * With TLS 1.3, RSA signatures are RSA-PSS. If `irsasign` is the default
+ * implementation (`br_rsa_pkcs1_sign_get_default()`), then the default
+ * RSA-PSS implementation is set too. With another implementation, no
+ * certificate is sent with TLS 1.3, unless an RSA-PSS implementation is
+ * set with `br_ssl_client_set_single_rsa_pss()`.
+ *
  * \param cc          SSL client context.
  * \param chain       client certificate chain (SSL order: EE comes first).
  * \param chain_len   client chain length (number of certificates).
@@ -3033,12 +3039,14 @@ void br_ssl_client_set_single_rsa(br_ssl_client_context *cc,
  * \brief Set the RSA-PSS signature implementation for the single RSA
  * client certificate.
  *
- * Needed for client authentication with TLS 1.3, where RSA signatures
- * are RSA-PSS. Call it after `br_ssl_client_set_single_rsa()`. The salt
- * comes from the engine random generator.
+ * This is used for client authentication with TLS 1.3, where RSA
+ * signatures are RSA-PSS. Call it after `br_ssl_client_set_single_rsa()`,
+ * which sets the default implementation or none. The salt comes from the
+ * engine random generator.
  *
  * \param cc            client context.
- * \param irsapsssign   RSA-PSS signature implementation.
+ * \param irsapsssign   RSA-PSS signature implementation, or 0 for no
+ *                      client certificate with TLS 1.3.
  */
 void br_ssl_client_set_single_rsa_pss(br_ssl_client_context *cc,
 	br_rsa_pss_sign irsapsssign);
@@ -4062,6 +4070,48 @@ int br_sslio_read(br_sslio_context *cc, void *dst, size_t len);
  * \return  0 on success, or -1 on error.
  */
 int br_sslio_read_all(br_sslio_context *cc, void *dst, size_t len);
+
+/**
+ * \brief Get the number of application data bytes that can be read
+ * immediately.
+ *
+ * This call does not wait for application data. It sends the pending
+ * record data, if any; then, if no application data is available, it
+ * calls `low_read()` once. With a `low_read()` that returns 0 when the
+ * transport has no data, the call returns at once (0 is allowed here:
+ * `low_read()` is not invoked again). With a `low_read()` that blocks,
+ * this call blocks too.
+ *
+ * A record may need several calls to be received: 0 means that there is
+ * no data yet, not that the peer sent nothing. When the returned value is
+ * not zero, `br_sslio_read()` returns without waiting. With a shared
+ * input/output buffer, data written but not flushed prevents reception:
+ * call `br_sslio_flush()` first.
+ *
+ * On error or SSL closure, this function returns -1.
+ *
+ * \param cc    SSL wrapper context.
+ * \return  number of bytes available (possibly 0), or -1 on error.
+ */
+int br_sslio_read_available(br_sslio_context *cc);
+
+/**
+ * \brief Read application data without consuming it.
+ *
+ * The bytes copied into `dst` are returned again by the next call to
+ * `br_sslio_peek()` or `br_sslio_read()`. This call does not wait for
+ * application data: it follows the same rules as
+ * `br_sslio_read_available()`, and returns 0 if there is no data yet (or
+ * if `len` is zero).
+ *
+ * On error or SSL closure, this function returns -1.
+ *
+ * \param cc    SSL wrapper context.
+ * \param dst   destination buffer for application data.
+ * \param len   maximum number of bytes to obtain.
+ * \return  number of bytes obtained (possibly 0), or -1 on error.
+ */
+int br_sslio_peek(br_sslio_context *cc, void *dst, size_t len);
 
 /**
  * \brief Write some application data unto a SSL connection.

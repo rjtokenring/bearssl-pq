@@ -10680,6 +10680,133 @@ test_TLS_client_ec_usages(void)
 }
 
 /*
+ * RSA client certificate: with a server that accepts no RSA signature
+ * (ECDSA with SHA-256 only), there is no certificate to send.
+ */
+static void
+test_TLS_client_rsa_no_hash(void)
+{
+	static const unsigned char dummy_cert[] = { 0x30, 0x00 };
+	static const br_x509_certificate chain = {
+		(unsigned char *)dummy_cert, sizeof dummy_cert
+	};
+	static const unsigned versions[] = { BR_TLS12, BR_TLS13 };
+	size_t u;
+
+	printf("Test TLS client RSA without common hash: ");
+	fflush(stdout);
+	for (u = 0; u < 2; u ++) {
+		const br_ssl_client_certificate_class **vt;
+		br_ssl_client_certificate choices;
+
+		br_ssl_client_init_full(&dg_cc, &dg_xc, NULL, 0);
+		br_ssl_client_set_single_rsa(&dg_cc, &chain, 1, &RSA_SK,
+			br_rsa_pkcs1_sign_get_default());
+		br_ssl_client_set_single_rsa_pss(&dg_cc,
+			br_rsa_pss_sign_get_default());
+		dg_cc.eng.session.version = versions[u];
+		vt = dg_cc.client_auth_vtable;
+		memset(&choices, 0xFF, sizeof choices);
+		(*vt)->choose(vt, &dg_cc,
+			(uint32_t)1 << (8 + br_sha256_ID), &choices);
+		if (choices.chain != NULL || choices.chain_len != 0) {
+			fprintf(stderr, "certificate selected (0x%04X)\n",
+				versions[u]);
+			exit(EXIT_FAILURE);
+		}
+		printf(".");
+		fflush(stdout);
+	}
+	printf(" done.\n");
+	fflush(stdout);
+}
+
+static uint32_t
+rsa_sign_custom(const unsigned char *hash_oid,
+	const unsigned char *hash, size_t hash_len,
+	const br_rsa_private_key *sk, unsigned char *x)
+{
+	return br_rsa_pkcs1_sign_get_default()(hash_oid,
+		hash, hash_len, sk, x);
+}
+
+/*
+ * RSA client certificate with TLS 1.3 (RSA-PSS signatures): the default
+ * PKCS#1 v1.5 implementation comes with the default RSA-PSS one. With
+ * another implementation, or RSA-PSS disabled, there is no certificate
+ * to send.
+ */
+static void
+test_TLS13_client_rsa_pss(void)
+{
+	static const unsigned char dummy_cert[] = { 0x30, 0x00 };
+	static const br_x509_certificate chain = {
+		(unsigned char *)dummy_cert, sizeof dummy_cert
+	};
+	unsigned char hv[br_sha256_SIZE], sig[BR_MAX_RSA_SIZE >> 3];
+	size_t sig_len;
+	int i;
+
+	printf("Test TLS 1.3 client RSA-PSS: ");
+	fflush(stdout);
+	memset(hv, 0x5A, sizeof hv);
+	for (i = 0; i < 3; i ++) {
+		const br_ssl_client_certificate_class **vt;
+		br_ssl_client_certificate choices;
+
+		br_ssl_client_init_full(&dg_cc, &dg_xc, NULL, 0);
+		br_ssl_client_set_single_rsa(&dg_cc, &chain, 1, &RSA_SK,
+			i == 1 ? &rsa_sign_custom
+			: br_rsa_pkcs1_sign_get_default());
+		if (i == 2) {
+			br_ssl_client_set_single_rsa_pss(&dg_cc, 0);
+		}
+		br_ssl_engine_set_buffer(&dg_cc.eng, dg_buf, sizeof dg_buf, 1);
+		br_ssl_engine_inject_entropy(&dg_cc.eng, "client PSS", 10);
+		if (!br_ssl_client_reset(&dg_cc, "localhost", 0)) {
+			fprintf(stderr, "reset failed\n");
+			exit(EXIT_FAILURE);
+		}
+		dg_cc.eng.session.version = BR_TLS13;
+		vt = dg_cc.client_auth_vtable;
+		memset(&choices, 0xFF, sizeof choices);
+		(*vt)->choose(vt, &dg_cc, (uint32_t)1 << br_sha256_ID,
+			&choices);
+		if (i != 0) {
+			if (choices.chain != NULL || choices.chain_len != 0) {
+				fprintf(stderr, "certificate selected (%d)\n",
+					i);
+				exit(EXIT_FAILURE);
+			}
+			printf(".");
+			fflush(stdout);
+			continue;
+		}
+		if (choices.auth_type != BR_AUTH_RSA
+			|| choices.hash_id != br_sha256_ID
+			|| choices.chain != &chain || choices.chain_len != 1)
+		{
+			fprintf(stderr, "certificate not selected\n");
+			exit(EXIT_FAILURE);
+		}
+		memcpy(sig, hv, sizeof hv);
+		sig_len = (*vt)->do_sign(vt, br_sha256_ID | BR_SSL_HASH_PSS,
+			sizeof hv, sig, sizeof sig);
+		if (sig_len == 0 || !br_rsa_pss_vrfy_get_default()(
+			sig, sig_len, &br_sha256_vtable, &br_sha256_vtable,
+			hv, sizeof hv, &RSA_PK))
+		{
+			fprintf(stderr, "wrong signature\n");
+			exit(EXIT_FAILURE);
+		}
+		printf(".");
+		fflush(stdout);
+	}
+	printf(" done.\n");
+	fflush(stdout);
+}
+
+/*
  * X25519MLKEM768 in the ClientHello, with the decapsulation key in a
  * caller buffer (mh_dk, one spare byte): offered only with an ML-KEM
  * implementation, a buffer of BR_MLKEM768_DK_SIZE bytes and separate
@@ -11125,6 +11252,176 @@ test_TLS13_renegotiation(void)
 			exit(EXIT_FAILURE);
 		}
 	}
+	printf(".");
+	fflush(stdout);
+
+	printf(" done.\n");
+	fflush(stdout);
+}
+
+/*
+ * Transport for the br_sslio functions of the client rn_cc, connected to
+ * the server rn_sc: it never blocks, and low_read() returns 0 when the
+ * server has nothing to send.
+ */
+static int io_reads;
+static int io_fail;
+
+static int
+io_low_read(void *ctx, unsigned char *data, size_t len)
+{
+	unsigned char *buf;
+	size_t blen;
+
+	(void)ctx;
+	io_reads ++;
+	if (io_fail) {
+		return -1;
+	}
+	buf = br_ssl_engine_sendrec_buf(&rn_sc.eng, &blen);
+	if (buf == NULL) {
+		return 0;
+	}
+	if (len > blen) {
+		len = blen;
+	}
+	memcpy(data, buf, len);
+	br_ssl_engine_sendrec_ack(&rn_sc.eng, len);
+	return (int)len;
+}
+
+static int
+io_low_write(void *ctx, const unsigned char *data, size_t len)
+{
+	unsigned char *buf;
+	size_t blen;
+
+	(void)ctx;
+	buf = br_ssl_engine_recvrec_buf(&rn_sc.eng, &blen);
+	if (buf == NULL) {
+		return -1;
+	}
+	if (len > blen) {
+		len = blen;
+	}
+	memcpy(buf, data, len);
+	br_ssl_engine_recvrec_ack(&rn_sc.eng, len);
+	return (int)len;
+}
+
+static void
+io_check(const char *banner, int ret, int expected)
+{
+	if (ret != expected) {
+		fprintf(stderr, "%s: %d (expected: %d), client err=%d\n",
+			banner, ret, expected,
+			br_ssl_engine_last_error(&rn_cc.eng));
+		exit(EXIT_FAILURE);
+	}
+}
+
+/*
+ * br_sslio_read_available() and br_sslio_peek(): at most one low_read()
+ * per call, data left in place for br_sslio_read(), pending records sent
+ * (a renegotiation requested by the server completes when the client only
+ * polls), transport errors reported.
+ */
+static void
+test_sslio_peek(void)
+{
+	static const unsigned char dummy_cert[] = { 0x30, 0x00 };
+	static const br_x509_certificate chain = {
+		(unsigned char *)dummy_cert, sizeof dummy_cert
+	};
+	br_sslio_context ioc;
+	unsigned char fin[24], tmp[32], *buf;
+	size_t len;
+	int i;
+
+	printf("Test sslio peek: ");
+	fflush(stdout);
+
+	br_ssl_client_init_full(&rn_cc, &rn_xc, NULL, 0);
+	br_x509_knownkey_init_rsa(&rn_kc, &RSA_PK, BR_KEYTYPE_SIGN);
+	br_ssl_engine_set_x509(&rn_cc.eng, &rn_kc.vtable);
+	br_ssl_engine_set_buffer(&rn_cc.eng, rn_cbuf, sizeof rn_cbuf, 1);
+	br_ssl_engine_inject_entropy(&rn_cc.eng, "peek client", 11);
+	br_ssl_server_init_full_rsa(&rn_sc, &chain, 1, &RSA_SK);
+	br_ssl_engine_set_buffer(&rn_sc.eng, rn_sbuf, sizeof rn_sbuf, 1);
+	br_ssl_engine_inject_entropy(&rn_sc.eng, "peek server", 11);
+	if (!br_ssl_client_reset(&rn_cc, "localhost", 0)
+		|| !br_ssl_server_reset(&rn_sc))
+	{
+		fprintf(stderr, "sslio peek: reset failed\n");
+		exit(EXIT_FAILURE);
+	}
+	rn_pump();
+	rn_check("sslio peek");
+	io_fail = 0;
+	br_sslio_init(&ioc, &rn_cc.eng, io_low_read, NULL, io_low_write, NULL);
+
+	/* No data: one low_read(), no error. */
+	io_reads = 0;
+	io_check("available, idle", br_sslio_read_available(&ioc), 0);
+	io_check("low_read() calls", io_reads, 1);
+	io_check("peek, idle", br_sslio_peek(&ioc, tmp, sizeof tmp), 0);
+	io_check("low_read() calls", io_reads, 2);
+	io_check("peek, no length", br_sslio_peek(&ioc, tmp, 0), 0);
+	io_check("low_read() calls", io_reads, 2);
+	printf(".");
+	fflush(stdout);
+
+	/* Ten bytes: seen, peeked at twice, then read in two parts. */
+	buf = br_ssl_engine_sendapp_buf(&rn_sc.eng, &len);
+	memcpy(buf, "0123456789", 10);
+	br_ssl_engine_sendapp_ack(&rn_sc.eng, 10);
+	br_ssl_engine_flush(&rn_sc.eng, 0);
+	for (i = 0; i < 10 && br_sslio_read_available(&ioc) == 0; i ++);
+	io_reads = 0;
+	io_check("available", br_sslio_read_available(&ioc), 10);
+	for (i = 0; i < 2; i ++) {
+		memset(tmp, 0, sizeof tmp);
+		io_check("peek", br_sslio_peek(&ioc, tmp, 4), 4);
+		check_equals("peek", tmp, "0123", 4);
+	}
+	io_check("available after peek", br_sslio_read_available(&ioc), 10);
+	io_check("read", br_sslio_read(&ioc, tmp, 4), 4);
+	check_equals("read", tmp, "0123", 4);
+	io_check("available after read", br_sslio_read_available(&ioc), 6);
+	io_check("long peek", br_sslio_peek(&ioc, tmp, sizeof tmp), 6);
+	check_equals("long peek", tmp, "456789", 6);
+	io_check("low_read() calls with data", io_reads, 0);
+	io_check("last read", br_sslio_read(&ioc, tmp, sizeof tmp), 6);
+	check_equals("last read", tmp, "456789", 6);
+	io_check("available after all", br_sslio_read_available(&ioc), 0);
+	printf(".");
+	fflush(stdout);
+
+	/* The client sends its part of a renegotiation while polling. */
+	memcpy(fin, rn_cc.eng.saved_finished, sizeof fin);
+	if (!br_ssl_engine_renegotiate(&rn_sc.eng)) {
+		fprintf(stderr, "sslio peek: renegotiation refused\n");
+		exit(EXIT_FAILURE);
+	}
+	for (i = 0; i < 100; i ++) {
+		io_check("available, renegotiation",
+			br_sslio_read_available(&ioc), 0);
+	}
+	rn_check("sslio peek: renegotiation");
+	if (memcmp(fin, rn_cc.eng.saved_finished, sizeof fin) == 0) {
+		fprintf(stderr, "sslio peek: no new handshake\n");
+		exit(EXIT_FAILURE);
+	}
+	printf(".");
+	fflush(stdout);
+
+	/* Transport error, then closed engine. */
+	io_fail = 1;
+	io_check("available, error", br_sslio_read_available(&ioc), -1);
+	io_check("engine error", br_ssl_engine_last_error(&rn_cc.eng),
+		BR_ERR_IO);
+	io_check("available, closed", br_sslio_read_available(&ioc), -1);
+	io_check("peek, closed", br_sslio_peek(&ioc, tmp, sizeof tmp), -1);
 	printf(".");
 	fflush(stdout);
 
@@ -11667,9 +11964,12 @@ static const struct {
 	STU(TLS_no_static_RSA),
 	STU(TLS_no_static_ECDH),
 	STU(TLS_client_ec_usages),
+	STU(TLS13_client_rsa_pss),
+	STU(TLS_client_rsa_no_hash),
 	STU(TLS13_client_full),
 	STU(TLS13_renegotiation),
 	STU(TLS12_client_sign_hash),
+	STU(sslio_peek),
 	STU(HMAC_DRBG),
 	STU(AESCTR_DRBG),
 	STU(PRF),
