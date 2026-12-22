@@ -1856,18 +1856,6 @@ test_PRF(void)
 	fflush(stdout);
 
 	/*
-	 * Test vector taken from an email that was on:
-	 * http://www.imc.org/ietf-tls/mail-archive/msg01589.html
-	 * but no longer exists there; a version archived in 2008
-	 * can be found on http://www.archive.org/
-	 */
-	do_KAT_PRF(&br_tls10_prf,
-		"abababababababababababababababababababababababababababababababababababababababababababababababab",
-		"PRF Testvector",
-		"cdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcd",
-		"d3d4d1e349b5d515044666d51de32bab258cb521b6b053463e354832fd976754443bcf9a296519bc289abcbc1187e4ebd31e602353776c408aafb74cbc85eff69255f9788faa184cbb957a9819d84a5d7eb006eb459d3ae8de9810454b8b2d8f1afbc655a8c9a013");
-
-	/*
 	 * Test vectors are taken from:
 	 * https://www.ietf.org/mail-archive/web/tls/current/msg03416.html
 	 */

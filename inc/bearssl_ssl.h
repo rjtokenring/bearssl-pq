@@ -1211,7 +1211,6 @@ typedef struct {
 	 * functions. For the raw hash functions, implementations are
 	 * referenced from the multihasher (mhash field).
 	 */
-	br_tls_prf_impl prf10;
 	br_tls_prf_impl prf_sha256;
 	br_tls_prf_impl prf_sha384;
 	const br_block_cbcenc_class *iaes_cbcenc;
@@ -1510,21 +1509,6 @@ static inline const br_hash_class *
 br_ssl_engine_get_hash(br_ssl_engine_context *ctx, int id)
 {
 	return br_multihash_getimpl(&ctx->mhash, id);
-}
-
-/**
- * \brief Set the PRF implementation (for TLS 1.0 and 1.1).
- *
- * This function sets (or removes, if `impl` is `NULL`) the implementation
- * for the PRF used in TLS 1.0 and 1.1.
- *
- * \param cc     SSL engine context.
- * \param impl   PRF implementation (or `NULL`).
- */
-static inline void
-br_ssl_engine_set_prf10(br_ssl_engine_context *cc, br_tls_prf_impl impl)
-{
-	cc->prf10 = impl;
 }
 
 /**
@@ -3804,7 +3788,6 @@ struct br_ssl_server_context_ {
  *      u = ECDH_RSA
  *      v = ECDH_ECDSA
  * -- character 2: version / PRF
- *      0 = TLS 1.0 / 1.1 with MD5+SHA-1
  *      2 = TLS 1.2 with SHA-256
  *      3 = TLS 1.2 with SHA-384
  * -- character 3: encryption

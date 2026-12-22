@@ -463,10 +463,8 @@ rng_init(br_ssl_engine_context *cc)
 	}
 
 	/*
-	 * If using TLS-1.2, then SHA-256 or SHA-384 must be present (or
-	 * both); we prefer SHA-256 which is faster for 32-bit systems.
-	 *
-	 * If using TLS-1.0 or 1.1 then SHA-1 must be present.
+	 * SHA-256 or SHA-384 must be present (or both), for the TLS 1.2
+	 * PRF; we prefer SHA-256 which is faster for 32-bit systems.
 	 *
 	 * Though HMAC_DRBG/SHA-1 is, as far as we know, as safe as
 	 * these things can be, we still prefer the SHA-2 functions over
@@ -1382,14 +1380,10 @@ br_ssl_engine_hs_reset(br_ssl_engine_context *cc,
 br_tls_prf_impl
 br_ssl_engine_get_PRF(br_ssl_engine_context *cc, int prf_id)
 {
-	if (cc->session.version >= BR_TLS12) {
-		if (prf_id == br_sha384_ID) {
-			return cc->prf_sha384;
-		} else {
-			return cc->prf_sha256;
-		}
+	if (prf_id == br_sha384_ID) {
+		return cc->prf_sha384;
 	} else {
-		return cc->prf10;
+		return cc->prf_sha256;
 	}
 }
 
