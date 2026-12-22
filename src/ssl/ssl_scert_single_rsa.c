@@ -37,14 +37,8 @@ sr_choose(const br_ssl_server_policy_class **pctx,
 
 	pc = (br_ssl_server_policy_rsa_context *)pctx;
 	st = br_ssl_server_get_client_suites(cc, &st_num);
-	if (cc->eng.session.version < BR_TLS12) {
-		hash_id = 0;
-		fh = 1;
-	} else {
-		hash_id = br_ssl_choose_hash(
-			br_ssl_server_get_client_hashes(cc));
-		fh = (hash_id != 0);
-	}
+	hash_id = br_ssl_choose_hash(br_ssl_server_get_client_hashes(cc));
+	fh = (hash_id != 0);
 	choices->chain = pc->chain;
 	choices->chain_len = pc->chain_len;
 	for (u = 0; u < st_num; u ++) {
@@ -123,13 +117,10 @@ sr_do_sign(const br_ssl_server_policy_class **pctx,
 	pc = (br_ssl_server_policy_rsa_context *)pctx;
 	memcpy(hv, data, hv_len);
 	algo_id &= 0xFF;
-	if (algo_id == 0) {
-		hash_oid = NULL;
-	} else if (algo_id >= 2 && algo_id <= 6) {
-		hash_oid = HASH_OID[algo_id - 2];
-	} else {
+	if (algo_id < 2 || algo_id > 6) {
 		return 0;
 	}
+	hash_oid = HASH_OID[algo_id - 2];
 	sig_len = (pc->sk->n_bitlen + 7) >> 3;
 	if (len < sig_len) {
 		return 0;

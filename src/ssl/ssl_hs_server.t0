@@ -167,35 +167,21 @@ hash_data(br_ssl_server_context *ctx,
 	const br_hash_class *hf;
 	br_hash_compat_context hc;
 
-	if (hash_id == 0) {
-		unsigned char tmp[36];
-
-		hf = br_multihash_getimpl(&ctx->eng.mhash, br_md5_ID);
-		if (hf == NULL) {
-			return 0;
-		}
-		hf->init(&hc.vtable);
-		hf->update(&hc.vtable, src, len);
-		hf->out(&hc.vtable, tmp);
-		hf = br_multihash_getimpl(&ctx->eng.mhash, br_sha1_ID);
-		if (hf == NULL) {
-			return 0;
-		}
-		hf->init(&hc.vtable);
-		hf->update(&hc.vtable, src, len);
-		hf->out(&hc.vtable, tmp + 16);
-		memcpy(dst, tmp, 36);
-		return 36;
-	} else {
-		hf = br_multihash_getimpl(&ctx->eng.mhash, hash_id);
-		if (hf == NULL) {
-			return 0;
-		}
-		hf->init(&hc.vtable);
-		hf->update(&hc.vtable, src, len);
-		hf->out(&hc.vtable, dst);
-		return (hf->desc >> BR_HASHDESC_OUT_OFF) & BR_HASHDESC_OUT_MASK;
+	/*
+	 * Only the SHA-* functions (2 to 6): MD5 is not accepted for
+	 * signatures.
+	 */
+	if (hash_id < br_sha1_ID || hash_id > br_sha512_ID) {
+		return 0;
 	}
+	hf = br_multihash_getimpl(&ctx->eng.mhash, hash_id);
+	if (hf == NULL) {
+		return 0;
+	}
+	hf->init(&hc.vtable);
+	hf->update(&hc.vtable, src, len);
+	hf->out(&hc.vtable, dst);
+	return (hf->desc >> BR_HASHDESC_OUT_OFF) & BR_HASHDESC_OUT_MASK;
 }
 
 /*
@@ -376,18 +362,12 @@ verify_CV_sig(br_ssl_server_context *ctx, size_t sig_len)
 	pk = (*xc)->get_pkey(xc, NULL);
 	if (pk->key_type == BR_KEYTYPE_RSA) {
 		unsigned char tmp[64];
-		const unsigned char *hash_oid;
 
-		if (id == 0) {
-			hash_oid = NULL;
-		} else {
-			hash_oid = HASH_OID[id - 2];
-		}
 		if (ctx->eng.irsavrfy == 0) {
 			return BR_ERR_BAD_SIGNATURE;
 		}
 		if (!ctx->eng.irsavrfy(ctx->eng.pad, sig_len,
-			hash_oid, ctx->hash_CV_len, &pk->key.rsa, tmp)
+			HASH_OID[id - 2], ctx->hash_CV_len, &pk->key.rsa, tmp)
 			|| memcmp(tmp, ctx->hash_CV, ctx->hash_CV_len) != 0)
 		{
 			return BR_ERR_BAD_SIGNATURE;
@@ -807,7 +787,8 @@ cc: save-session ( -- ) {
 	\ and the maximum version sent by the client. If that is less than
 	\ 0x0300 (SSL-3.0), then fail. Otherwise, we may at least send an
 	\ alert with that version. We still reject versions lower than our
-	\ configured minimum.
+	\ configured minimum, and than TLS 1.2 (TLS 1.0 and 1.1 are not
+	\ implemented).
 	\ As a special case, in case of undue downgrade, we send a specific
 	\ alert (see RFC 7507). Note that this case may happen only if
 	\ we would otherwise accept the client's version.
@@ -818,7 +799,7 @@ cc: save-session ( -- ) {
 	addr-version_max get16
 	dup client-version-max > if drop client-version-max then
 	dup 0x0300 < if ERR_BAD_VERSION fail then
-	client-version-max addr-version_min get16 < if
+	dup 0x0303 < client-version-max addr-version_min get16 < or if
 		70 fail-alert
 	then
 	\ If resuming the session, then enforce the previously negotiated
@@ -832,8 +813,7 @@ cc: save-session ( -- ) {
 	then
 	dup addr-version set16
 	dup addr-version_in set16
-	dup addr-version_out set16
-	0x0303 >= { can-tls12 }
+	addr-version_out set16
 
 	\ If the client sent TLS_EMPTY_RENEGOTIATION_INFO_SCSV, then
 	\ we should mark the client as "supporting secure renegotiation".
@@ -882,8 +862,6 @@ cc: save-session ( -- ) {
 	\ suites are filtered out. In particular:
 	\ -- ECDHE suites are removed if there is no common hash function
 	\    (for the relevant signature algorithm) or no common curve.
-	\ -- TLS-1.2-only suites are removed if the negotiated version is
-	\    TLS-1.1 or lower.
 	addr-client_suites dup >css-off
 	begin dup css-max < while
 		dup get16 dup cipher-suite-to-elements
@@ -893,13 +871,6 @@ cc: save-session ( -- ) {
 		then
 		dup 12 >> dup 1 = swap 2 = or if
 			dup can-ecdhe and ifnot
-				2drop 0 dup
-			then
-		then
-		can-tls12 ifnot
-			\ Suites compatible with TLS-1.0 and TLS-1.1 are
-			\ exactly the ones that use HMAC/SHA-1.
-			dup 0xF0 and 0x20 <> if
 				2drop 0 dup
 			then
 		then
@@ -1046,12 +1017,8 @@ cc: do-ecdhe-part1 ( curve -- len ) {
 	\ Compute the signed curve point to send.
 	curve-id do-ecdhe-part1 dup 0< if neg fail then { sig-len }
 
-	\ If using TLS-1.2+, then the hash function and signature
-	\ algorithm are explicitly encoded in the message.
-	addr-version get16 0x0303 >= { tls1.2+ }
-
 	12 write8
-	sig-len addr-ecdhe_point_len get8 + tls1.2+ 2 and + 6 + write24
+	sig-len addr-ecdhe_point_len get8 + 8 + write24
 
 	\ Curve parameters: named curve with 16-bit ID.
 	3 write8 curve-id write16
@@ -1059,20 +1026,17 @@ cc: do-ecdhe-part1 ( curve -- len ) {
 	\ Public point.
 	addr-ecdhe_point addr-ecdhe_point_len get8 write-blob-head8
 
-	\ If TLS-1.2+, write hash and signature identifiers.
-	tls1.2+ if
-		\ sign_hash_id contains either a hash identifier,
-		\ or the complete 16-bit value to write.
-		addr-sign_hash_id get16
-		dup 0xFF00 < if
-			write16
-		else
-			0xFF and write8
-			\ 'use-rsa-ecdhe?' returns -1 for RSA, 0 for
-			\ ECDSA. The byte on the wire shall be 1 for RSA,
-			\ 3 for ECDSA.
-			addr-cipher_suite get16 use-rsa-ecdhe? 1 << 3 + write8
-		then
+	\ Hash and signature identifiers. sign_hash_id contains either
+	\ a hash identifier, or the complete 16-bit value to write.
+	addr-sign_hash_id get16
+	dup 0xFF00 < if
+		write16
+	else
+		0xFF and write8
+		\ 'use-rsa-ecdhe?' returns -1 for RSA, 0 for
+		\ ECDSA. The byte on the wire shall be 1 for RSA,
+		\ 3 for ECDSA.
+		addr-cipher_suite get16 use-rsa-ecdhe? 1 << 3 + write8
 	then
 
 	\ Signature.
@@ -1211,9 +1175,7 @@ cc: copy-dn-chunk ( -- len ) {
 	\ algorithms are used in it.)
 
 	0 write-list-auth
-	addr-version get16 0x0303 >= if
-		2+ 0 write-list-signhash +
-	then
+	2+ 0 write-list-signhash +
 	ta-names-total-length + 3 +
 
 	\ Message header
@@ -1222,10 +1184,8 @@ cc: copy-dn-chunk ( -- len ) {
 	\ List of authentication methods
 	0 write-list-auth write8 1 write-list-auth drop
 
-	\ For TLS 1.2+, list of sign+hash
-	addr-version get16 0x0303 >= if
-		0 write-list-signhash write16 1 write-list-signhash drop
-	then
+	\ List of sign+hash
+	0 write-list-signhash write16 1 write-list-signhash drop
 
 	\ Trust anchor names
 	ta-names-total-length write16
@@ -1310,7 +1270,7 @@ cc: do-static-ecdh ( prf_id -- ) {
 cc: compute-hash-CV ( -- ) {
 	int i;
 
-	for (i = 1; i <= 6; i ++) {
+	for (i = br_sha1_ID; i <= br_sha512_ID; i ++) {
 		br_multihash_out(&ENG->mhash, i,
 			ENG->pad + HASH_PAD_OFF[i - 1]);
 	}
@@ -1319,22 +1279,17 @@ cc: compute-hash-CV ( -- ) {
 \ Copy the proper hash value from the pad into the dedicated buffer.
 \ Returned value is true (-1) on success, false (0) on error (error
 \ being an unimplemented hash function). The id has already been verified
-\ to be either 0 (for MD5+SHA-1) or one of the SHA-* functions.
+\ to be one of the SHA-* functions.
 cc: copy-hash-CV ( hash_id -- bool ) {
 	int id = T0_POP();
 	size_t off, len;
 
-	if (id == 0) {
-		off = 0;
-		len = 36;
-	} else {
-		if (br_multihash_getimpl(&ENG->mhash, id) == 0) {
-			T0_PUSH(0);
-			T0_RET();
-		}
-		off = HASH_PAD_OFF[id - 1];
-		len = HASH_PAD_OFF[id] - off;
+	if (br_multihash_getimpl(&ENG->mhash, id) == 0) {
+		T0_PUSH(0);
+		T0_RET();
 	}
+	off = HASH_PAD_OFF[id - 1];
+	len = HASH_PAD_OFF[id] - off;
 	memcpy(CTX->hash_CV, ENG->pad + off, len);
 	CTX->hash_CV_len = len;
 	CTX->hash_CV_id = id;
@@ -1376,26 +1331,19 @@ cc: verify-CV-sig ( sig-len -- err ) {
 	\ Get header.
 	read-CertificateVerify-header
 
-	\ With TLS 1.2+, there is an explicit hash + signature indication,
-	\ which must be compatible with the key type.
-	addr-version get16 0x0303 >= if
-		\ Get hash function, then signature algorithm. The
-		\ signature algorithm is 1 (RSA) or 3 (ECDSA) while our
-		\ symbolic constants for key types are 1 (RSA) or 2 (EC).
-		read16
-		dup 0xFF and 1+ 1 >> key-type = ifnot
-			ERR_BAD_SIGNATURE fail
-		then
-		8 >>
-
-		\ We support only SHA-1, SHA-224, SHA-256, SHA-384
-		\ and SHA-512. We explicitly reject MD5.
-		dup 2 < over 6 > or if ERR_INVALID_ALGORITHM fail then
-	else
-		\ With TLS 1.0 and 1.1, hash is MD5+SHA-1 (0) for RSA,
-		\ SHA-1 (2) for ECDSA.
-		key-type 0x01 = if 0 else 2 then
+	\ Explicit hash + signature indication, which must be compatible
+	\ with the key type. Get hash function, then signature algorithm.
+	\ The signature algorithm is 1 (RSA) or 3 (ECDSA) while our
+	\ symbolic constants for key types are 1 (RSA) or 2 (EC).
+	read16
+	dup 0xFF and 1+ 1 >> key-type = ifnot
+		ERR_BAD_SIGNATURE fail
 	then
+	8 >>
+
+	\ We support only SHA-1, SHA-224, SHA-256, SHA-384
+	\ and SHA-512. We explicitly reject MD5.
+	dup 2 < over 6 > or if ERR_INVALID_ALGORITHM fail then
 	copy-hash-CV ifnot ERR_INVALID_ALGORITHM fail then
 
 	\ Read signature.

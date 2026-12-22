@@ -914,16 +914,6 @@ hexb| 0000 | \ List terminator.
 : prf-id ( suite -- id )
 	cipher-suite-to-elements 15 and ;
 
-\ Test whether a cipher suite is only for TLS-1.2. Cipher suites that
-\ can be used with TLS-1.0 or 1.1 use HMAC/SHA-1. RFC do not formally
-\ forbid using a CBC-based TLS-1.2 cipher suite, e.g. based on HMAC/SHA-256,
-\ with older protocol versions; however, servers should not do that, since
-\ it may confuse clients. Since the server code does not try such games,
-\ for consistency, the client should reject it as well (normal servers
-\ don't do that, so any attempt is a sign of foul play).
-: use-tls12? ( suite -- bool )
-	cipher-suite-to-elements 0xF0 and 0x20 <> ;
-
 \ Switch to negotiated security parameters for input or output.
 : switch-encryption ( is-client for-input -- )
 	{ for-input }
@@ -1138,13 +1128,7 @@ cc: compute-Finished-inner ( from_client prf_id -- ) {
 
 	br_tls_prf_impl prf = br_ssl_engine_get_PRF(ENG, prf_id);
 	seed.data = tmp;
-	if (ENG->session.version >= BR_TLS12) {
-		seed.len = br_multihash_out(&ENG->mhash, prf_id, tmp);
-	} else {
-		br_multihash_out(&ENG->mhash, br_md5_ID, tmp);
-		br_multihash_out(&ENG->mhash, br_sha1_ID, tmp + 16);
-		seed.len = 36;
-	}
+	seed.len = br_multihash_out(&ENG->mhash, prf_id, tmp);
 	prf(ENG->pad, 12, ENG->session.master_secret,
 		sizeof ENG->session.master_secret,
 		from_client ? "client finished" : "server finished",

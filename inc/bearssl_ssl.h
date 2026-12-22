@@ -2512,11 +2512,8 @@ typedef struct {
 	 * be signed into the CertificateVerify. For full static ECDH
 	 * (client and server certificates are both EC in the same
 	 * curve, and static ECDH is used), this value is set to -1.
-	 *
-	 * Take care that with TLS 1.0 and 1.1, that value MUST match
-	 * the protocol requirements: value must be 0 (MD5+SHA-1) for
-	 * a RSA signature, or 2 (SHA-1) for an ECDSA signature. Only
-	 * TLS 1.2 allows for other hash functions.
+	 * Otherwise it is one of the SHA-* functions (2 to 6): the
+	 * engine rejects other values.
 	 */
 	int hash_id;
 
@@ -2656,17 +2653,11 @@ struct br_ssl_client_certificate_class_ {
 	 *   - If static ECDH is supported, with an ECDSA-signed certificate,
 	 *     then bit 17 is set.
 	 *
-	 * Notes:
-	 *
-	 *   - When using TLS 1.0 or 1.1, the hash function for RSA
-	 *     signatures is always the special MD5+SHA-1 (id 0), and the
-	 *     hash function for ECDSA signatures is always SHA-1 (id 2).
-	 *
-	 *   - When using TLS 1.2, the list of hash functions is trimmed
-	 *     down to include only hash functions that the client context
-	 *     can support. The actual server list can be obtained with
-	 *     `br_ssl_client_get_server_hashes()`; that list may be used
-	 *     to select the certificate chain to send to the server.
+	 * Note: with TLS 1.2, the list of hash functions is trimmed
+	 * down to include only hash functions that the client context
+	 * can support. The actual server list can be obtained with
+	 * `br_ssl_client_get_server_hashes()`; that list may be used
+	 * to select the certificate chain to send to the server.
 	 *
 	 * \param pctx         certificate handler context.
 	 * \param cc           SSL client context.
@@ -2740,10 +2731,8 @@ struct br_ssl_client_certificate_class_ {
 	 * exceed `len` bytes, and abstain from writing the signature if
 	 * it does not fit.
 	 *
-	 * For RSA signatures, the `hash_id` may be 0, in which case
-	 * this is the special header-less signature specified in TLS 1.0
-	 * and 1.1, with a 36-byte hash value. Otherwise, normal PKCS#1
-	 * v1.5 signatures shall be computed.
+	 * For RSA signatures with TLS 1.2, normal PKCS#1 v1.5 signatures
+	 * shall be computed.
 	 *
 	 * With TLS 1.3, RSA signatures are RSA-PSS: `hash_id` then has
 	 * the `BR_SSL_HASH_PSS` flag set, and the signature shall be
@@ -2974,8 +2963,7 @@ br_ssl_client_set_mlkem768(br_ssl_client_context *cc,
  * This value is a bit field:
  *
  *   - If RSA (PKCS#1 v1.5) is supported with hash function of ID `x`,
- *     then bit `x` is set (hash function ID is 0 for the special MD5+SHA-1,
- *     or 2 to 6 for the SHA family).
+ *     then bit `x` is set (hash function ID 2 to 6, for the SHA family).
  *
  *   - If ECDSA is supported with hash function of ID `x`, then bit `8+x`
  *     is set.
@@ -3237,8 +3225,8 @@ void br_ssl_client_set_single_rsa_pss(br_ssl_client_context *cc,
  * `BR_KEYTYPE_EC`; it is the type of the public key used the the CA
  * that issued (signed) the client certificate. That value is used with
  * full static ECDH: support of the certificate by the server depends
- * on how the certificate was signed. (Note: when using TLS 1.2, this
- * parameter is ignored; but its value matters for TLS 1.0 and 1.1.)
+ * on how the certificate was signed. (Note: TLS 1.2 ignores this
+ * parameter.)
  *
  * \param cc                     server context.
  * \param chain                  server certificate chain to send.
@@ -3362,7 +3350,7 @@ typedef struct {
 	 * This identifier must be one of the following values:
 	 *
 	 *   - `0xFF00 + id`, where `id` is a hash function identifier
-	 *     (0 for MD5+SHA-1, or 2 to 6 for one of the SHA functions);
+	 *     (2 to 6, for one of the SHA functions);
 	 *
 	 *   - a full 16-bit identifier, lower than `0xFF00`.
 	 *
@@ -3381,16 +3369,6 @@ typedef struct {
 	 * SignatureAndHashAlgorithm; for instance, `0x0401` stands for
 	 * RSA PKCS#1 v1.5 signature (the `01`) with SHA-256 as hash
 	 * function (the `04`).
-	 *
-	 * Take care that with TLS 1.0 and 1.1, the hash function is
-	 * constrainted by the protocol: RSA signature must use
-	 * MD5+SHA-1 (so use `0xFF00`), while ECDSA must use SHA-1
-	 * (`0xFF02`). Since TLS 1.0 and 1.1 don't include a
-	 * SignatureAndHashAlgorithm field in their ServerKeyExchange
-	 * messages, any value below `0xFF00` will be usable to send the
-	 * raw ServerKeyExchange data to the `do_sign()` callback, but
-	 * that callback must still follow the protocol requirements
-	 * when generating the signature.
 	 */
 	unsigned algo_id;
 
@@ -3539,8 +3517,7 @@ struct br_ssl_server_policy_class_ {
 	 *   - `0xFF00 + id` for a hash function identifier `id`. In
 	 *     that case, the `data` buffer contains a hash value
 	 *     already computed over the data that is to be signed,
-	 *     of length `hv_len`. The `id` may be 0 to designate the
-	 *     special MD5+SHA-1 concatenation (old-style RSA signing).
+	 *     of length `hv_len`.
 	 *
 	 *   - Another value, lower than `0xFF00`. The `data` buffer
 	 *     then contains the raw, non-hashed data to be signed
@@ -4040,8 +4017,7 @@ br_ssl_server_get_client_suites(const br_ssl_server_context *cc, size_t *num)
  * This value is a bit field:
  *
  *   - If RSA (PKCS#1 v1.5) is supported with hash function of ID `x`,
- *     then bit `x` is set (hash function ID is 0 for the special MD5+SHA-1,
- *     or 2 to 6 for the SHA family).
+ *     then bit `x` is set (hash function ID 2 to 6, for the SHA family).
  *
  *   - If ECDSA is supported with hash function of ID `x`, then bit `8+x`
  *     is set.

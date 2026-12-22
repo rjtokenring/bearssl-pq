@@ -600,7 +600,7 @@ static const unsigned char *HASH_OID[] = {
 /*
  * Check the RSA signature on the ServerKeyExchange message.
  *
- *   hash      hash function ID (2 to 6), or 0 for MD5+SHA-1 (with RSA only)
+ *   hash      hash function ID (2 to 6)
  *   use_rsa   non-zero for RSA signature, zero for ECDSA
  *   sig_len   signature length (in bytes); signature value is in the pad
  *
@@ -640,18 +640,9 @@ verify_SKE_sig(br_ssl_client_context *ctx,
 	br_multihash_update(&mhc, head, sizeof head);
 	br_multihash_update(&mhc,
 		ctx->eng.ecdhe_point, ctx->eng.ecdhe_point_len);
-	if (hash) {
-		hv_len = br_multihash_out(&mhc, hash, hv);
-		if (hv_len == 0) {
-			return BR_ERR_INVALID_ALGORITHM;
-		}
-	} else {
-		if (!br_multihash_out(&mhc, br_md5_ID, hv)
-			|| !br_multihash_out(&mhc, br_sha1_ID, hv + 16))
-		{
-			return BR_ERR_INVALID_ALGORITHM;
-		}
-		hv_len = 36;
+	hv_len = br_multihash_out(&mhc, hash, hv);
+	if (hv_len == 0) {
+		return BR_ERR_INVALID_ALGORITHM;
 	}
 	if (pss) {
 		const br_hash_class *hf;
@@ -667,15 +658,9 @@ verify_SKE_sig(br_ssl_client_context *ctx,
 		}
 	} else if (use_rsa) {
 		unsigned char tmp[64];
-		const unsigned char *hash_oid;
 
-		if (hash) {
-			hash_oid = HASH_OID[hash - 2];
-		} else {
-			hash_oid = NULL;
-		}
 		if (!ctx->eng.irsavrfy(ctx->eng.pad, sig_len,
-			hash_oid, hv_len, &pk->key.rsa, tmp)
+			HASH_OID[hash - 2], hv_len, &pk->key.rsa, tmp)
 			|| memcmp(tmp, hv, hv_len) != 0)
 		{
 			return BR_ERR_BAD_SIGNATURE;
@@ -834,18 +819,14 @@ make_client_sign(br_ssl_client_context *ctx)
 	 * Compute hash of handshake messages so far. This "cannot" fail
 	 * because the list of supported hash functions provided to the
 	 * client certificate handler was trimmed to include only the
-	 * hash functions that the multi-hasher supports.
+	 * hash functions that the multi-hasher supports. A handler that
+	 * returns a value other than SHA-1 to SHA-512 gets an error.
 	 */
-	if (ctx->hash_id) {
-		hv_len = br_multihash_out(&ctx->eng.mhash,
-			ctx->hash_id, ctx->eng.pad);
-	} else {
-		br_multihash_out(&ctx->eng.mhash,
-			br_md5_ID, ctx->eng.pad);
-		br_multihash_out(&ctx->eng.mhash,
-			br_sha1_ID, ctx->eng.pad + 16);
-		hv_len = 36;
+	if (ctx->hash_id < br_sha1_ID || ctx->hash_id > br_sha512_ID) {
+		return 0;
 	}
+	hv_len = br_multihash_out(&ctx->eng.mhash,
+		ctx->hash_id, ctx->eng.pad);
 	return (*ctx->client_auth_vtable)->do_sign(
 		ctx->client_auth_vtable, ctx->hash_id, hv_len,
 		ctx->eng.pad, sizeof ctx->eng.pad);
@@ -947,9 +928,9 @@ addr-ctx: tls13_kem
 : tls13-enabled? ( -- bool )
 	addr-tls13_offer get8 ;
 
-\ Lowest version listed in supported_versions (TLS 1.0 at least).
+\ Lowest version listed in supported_versions (TLS 1.2 at least).
 : supported-versions-min ( -- version )
-	addr-version_min get16 dup 0x0301 < if drop 0x0301 then ;
+	addr-version_min get16 dup 0x0303 < if drop 0x0303 then ;
 
 \ Length of Supported Versions extension (TLS 1.3 only).
 : ext-supported-versions-length ( -- len )
@@ -1459,9 +1440,11 @@ cc: DEBUG-BLOB ( addr len -- ) {
 	\ Get header, and check message type.
 	read-handshake-header 2 = ifnot ERR_UNEXPECTED fail then
 
-	\ Get protocol version.
+	\ Get protocol version: TLS 1.2 at least (TLS 1.0 and 1.1 are not
+	\ implemented).
 	read16 { version }
-	version addr-version_min get16 < version addr-version_max get16 > or if
+	version addr-version_min get16 < version addr-version_max get16 > or
+	version 0x0303 < or if
 		ERR_UNSUPPORTED_VERSION fail
 	then
 
@@ -1499,10 +1482,6 @@ cc: DEBUG-BLOB ( addr len -- ) {
 	\ suites that we advertised.
 	read16
 	dup scan-suite 0< if ERR_BAD_CIPHER_SUITE fail then
-	\ Also check that the cipher suite is compatible with the
-	\ announced version: suites that don't use HMAC/SHA-1 are
-	\ for TLS-1.2 only, not older versions.
-	dup use-tls12? version 0x0303 < and if ERR_BAD_CIPHER_SUITE fail then
 	{ suite }
 
 	\ HelloRetryRequest: restart the transcript now that the suite
@@ -1753,7 +1732,7 @@ cc: set-server-curve ( -- ) {
 	set-server-curve ;
 
 \ Verify signature on ECDHE point sent by the server.
-\   'hash' is the hash function to use (1 to 6, or 0 for RSA with MD5+SHA-1)
+\   'hash' is the hash function to use (2 to 6), plus 0x10 for RSA-PSS
 \   'use-rsa' is 0 for ECDSA, -1 for for RSA
 \   'sig-len' is the signature length (in bytes)
 \ The signature itself is in the pad.
@@ -1782,40 +1761,32 @@ cc: verify-SKE-sig ( hash use-rsa sig-len -- err ) {
 	dup addr-ecdhe_point_len set8
 	addr-ecdhe_point swap read-blob
 
-	\ If using TLS-1.2+, then the hash function and signature algorithm
-	\ are explicitly provided; the signature algorithm must match what
-	\ the cipher suite specifies. With TLS-1.0 and 1.1, the signature
-	\ algorithm is inferred from the cipher suite, and the hash is
-	\ either MD5+SHA-1 (for RSA signatures) or SHA-1 (for ECDSA).
-	addr-version get16 0x0303 >= { tls1.2+ }
+	\ The hash function and signature algorithm are explicitly
+	\ provided; the signature algorithm must match what the cipher
+	\ suite specifies.
 	addr-cipher_suite get16 use-rsa-ecdhe? { use-rsa }
-	2 { hash }
-	tls1.2+ if
-		read8
-		dup 8 = if
-			\ RSA-PSS (rsa_pss_rsae_*): 0x08 then the hash ID
-			\ (4 to 6). Accepted only with an RSA key, and if we
-			\ advertised it. Flag 0x10 marks PSS for the check.
-			drop read8
-			dup 4 < over 6 > or use-rsa not or
-			supports-rsa-pss? not or
-			if ERR_INVALID_ALGORITHM fail then
-			0x10 or >hash
-		else
-			\ Read hash function; accept only the SHA-* identifiers
-			\ (from SHA-1 to SHA-512, no MD5 here).
-			dup dup 2 < swap 6 > or if ERR_INVALID_ALGORITHM fail then
-			>hash
-			read8
-			\ Get expected signature algorithm and compare with
-			\ what the server just sent. Expected value is 1 for
-			\ RSA, 3 for ECDSA. Note that 'use-rsa' evaluates to
-			\ -1 for RSA, 0 for ECDSA.
-			use-rsa 1 << 3 + = ifnot ERR_INVALID_ALGORITHM fail then
-		then
+	0 { hash }
+	read8
+	dup 8 = if
+		\ RSA-PSS (rsa_pss_rsae_*): 0x08 then the hash ID
+		\ (4 to 6). Accepted only with an RSA key, and if we
+		\ advertised it. Flag 0x10 marks PSS for the check.
+		drop read8
+		dup 4 < over 6 > or use-rsa not or
+		supports-rsa-pss? not or
+		if ERR_INVALID_ALGORITHM fail then
+		0x10 or >hash
 	else
-		\ For MD5+SHA-1, we set 'hash' to 0.
-		use-rsa if 0 >hash then
+		\ Read hash function; accept only the SHA-* identifiers
+		\ (from SHA-1 to SHA-512, no MD5 here).
+		dup dup 2 < swap 6 > or if ERR_INVALID_ALGORITHM fail then
+		>hash
+		read8
+		\ Get expected signature algorithm and compare with
+		\ what the server just sent. Expected value is 1 for
+		\ RSA, 3 for ECDSA. Note that 'use-rsa' evaluates to
+		\ -1 for RSA, 0 for ECDSA.
+		use-rsa 1 << 3 + = ifnot ERR_INVALID_ALGORITHM fail then
 	then
 
 	\ Read signature into the pad.
@@ -1956,30 +1927,20 @@ cc: get-client-chain ( auth_types -- ) {
 	\ With TLS 1.2:
 	\  - rsa_fixed_ecdh and ecdsa_fixed_ecdh are synoymous.
 	\  - There is an explicit list of supported sign+hash.
-	\ With TLS 1.0,
-	addr-version get16 0x0303 >= if
-		\ With TLS 1.2:
-		\  - There is an explicit list of supported sign+hash.
-		\  - The ECDH flags must be adjusted for RSA/ECDSA
-		\    support.
-		read-list-sign-algos dup addr-hashes set32
+	\  - The ECDH flags must be adjusted for RSA/ECDSA support.
+	read-list-sign-algos dup addr-hashes set32
 
-		\ Trim down the list depending on what hash functions
-		\ we support (since the hashing itself is done by the SSL
-		\ engine, not by the certificate handler).
-		supported-hash-functions drop dup 8 << or 0x030000 or and
+	\ Trim down the list depending on what hash functions
+	\ we support (since the hashing itself is done by the SSL
+	\ engine, not by the certificate handler).
+	supported-hash-functions drop dup 8 << or 0x030000 or and
 
-		auth_types and
-		auth_types 0x030000 and if
-			dup 0x0000FF and if 0x010000 or then
-			dup 0x00FF00 and if 0x020000 or then
-		then
-		>auth_types
-	else
-		\ TLS 1.0 or 1.1. The hash function is fixed for signatures
-		\ (MD5+SHA-1 for RSA, SHA-1 for ECDSA).
-		auth_types 0x030401 and >auth_types
+	auth_types and
+	auth_types 0x030000 and if
+		dup 0x0000FF and if 0x010000 or then
+		dup 0x00FF00 and if 0x020000 or then
 	then
+	>auth_types
 
 	\ Parse list of anchor DN.
 	read-anchor-dn-list
@@ -2062,14 +2023,9 @@ cc: do-client-sign ( -- sig_len ) {
 \ was requested and sent, and the authentication is not full static ECDH.
 : write-CertificateVerify ( -- )
 	do-client-sign
-	15 write8 dup
-	addr-version get16 0x0303 >= if
-		4 + write24
-		addr-hash_id get8 write8
-		addr-auth_type get8 write8
-	else
-		2+ write24
-	then
+	15 write8 dup 4 + write24
+	addr-hash_id get8 write8
+	addr-auth_type get8 write8
 	dup write16 addr-pad swap write-blob ;
 
 \ =======================================================================

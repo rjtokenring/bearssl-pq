@@ -10386,7 +10386,8 @@ test_TLS13_downgrade(void)
  * lower values to TLS 1.2, a client rejects a TLS 1.1 ServerHello and
  * a server answers a TLS 1.1 ClientHello with a protocol_version alert
  * (both with ECDHE_RSA_WITH_AES_128_CBC_SHA, a suite that TLS 1.1
- * allows, offered by both full profiles).
+ * allows, offered by both full profiles), also when a lower minimum
+ * version is written in the context directly.
  */
 static br_ssl_server_context mv_sc;
 static unsigned char mv_sbuf[BR_SSL_BUFSIZE_BIDI];
@@ -10434,6 +10435,25 @@ test_TLS12_min_version(void)
 	printf(".");
 	fflush(stdout);
 
+	/* Also with a lower minimum written in the context directly. */
+	br_ssl_client_init_full(&dg_cc, &dg_xc, NULL, 0);
+	dg_cc.eng.version_min = 0x0301;
+	br_ssl_engine_set_buffer(&dg_cc.eng, dg_buf, sizeof dg_buf, 1);
+	br_ssl_engine_inject_entropy(&dg_cc.eng, "min version", 11);
+	if (!br_ssl_client_reset(&dg_cc, "localhost", 0)) {
+		fprintf(stderr, "client reset failed\n");
+		exit(EXIT_FAILURE);
+	}
+	err = scripted_server_hello(&dg_cc, 0x0302,
+		BR_TLS_ECDHE_RSA_WITH_AES_128_CBC_SHA, tail);
+	if (err != BR_ERR_UNSUPPORTED_VERSION) {
+		fprintf(stderr, "TLS 1.1 ServerHello, minimum 0x0301:"
+			" error %d\n", err);
+		exit(EXIT_FAILURE);
+	}
+	printf(".");
+	fflush(stdout);
+
 	/* ClientHello: version, random, empty session ID, one suite,
 	   null compression, no extension. */
 	ch[0] = 22;
@@ -10460,6 +10480,23 @@ test_TLS12_min_version(void)
 	err = feed_records(&mv_sc.eng, ch, sizeof ch);
 	if (err != BR_ERR_SEND_FATAL_ALERT + 70) {
 		fprintf(stderr, "TLS 1.1 ClientHello: error %d\n", err);
+		exit(EXIT_FAILURE);
+	}
+	printf(".");
+	fflush(stdout);
+
+	br_ssl_server_init_full_rsa(&mv_sc, &chain, 1, &RSA_SK);
+	mv_sc.eng.version_min = 0x0301;
+	br_ssl_engine_set_buffer(&mv_sc.eng, mv_sbuf, sizeof mv_sbuf, 1);
+	br_ssl_engine_inject_entropy(&mv_sc.eng, "min version", 11);
+	if (!br_ssl_server_reset(&mv_sc)) {
+		fprintf(stderr, "server reset failed\n");
+		exit(EXIT_FAILURE);
+	}
+	err = feed_records(&mv_sc.eng, ch, sizeof ch);
+	if (err != BR_ERR_SEND_FATAL_ALERT + 70) {
+		fprintf(stderr, "TLS 1.1 ClientHello, minimum 0x0301:"
+			" error %d\n", err);
 		exit(EXIT_FAILURE);
 	}
 	printf(".");
@@ -10922,6 +10959,96 @@ test_TLS13_renegotiation(void)
 	fflush(stdout);
 }
 
+/*
+ * TLS 1.2 client authentication: the handshake completes when the
+ * client certificate handler's choose() returns SHA-256; a hash
+ * function other than SHA-1 to SHA-512 makes the client fail with
+ * BR_ERR_INVALID_ALGORITHM, before it sends a CertificateVerify.
+ */
+static br_x509_knownkey_context ch_skc;
+static br_ssl_client_certificate_class ch_class;
+static const br_ssl_client_certificate_class *ch_orig;
+static int ch_hash_id;
+
+static void
+ch_choose(const br_ssl_client_certificate_class **pctx,
+	const br_ssl_client_context *cc, uint32_t auth_types,
+	br_ssl_client_certificate *choices)
+{
+	ch_orig->choose(pctx, cc, auth_types, choices);
+	choices->hash_id = ch_hash_id;
+}
+
+static void
+test_TLS12_client_sign_hash(void)
+{
+	static const unsigned char dummy_cert[] = { 0x30, 0x00 };
+	static const br_x509_certificate chain = {
+		(unsigned char *)dummy_cert, sizeof dummy_cert
+	};
+	static const unsigned char dn[] = { 0x30, 0x00 };
+	static const br_x500_name ta_name = {
+		(unsigned char *)dn, sizeof dn
+	};
+	/* SHA-256 (accepted), then three rejected values. */
+	static const int hash_ids[] = { br_sha256_ID, 0, br_md5_ID, 7 };
+	size_t u;
+
+	printf("Test TLS 1.2 client signature hash: ");
+	fflush(stdout);
+
+	for (u = 0; u < (sizeof hash_ids) / (sizeof hash_ids[0]); u ++) {
+		br_ssl_client_init_full(&rn_cc, &rn_xc, NULL, 0);
+		br_ssl_engine_set_versions(&rn_cc.eng, BR_TLS12, BR_TLS12);
+		br_x509_knownkey_init_rsa(&rn_kc, &RSA_PK, BR_KEYTYPE_SIGN);
+		br_ssl_engine_set_x509(&rn_cc.eng, &rn_kc.vtable);
+		br_ssl_client_set_single_rsa(&rn_cc, &chain, 1, &RSA_SK,
+			br_rsa_pkcs1_sign_get_default());
+		ch_orig = rn_cc.client_auth.single_rsa.vtable;
+		ch_class = *ch_orig;
+		ch_class.choose = &ch_choose;
+		rn_cc.client_auth.single_rsa.vtable = &ch_class;
+		ch_hash_id = hash_ids[u];
+		br_ssl_engine_set_buffer(&rn_cc.eng,
+			rn_cbuf, sizeof rn_cbuf, 1);
+		br_ssl_engine_inject_entropy(&rn_cc.eng, "sign client", 11);
+
+		br_ssl_server_init_full_rsa(&rn_sc, &chain, 1, &RSA_SK);
+		br_x509_knownkey_init_rsa(&ch_skc, &RSA_PK, BR_KEYTYPE_SIGN);
+		br_ssl_engine_set_x509(&rn_sc.eng, &ch_skc.vtable);
+		br_ssl_engine_set_default_rsavrfy(&rn_sc.eng);
+		br_ssl_server_set_trust_anchor_names(&rn_sc,
+			&ta_name, 1);
+		br_ssl_engine_set_buffer(&rn_sc.eng,
+			rn_sbuf, sizeof rn_sbuf, 1);
+		br_ssl_engine_inject_entropy(&rn_sc.eng, "sign server", 11);
+
+		if (!br_ssl_client_reset(&rn_cc, "localhost", 0)
+			|| !br_ssl_server_reset(&rn_sc))
+		{
+			fprintf(stderr, "client sign: reset failed\n");
+			exit(EXIT_FAILURE);
+		}
+		rn_pump();
+		if (u == 0) {
+			rn_check("client sign with SHA-256");
+		} else if (br_ssl_engine_last_error(&rn_cc.eng)
+			!= BR_ERR_INVALID_ALGORITHM)
+		{
+			fprintf(stderr, "client sign hash %d: client err=%d,"
+				" server err=%d\n", hash_ids[u],
+				br_ssl_engine_last_error(&rn_cc.eng),
+				br_ssl_engine_last_error(&rn_sc.eng));
+			exit(EXIT_FAILURE);
+		}
+		printf(".");
+		fflush(stdout);
+	}
+
+	printf(" done.\n");
+	fflush(stdout);
+}
+
 #include "mlkem_vectors.h"
 
 static unsigned char mlkem_work[BR_MLKEM768_TMP_WORK_BUFFER_SIZE];
@@ -11366,6 +11493,7 @@ static const struct {
 	STU(TLS12_min_version),
 	STU(TLS13_client_full),
 	STU(TLS13_renegotiation),
+	STU(TLS12_client_sign_hash),
 	STU(HMAC_DRBG),
 	STU(AESCTR_DRBG),
 	STU(PRF),

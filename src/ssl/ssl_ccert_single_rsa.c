@@ -134,13 +134,10 @@ cc_do_sign(const br_ssl_client_certificate_class **pctx,
 		return zc->irsapsssign(&zc->eng->rng.vtable, hf, hf,
 			hv, hv_len, zc->sk, data) ? sig_len : 0;
 	}
-	if (hash_id == 0) {
-		hash_oid = NULL;
-	} else if (hash_id >= 2 && hash_id <= 6) {
-		hash_oid = HASH_OID[hash_id - 2];
-	} else {
+	if (hash_id < 2 || hash_id > 6) {
 		return 0;
 	}
+	hash_oid = HASH_OID[hash_id - 2];
 	sig_len = (zc->sk->n_bitlen + 7) >> 3;
 	if (len < sig_len) {
 		return 0;
