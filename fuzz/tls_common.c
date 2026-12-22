@@ -52,8 +52,8 @@ client_config(fz_client *c, int flavor)
 	static const uint16_t s_ccm[] = {
 		BR_TLS_RSA_WITH_AES_128_CCM
 	};
-	static const uint16_t s_3des[] = {
-		BR_TLS_RSA_WITH_3DES_EDE_CBC_SHA
+	static const uint16_t s_ecdhe_cbc256[] = {
+		BR_TLS_ECDHE_RSA_WITH_AES_128_CBC_SHA256
 	};
 	br_ssl_engine_context *eng;
 	size_t iobuf_len;
@@ -85,7 +85,7 @@ client_config(fz_client *c, int flavor)
 		br_ssl_engine_set_suites(eng, s_ccm, 1);
 		break;
 	case 6:
-		br_ssl_engine_set_suites(eng, s_3des, 1);
+		br_ssl_engine_set_suites(eng, s_ecdhe_cbc256, 1);
 		break;
 	case 7:
 		/* Small buffer: the client asks for max_fragment_length.
@@ -138,8 +138,8 @@ fz_server_setup(fz_server *s, int flavor)
 	static const uint16_t s_ecdhe_cbc[] = {
 		BR_TLS_ECDHE_RSA_WITH_AES_128_CBC_SHA
 	};
-	static const uint16_t s_3des[] = {
-		BR_TLS_RSA_WITH_3DES_EDE_CBC_SHA
+	static const uint16_t s_ecdhe_cbc256[] = {
+		BR_TLS_ECDHE_RSA_WITH_AES_128_CBC_SHA256
 	};
 	static const uint16_t s_ccm8[] = {
 		BR_TLS_ECDHE_ECDSA_WITH_AES_128_CCM_8
@@ -180,7 +180,7 @@ fz_server_setup(fz_server *s, int flavor)
 		br_ssl_engine_set_suites(eng, s_ecdhe_cbc, 1);
 		break;
 	case 4:
-		br_ssl_engine_set_suites(eng, s_3des, 1);
+		br_ssl_engine_set_suites(eng, s_ecdhe_cbc256, 1);
 		break;
 	case 6:
 		br_ssl_engine_set_suites(eng, s_ccm8, 1);

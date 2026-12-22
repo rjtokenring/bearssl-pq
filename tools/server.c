@@ -1033,9 +1033,6 @@ do_server(int argc, char *argv[])
 		if ((req & REQ_CHAPOL) != 0) {
 			br_ssl_engine_set_default_chapol(&cc.eng);
 		}
-		if ((req & REQ_3DESCBC) != 0) {
-			br_ssl_engine_set_default_des_cbc(&cc.eng);
-		}
 		if ((req & (REQ_ECDHE_RSA | REQ_ECDHE_ECDSA)) != 0) {
 			br_ssl_engine_set_default_ec(&cc.eng);
 		}

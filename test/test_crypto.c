@@ -10315,6 +10315,32 @@ test_TLS13_downgrade(void)
 	fflush(stdout);
 }
 
+#define SCRIPTED_CH_LEN   50
+
+/*
+ * Write in ch[] (SCRIPTED_CH_LEN bytes) a ClientHello record for
+ * 'version' and one cipher suite: empty session ID, null compression,
+ * no extension.
+ */
+static void
+scripted_client_hello(unsigned char *ch, unsigned version, unsigned suite)
+{
+	ch[0] = 22;
+	br_enc16be(ch + 1, 0x0301);
+	br_enc16be(ch + 3, SCRIPTED_CH_LEN - 5);
+	ch[5] = 1;
+	ch[6] = 0;
+	ch[7] = 0;
+	ch[8] = SCRIPTED_CH_LEN - 9;
+	br_enc16be(ch + 9, version);
+	memset(ch + 11, 0x55, 32);
+	ch[43] = 0;
+	br_enc16be(ch + 44, 2);
+	br_enc16be(ch + 46, suite);
+	ch[48] = 1;
+	ch[49] = 0;
+}
+
 /*
  * TLS 1.2 is the minimum version: br_ssl_engine_set_versions() raises
  * lower values to TLS 1.2, a client rejects a TLS 1.1 ServerHello and
@@ -10334,7 +10360,7 @@ test_TLS12_min_version(void)
 	static const br_x509_certificate chain = {
 		(unsigned char *)dummy_cert, sizeof dummy_cert
 	};
-	unsigned char ch[50];
+	unsigned char ch[SCRIPTED_CH_LEN];
 	int err;
 
 	printf("Test TLS 1.2 minimum version: ");
@@ -10388,22 +10414,8 @@ test_TLS12_min_version(void)
 	printf(".");
 	fflush(stdout);
 
-	/* ClientHello: version, random, empty session ID, one suite,
-	   null compression, no extension. */
-	ch[0] = 22;
-	br_enc16be(ch + 1, 0x0301);
-	br_enc16be(ch + 3, sizeof ch - 5);
-	ch[5] = 1;
-	ch[6] = 0;
-	ch[7] = 0;
-	ch[8] = (unsigned char)(sizeof ch - 9);
-	br_enc16be(ch + 9, 0x0302);
-	memset(ch + 11, 0x55, 32);
-	ch[43] = 0;
-	br_enc16be(ch + 44, 2);
-	br_enc16be(ch + 46, BR_TLS_ECDHE_RSA_WITH_AES_128_CBC_SHA);
-	ch[48] = 1;
-	ch[49] = 0;
+	scripted_client_hello(ch, 0x0302,
+		BR_TLS_ECDHE_RSA_WITH_AES_128_CBC_SHA);
 	br_ssl_server_init_full_rsa(&mv_sc, &chain, 1, &RSA_SK);
 	br_ssl_engine_set_buffer(&mv_sc.eng, mv_sbuf, sizeof mv_sbuf, 1);
 	br_ssl_engine_inject_entropy(&mv_sc.eng, "min version", 11);
@@ -10435,6 +10447,100 @@ test_TLS12_min_version(void)
 	}
 	printf(".");
 	fflush(stdout);
+
+	printf(" done.\n");
+	fflush(stdout);
+}
+
+/*
+ * 3DES is not supported in TLS: the full client does not offer it, a
+ * client configured with such a suite fails, and a server (also when
+ * configured with it) finds no common suite.
+ */
+static void
+test_TLS_no_3DES(void)
+{
+	static const unsigned char dummy_cert[] = { 0x30, 0x00 };
+	static const br_x509_certificate chain = {
+		(unsigned char *)dummy_cert, sizeof dummy_cert
+	};
+	static const uint16_t suites[] = {
+		BR_TLS_RSA_WITH_3DES_EDE_CBC_SHA,
+		BR_TLS_ECDH_ECDSA_WITH_3DES_EDE_CBC_SHA,
+		BR_TLS_ECDHE_ECDSA_WITH_3DES_EDE_CBC_SHA,
+		BR_TLS_ECDH_RSA_WITH_3DES_EDE_CBC_SHA,
+		BR_TLS_ECDHE_RSA_WITH_3DES_EDE_CBC_SHA
+	};
+	unsigned char ch[SCRIPTED_CH_LEN];
+	const unsigned char *buf;
+	size_t len, off, num, u, v;
+	int i, err;
+
+	printf("Test TLS without 3DES: ");
+	fflush(stdout);
+
+	br_ssl_client_init_full(&dg_cc, &dg_xc, NULL, 0);
+	br_ssl_engine_set_buffer(&dg_cc.eng, dg_buf, sizeof dg_buf, 1);
+	br_ssl_engine_inject_entropy(&dg_cc.eng, "no 3des", 7);
+	if (!br_ssl_client_reset(&dg_cc, "localhost", 0)
+		|| (buf = br_ssl_engine_sendrec_buf(&dg_cc.eng, &len)) == NULL)
+	{
+		fprintf(stderr, "no ClientHello\n");
+		exit(EXIT_FAILURE);
+	}
+	off = 44 + buf[43];
+	num = br_dec16be(buf + off) >> 1;
+	if (num == 0 || off + 2 + (num << 1) > len) {
+		fprintf(stderr, "bad suite list\n");
+		exit(EXIT_FAILURE);
+	}
+	for (u = 0; u < num; u ++) {
+		unsigned suite = br_dec16be(buf + off + 2 + (u << 1));
+
+		for (v = 0; v < sizeof suites / sizeof suites[0]; v ++) {
+			if (suite == suites[v]) {
+				fprintf(stderr, "0x%04X offered\n", suite);
+				exit(EXIT_FAILURE);
+			}
+		}
+	}
+	printf(".");
+	fflush(stdout);
+
+	br_ssl_client_init_full(&dg_cc, &dg_xc, NULL, 0);
+	br_ssl_engine_set_suites(&dg_cc.eng, suites, 5);
+	br_ssl_engine_set_buffer(&dg_cc.eng, dg_buf, sizeof dg_buf, 1);
+	br_ssl_engine_inject_entropy(&dg_cc.eng, "no 3des", 7);
+	br_ssl_client_reset(&dg_cc, "localhost", 0);
+	err = br_ssl_engine_last_error(&dg_cc.eng);
+	if (err != BR_ERR_BAD_CIPHER_SUITE) {
+		fprintf(stderr, "client set to 3DES: error %d\n", err);
+		exit(EXIT_FAILURE);
+	}
+	printf(".");
+	fflush(stdout);
+
+	scripted_client_hello(ch, BR_TLS12, BR_TLS_RSA_WITH_3DES_EDE_CBC_SHA);
+	for (i = 0; i < 2; i ++) {
+		br_ssl_server_init_full_rsa(&mv_sc, &chain, 1, &RSA_SK);
+		if (i == 1) {
+			br_ssl_engine_set_suites(&mv_sc.eng, suites, 5);
+		}
+		br_ssl_engine_set_buffer(&mv_sc.eng,
+			mv_sbuf, sizeof mv_sbuf, 1);
+		br_ssl_engine_inject_entropy(&mv_sc.eng, "no 3des", 7);
+		if (!br_ssl_server_reset(&mv_sc)) {
+			fprintf(stderr, "server reset failed\n");
+			exit(EXIT_FAILURE);
+		}
+		err = feed_records(&mv_sc.eng, ch, sizeof ch);
+		if (err != BR_ERR_SEND_FATAL_ALERT + 40) {
+			fprintf(stderr, "server (%d): error %d\n", i, err);
+			exit(EXIT_FAILURE);
+		}
+		printf(".");
+		fflush(stdout);
+	}
 
 	printf(" done.\n");
 	fflush(stdout);
@@ -11424,6 +11530,7 @@ static const struct {
 	STU(TLS13_downgrade),
 	STU(TLS13_mlkem_hello),
 	STU(TLS12_min_version),
+	STU(TLS_no_3DES),
 	STU(TLS13_client_full),
 	STU(TLS13_renegotiation),
 	STU(TLS12_client_sign_hash),

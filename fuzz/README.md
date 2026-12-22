@@ -8,7 +8,7 @@ built with AddressSanitizer and UndefinedBehaviorSanitizer.
 | `fuzz_x509` | certificate chains to `br_x509_minimal` (sample trust anchors, fixed date, server name, name elements) and each certificate to `br_x509_decoder` | sanitizers; key returned on success; name elements NUL-terminated |
 | `fuzz_pem` | text to the PEM decoder, in chunks of 1 to 64 bytes or all at once | sanitizers; consumed length; name length; no stall |
 | `fuzz_skey` | DER private keys (raw RSA, raw EC, PKCS#8) to `br_skey_decoder`, then RSA helper computations, small-key RSA private operation, EC public key, ECDSA signing, DER re-encoding | sanitizers; output lengths; sign/verify round trip |
-| `fuzz_record` | records to the CBC+HMAC, GCM, ChaCha20-Poly1305 and CCM decryptors (several AES/3DES/MAC implementations), from heap buffers of exactly the record length | sanitizers; returned pointer/length inside the record; encrypt/decrypt round trip; a flipped bit must fail |
+| `fuzz_record` | records to the CBC+HMAC, GCM, ChaCha20-Poly1305 and CCM decryptors (several AES/MAC implementations), from heap buffers of exactly the record length | sanitizers; returned pointer/length inside the record; encrypt/decrypt round trip; a flipped bit must fail |
 | `fuzz_pubkey` | EC points and scalars, ECDSA and RSA (PKCS#1 v1.5, PSS) signatures with arbitrary keys | sanitizers; all EC implementations (and i15/i31/i62 for RSA) must agree |
 | `fuzz_client` | "server" bytes to a TLS client (full profile) after its ClientHello | sanitizers |
 | `fuzz_server` | "client" bytes to a TLS server (full RSA profile, session cache, ALPN) | sanitizers |

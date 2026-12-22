@@ -259,7 +259,6 @@ coresrc=" \
 	src/ssl/ssl_engine_default_aesccm.c \
 	src/ssl/ssl_engine_default_aesgcm.c \
 	src/ssl/ssl_engine_default_chapol.c \
-	src/ssl/ssl_engine_default_descbc.c \
 	src/ssl/ssl_engine_default_ec.c \
 	src/ssl/ssl_engine_default_ecdsa.c \
 	src/ssl/ssl_engine_default_rsavrfy.c \

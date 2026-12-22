@@ -287,14 +287,6 @@ run_ssl_engine(br_ssl_engine_context *cc, unsigned long fd, unsigned flags)
 			fprintf(stderr, "   AES/CCM:       %s\n",
 				get_algo_name(cc->iaes_ctrcbc, 0));
 		}
-		if (cc->ides_cbcenc != 0) {
-			fprintf(stderr, "   DES/CBC (enc): %s\n",
-				get_algo_name(cc->ides_cbcenc, 0));
-		}
-		if (cc->ides_cbcdec != 0) {
-			fprintf(stderr, "   DES/CBC (dec): %s\n",
-				get_algo_name(cc->ides_cbcdec, 0));
-		}
 		if (cc->ighash != 0) {
 			fprintf(stderr, "   GHASH (GCM):   %s\n",
 				get_algo_name(cc->ighash, 0));

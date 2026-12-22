@@ -1020,9 +1020,6 @@ do_client(int argc, char *argv[])
 		if ((req & REQ_CHAPOL) != 0) {
 			br_ssl_engine_set_default_chapol(&cc.eng);
 		}
-		if ((req & REQ_3DESCBC) != 0) {
-			br_ssl_engine_set_default_des_cbc(&cc.eng);
-		}
 		if ((req & REQ_RSAKEYX) != 0) {
 			br_ssl_client_set_default_rsapub(&cc);
 		}

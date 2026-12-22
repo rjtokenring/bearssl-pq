@@ -770,8 +770,7 @@ cc: mkrand ( addr len -- ) {
 \       5  TLS 1.3       (key exchange and authentication are negotiated
 \                         separately; the last nibble is then the hash
 \                         of the suite)
-\ -- Encryption algorithm:
-\       0  3DES/CBC
+\ -- Encryption algorithm (0 is not used):
 \       1  AES-128/CBC
 \       2  AES-256/CBC
 \       3  AES-128/GCM
@@ -796,7 +795,6 @@ cc: mkrand ( addr len -- ) {
 
 data: cipher-suite-def
 
-hexb| 000A 0024 | \ TLS_RSA_WITH_3DES_EDE_CBC_SHA
 hexb| 002F 0124 | \ TLS_RSA_WITH_AES_128_CBC_SHA
 hexb| 0035 0224 | \ TLS_RSA_WITH_AES_256_CBC_SHA
 hexb| 003C 0144 | \ TLS_RSA_WITH_AES_128_CBC_SHA256
@@ -809,16 +807,12 @@ hexb| 1301 5304 | \ TLS_AES_128_GCM_SHA256 (TLS 1.3)
 hexb| 1302 5405 | \ TLS_AES_256_GCM_SHA384 (TLS 1.3)
 hexb| 1303 5504 | \ TLS_CHACHA20_POLY1305_SHA256 (TLS 1.3)
 
-hexb| C003 4024 | \ TLS_ECDH_ECDSA_WITH_3DES_EDE_CBC_SHA
 hexb| C004 4124 | \ TLS_ECDH_ECDSA_WITH_AES_128_CBC_SHA
 hexb| C005 4224 | \ TLS_ECDH_ECDSA_WITH_AES_256_CBC_SHA
-hexb| C008 2024 | \ TLS_ECDHE_ECDSA_WITH_3DES_EDE_CBC_SHA
 hexb| C009 2124 | \ TLS_ECDHE_ECDSA_WITH_AES_128_CBC_SHA
 hexb| C00A 2224 | \ TLS_ECDHE_ECDSA_WITH_AES_256_CBC_SHA
-hexb| C00D 3024 | \ TLS_ECDH_RSA_WITH_3DES_EDE_CBC_SHA
 hexb| C00E 3124 | \ TLS_ECDH_RSA_WITH_AES_128_CBC_SHA
 hexb| C00F 3224 | \ TLS_ECDH_RSA_WITH_AES_256_CBC_SHA
-hexb| C012 1024 | \ TLS_ECDHE_RSA_WITH_3DES_EDE_CBC_SHA
 hexb| C013 1124 | \ TLS_ECDHE_RSA_WITH_AES_128_CBC_SHA
 hexb| C014 1224 | \ TLS_ECDHE_RSA_WITH_AES_256_CBC_SHA
 
@@ -927,17 +921,8 @@ hexb| 0000 | \ List terminator.
 
 	\ cipher type and key length
 	elts 8 >> 15 and case
-		\ 3DES/CBC
-		0 of 0 24
-			for-input if
-				switch-cbc-in
-			else
-				switch-cbc-out
-			then
-		endof
-
 		\ AES-128/CBC
-		1 of 1 16
+		1 of 16
 			for-input if
 				switch-cbc-in
 			else
@@ -946,7 +931,7 @@ hexb| 0000 | \ List terminator.
 		endof
 
 		\ AES-256/CBC
-		2 of 1 32
+		2 of 32
 			for-input if
 				switch-cbc-in
 			else
@@ -981,10 +966,10 @@ hexb| 0000 | \ List terminator.
 			then
 		endof
 
-		\ Now we only have AES/CCM suites (6 to 9). Since the
-		\ input is between 0 and 15, and we checked values 0 to 5,
-		\ we only need to reject values larger than 9.
-		dup 9 > if
+		\ Now we only have AES/CCM suites (6 to 9). We checked
+		\ values 1 to 5, so we need to reject 0 (also obtained
+		\ for an unknown suite) and values larger than 9.
+		dup 6 < over 9 > or if
 			ERR_BAD_PARAM fail
 		then
 
@@ -1009,30 +994,28 @@ hexb| 0000 | \ List terminator.
 	endcase
 	;
 
-cc: switch-cbc-out ( is_client prf_id mac_id aes cipher_key_len -- ) {
-	int is_client, prf_id, mac_id, aes;
+cc: switch-cbc-out ( is_client prf_id mac_id cipher_key_len -- ) {
+	int is_client, prf_id, mac_id;
 	unsigned cipher_key_len;
 
 	cipher_key_len = T0_POP();
-	aes = T0_POP();
 	mac_id = T0_POP();
 	prf_id = T0_POP();
 	is_client = T0_POP();
 	br_ssl_engine_switch_cbc_out(ENG, is_client, prf_id, mac_id,
-		aes ? ENG->iaes_cbcenc : ENG->ides_cbcenc, cipher_key_len);
+		ENG->iaes_cbcenc, cipher_key_len);
 }
 
-cc: switch-cbc-in ( is_client prf_id mac_id aes cipher_key_len -- ) {
-	int is_client, prf_id, mac_id, aes;
+cc: switch-cbc-in ( is_client prf_id mac_id cipher_key_len -- ) {
+	int is_client, prf_id, mac_id;
 	unsigned cipher_key_len;
 
 	cipher_key_len = T0_POP();
-	aes = T0_POP();
 	mac_id = T0_POP();
 	prf_id = T0_POP();
 	is_client = T0_POP();
 	br_ssl_engine_switch_cbc_in(ENG, is_client, prf_id, mac_id,
-		aes ? ENG->iaes_cbcdec : ENG->ides_cbcdec, cipher_key_len);
+		ENG->iaes_cbcdec, cipher_key_len);
 }
 
 cc: switch-aesgcm-out ( is_client prf_id cipher_key_len -- ) {

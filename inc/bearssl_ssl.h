@@ -402,7 +402,8 @@ struct br_sslrec_in_cbc_class_ {
 	 * This method sets the vtable field in the context.
 	 *
 	 * \param ctx           context to initialise.
-	 * \param bc_impl       block cipher implementation (CBC decryption).
+	 * \param bc_impl       AES implementation (CBC decryption); the context
+	 *                      has no room for the keys of other ciphers.
 	 * \param bc_key        block cipher key.
 	 * \param bc_key_len    block cipher key length (in bytes).
 	 * \param dig_impl      hash function for HMAC.
@@ -439,7 +440,8 @@ struct br_sslrec_out_cbc_class_ {
 	 * This method sets the vtable field in the context.
 	 *
 	 * \param ctx           context to initialise.
-	 * \param bc_impl       block cipher implementation (CBC encryption).
+	 * \param bc_impl       AES implementation (CBC encryption); the context
+	 *                      has no room for the keys of other ciphers.
 	 * \param bc_key        block cipher key.
 	 * \param bc_key_len    block cipher key length (in bytes).
 	 * \param dig_impl      hash function for HMAC.
@@ -469,7 +471,6 @@ typedef struct {
 	union {
 		const br_block_cbcdec_class *vtable;
 		br_aes_gen_cbcdec_keys aes;
-		br_des_gen_cbcdec_keys des;
 	} bc;
 	br_hmac_key_context mac;
 	size_t mac_len;
@@ -497,7 +498,6 @@ typedef struct {
 	union {
 		const br_block_cbcenc_class *vtable;
 		br_aes_gen_cbcenc_keys aes;
-		br_des_gen_cbcenc_keys des;
 	} bc;
 	br_hmac_key_context mac;
 	size_t mac_len;
@@ -1217,8 +1217,6 @@ typedef struct {
 	const br_block_cbcdec_class *iaes_cbcdec;
 	const br_block_ctr_class *iaes_ctr;
 	const br_block_ctrcbc_class *iaes_ctrcbc;
-	const br_block_cbcenc_class *ides_cbcenc;
-	const br_block_cbcdec_class *ides_cbcdec;
 	br_ghash ighash;
 	br_chacha20_run ichacha;
 	br_poly1305_run ipoly;
@@ -1594,34 +1592,6 @@ br_ssl_engine_set_aes_ctr(br_ssl_engine_context *cc,
  * \param cc   SSL engine context.
  */
 void br_ssl_engine_set_default_aes_gcm(br_ssl_engine_context *cc);
-
-/**
- * \brief Set the DES/CBC implementations.
- *
- * \param cc         SSL engine context.
- * \param impl_enc   DES/CBC encryption implementation (or `NULL`).
- * \param impl_dec   DES/CBC decryption implementation (or `NULL`).
- */
-static inline void
-br_ssl_engine_set_des_cbc(br_ssl_engine_context *cc,
-	const br_block_cbcenc_class *impl_enc,
-	const br_block_cbcdec_class *impl_dec)
-{
-	cc->ides_cbcenc = impl_enc;
-	cc->ides_cbcdec = impl_dec;
-}
-
-/**
- * \brief Set the "default" DES/CBC implementations.
- *
- * This function configures in the engine the DES implementations that
- * should provide best runtime performance on the local system, while
- * still being safe (in particular, constant-time). It also sets the
- * handlers for CBC records.
- *
- * \param cc   SSL engine context.
- */
-void br_ssl_engine_set_default_des_cbc(br_ssl_engine_context *cc);
 
 /**
  * \brief Set the GHASH implementation (used in GCM mode).
@@ -3245,7 +3215,6 @@ void br_ssl_client_set_single_ec(br_ssl_client_context *cc,
  *
  *     | val | symbolic constant      | symmetric encryption | key strength (bits) |
  *     | :-- | :--------------------- | :------------------- | :------------------ |
- *     |  0  | `BR_SSLENC_3DES_CBC`   | 3DES/CBC             | 168                 |
  *     |  1  | `BR_SSLENC_AES128_CBC` | AES-128/CBC          | 128                 |
  *     |  2  | `BR_SSLENC_AES256_CBC` | AES-256/CBC          | 256                 |
  *     |  3  | `BR_SSLENC_AES128_GCM` | AES-128/GCM          | 128                 |
@@ -3286,7 +3255,6 @@ typedef uint16_t br_suite_translated[2];
 #define BR_SSLKEYX_ECDH_RSA      3
 #define BR_SSLKEYX_ECDH_ECDSA    4
 
-#define BR_SSLENC_3DES_CBC       0
 #define BR_SSLENC_AES128_CBC     1
 #define BR_SSLENC_AES256_CBC     2
 #define BR_SSLENC_AES128_GCM     3
@@ -3793,7 +3761,6 @@ struct br_ssl_server_context_ {
  *      3 = TLS 1.2 with SHA-384
  * -- character 3: encryption
  *      a = AES/CBC
- *      d = 3DES/CBC
  *      g = AES/GCM
  *      c = ChaCha20+Poly1305
  */

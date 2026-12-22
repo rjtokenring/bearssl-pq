@@ -84,12 +84,7 @@ example_client_profile(br_ssl_client_context *cc
 		BR_TLS_RSA_WITH_AES_128_CBC_SHA256,
 		BR_TLS_RSA_WITH_AES_256_CBC_SHA256,
 		BR_TLS_RSA_WITH_AES_128_CBC_SHA,
-		BR_TLS_RSA_WITH_AES_256_CBC_SHA,
-		BR_TLS_ECDHE_ECDSA_WITH_3DES_EDE_CBC_SHA,
-		BR_TLS_ECDHE_RSA_WITH_3DES_EDE_CBC_SHA,
-		BR_TLS_ECDH_ECDSA_WITH_3DES_EDE_CBC_SHA,
-		BR_TLS_ECDH_RSA_WITH_3DES_EDE_CBC_SHA,
-		BR_TLS_RSA_WITH_3DES_EDE_CBC_SHA
+		BR_TLS_RSA_WITH_AES_256_CBC_SHA
 	};
 
 	/*
@@ -233,8 +228,8 @@ example_client_profile(br_ssl_client_context *cc
 
 	/*
 	 * Record handler:
-	 * -- Cipher suites in AES_128_CBC, AES_256_CBC and 3DES_EDE_CBC
-	 *    need the CBC record handler ("set_cbc").
+	 * -- Cipher suites in AES_128_CBC and AES_256_CBC need the CBC
+	 *    record handler ("set_cbc").
 	 * -- Cipher suites in AES_128_GCM and AES_256_GCM need the GCM
 	 *    record handler ("set_gcm").
 	 * -- Cipher suites in CHACHA20_POLY1305 need the ChaCha20+Poly1305
@@ -254,18 +249,8 @@ example_client_profile(br_ssl_client_context *cc
 	 * Symmetric encryption:
 	 * -- AES_128_CBC and AES_256_CBC require an "aes_cbc" implementation
 	 *    (actually two implementations, for encryption and decryption).
-	 * -- 3DES_EDE_CBC requires a "des_cbc" implementation
-	 *    (actually two implementations, for encryption and decryption).
 	 * -- AES_128_GCM and AES_256_GCM require an "aes_ctr" imeplementation
 	 *    and also a GHASH implementation.
-	 *
-	 * Two 3DES implementations are provided:
-	 *
-	 *    des_tab     Classical table-based implementation; it is
-	 *                not constant-time.
-	 *
-	 *    dest_ct     Constant-time DES/3DES implementation. It is
-	 *                slower than des_tab.
 	 *
 	 * Four AES implementations are provided:
 	 *
@@ -332,14 +317,6 @@ example_client_profile(br_ssl_client_context *cc
 		&br_aes_big_cbcdec_vtable);
 	br_ssl_engine_set_aes_ctr(&cc->eng,
 		&br_aes_big_ctr_vtable);
-	*/
-	br_ssl_engine_set_des_cbc(&cc->eng,
-		&br_des_ct_cbcenc_vtable,
-		&br_des_ct_cbcdec_vtable);
-	/* Alternate: des_tab
-	br_ssl_engine_set_des_cbc(&cc->eng,
-		&br_des_tab_cbcenc_vtable,
-		&br_des_tab_cbcdec_vtable);
 	*/
 
 	/*
@@ -464,9 +441,7 @@ example_server_profile(br_ssl_server_context *cc,
 		BR_TLS_RSA_WITH_AES_128_CBC_SHA256,
 		BR_TLS_RSA_WITH_AES_256_CBC_SHA256,
 		BR_TLS_RSA_WITH_AES_128_CBC_SHA,
-		BR_TLS_RSA_WITH_AES_256_CBC_SHA,
-		BR_TLS_ECDHE_RSA_WITH_3DES_EDE_CBC_SHA,
-		BR_TLS_RSA_WITH_3DES_EDE_CBC_SHA
+		BR_TLS_RSA_WITH_AES_256_CBC_SHA
 	};
 
 	br_ssl_server_zero(cc);
@@ -570,14 +545,6 @@ example_server_profile(br_ssl_server_context *cc,
 		&br_aes_big_cbcdec_vtable);
 	br_ssl_engine_set_aes_ctr(&cc->eng,
 		&br_aes_big_ctr_vtable);
-	*/
-	br_ssl_engine_set_des_cbc(&cc->eng,
-		&br_des_ct_cbcenc_vtable,
-		&br_des_ct_cbcdec_vtable);
-	/* Alternate: des_tab
-	br_ssl_engine_set_des_cbc(&cc->eng,
-		&br_des_tab_cbcenc_vtable,
-		&br_des_tab_cbcdec_vtable);
 	*/
 
 	br_ssl_engine_set_ghash(&cc->eng,

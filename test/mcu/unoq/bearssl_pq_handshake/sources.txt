@@ -77,7 +77,6 @@ ssl/ssl_engine_default_aescbc.c
 ssl/ssl_engine_default_aesccm.c
 ssl/ssl_engine_default_aesgcm.c
 ssl/ssl_engine_default_chapol.c
-ssl/ssl_engine_default_descbc.c
 ssl/ssl_engine_default_ecdsa.c
 ssl/ssl_engine_default_rsavrfy.c
 ssl/ssl_engine_tls13.c
@@ -98,9 +97,5 @@ symcipher/aes_ct_ctrcbc.c
 symcipher/aes_ct_dec.c
 symcipher/aes_ct_enc.c
 symcipher/chacha20_ct.c
-symcipher/des_ct.c
-symcipher/des_ct_cbcdec.c
-symcipher/des_ct_cbcenc.c
-symcipher/des_support.c
 symcipher/poly1305_ctmul.c
 x509/x509_minimal.c

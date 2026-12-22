@@ -81,12 +81,12 @@ setup(in_ctx *ic, out_ctx *oc, unsigned sel)
 			&br_sha384_vtable, 48);
 		return BR_TLS12;
 	case 3:
-		setup_cbc(ic, oc, &br_des_ct_cbcdec_vtable,
-			&br_des_ct_cbcenc_vtable, 24, &br_sha1_vtable, 20);
+		setup_cbc(ic, oc, &br_aes_ct_cbcdec_vtable,
+			&br_aes_ct_cbcenc_vtable, 32, &br_sha384_vtable, 48);
 		return BR_TLS12;
 	case 4:
-		setup_cbc(ic, oc, &br_des_tab_cbcdec_vtable,
-			&br_des_tab_cbcenc_vtable, 24,
+		setup_cbc(ic, oc, &br_aes_ct64_cbcdec_vtable,
+			&br_aes_ct64_cbcenc_vtable, 32,
 			&br_sha1_vtable, 20);
 		return BR_TLS12;
 	case 5:

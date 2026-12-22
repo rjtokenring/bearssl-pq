@@ -36,7 +36,6 @@ br_ssl_server_init_full_rsa(br_ssl_server_context *cc,
 	 * Rationale for suite order, from most important to least
 	 * important rule:
 	 *
-	 * -- Don't use 3DES if AES is available.
 	 * -- Try to have Forward Secrecy (ECDHE suite) if possible.
 	 * -- ChaCha20+Poly1305 is better than AES/GCM (faster, smaller).
 	 * -- GCM is better than CBC.
@@ -60,9 +59,7 @@ br_ssl_server_init_full_rsa(br_ssl_server_context *cc,
 		BR_TLS_RSA_WITH_AES_128_CBC_SHA256,
 		BR_TLS_RSA_WITH_AES_256_CBC_SHA256,
 		BR_TLS_RSA_WITH_AES_128_CBC_SHA,
-		BR_TLS_RSA_WITH_AES_256_CBC_SHA,
-		BR_TLS_ECDHE_RSA_WITH_3DES_EDE_CBC_SHA,
-		BR_TLS_RSA_WITH_3DES_EDE_CBC_SHA
+		BR_TLS_RSA_WITH_AES_256_CBC_SHA
 	};
 
 	/*
@@ -123,6 +120,5 @@ br_ssl_server_init_full_rsa(br_ssl_server_context *cc,
 	br_ssl_engine_set_default_aes_cbc(&cc->eng);
 	br_ssl_engine_set_default_aes_ccm(&cc->eng);
 	br_ssl_engine_set_default_aes_gcm(&cc->eng);
-	br_ssl_engine_set_default_des_cbc(&cc->eng);
 	br_ssl_engine_set_default_chapol(&cc->eng);
 }
