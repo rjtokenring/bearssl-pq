@@ -11470,6 +11470,111 @@ test_TLS13_renegotiation(void)
 }
 
 /*
+ * Session cache that resumes every session, with the parameters of
+ * fs_params.
+ */
+static br_ssl_session_parameters fs_params;
+
+static void
+fs_save(const br_ssl_session_cache_class **ctx,
+	br_ssl_server_context *server_ctx,
+	const br_ssl_session_parameters *params)
+{
+	(void)ctx;
+	(void)server_ctx;
+	(void)params;
+}
+
+static int
+fs_load(const br_ssl_session_cache_class **ctx,
+	br_ssl_server_context *server_ctx,
+	br_ssl_session_parameters *params)
+{
+	(void)ctx;
+	(void)server_ctx;
+	params->version = fs_params.version;
+	params->cipher_suite = fs_params.cipher_suite;
+	memcpy(params->master_secret, fs_params.master_secret,
+		sizeof params->master_secret);
+	return 1;
+}
+
+static const br_ssl_session_cache_class fs_vtable = {
+	sizeof(br_ssl_session_cache_class *),
+	&fs_save,
+	&fs_load
+};
+
+/*
+ * A client that offers TLS 1.3 sends a random session ID, which is not
+ * the one of a session. A server that knows the master secret of the
+ * previous TLS 1.2 connection of the context (to that server) must not
+ * be able to "resume" it with that ID: the client would accept it
+ * without any certificate, for any server name.
+ */
+static void
+test_TLS13_fake_session_id(void)
+{
+	static const unsigned char dummy_cert[] = { 0x30, 0x00 };
+	static const br_x509_certificate chain = {
+		(unsigned char *)dummy_cert, sizeof dummy_cert
+	};
+	const br_ssl_session_cache_class *cache;
+
+	printf("Test TLS 1.3 fake session ID: ");
+	fflush(stdout);
+
+	/* Connection to the first server, whose certificate is valid. */
+	br_ssl_client_init_full(&rn_cc, &rn_xc, NULL, 0);
+	br_x509_knownkey_init_rsa(&rn_kc, &RSA_PK, BR_KEYTYPE_SIGN);
+	br_ssl_engine_set_x509(&rn_cc.eng, &rn_kc.vtable);
+	br_ssl_engine_set_buffer(&rn_cc.eng, rn_cbuf, sizeof rn_cbuf, 1);
+	br_ssl_engine_inject_entropy(&rn_cc.eng, "fake ID client", 14);
+	br_ssl_server_init_full_rsa(&rn_sc, &chain, 1, &RSA_SK);
+	br_ssl_engine_set_buffer(&rn_sc.eng, rn_sbuf, sizeof rn_sbuf, 1);
+	br_ssl_engine_inject_entropy(&rn_sc.eng, "fake ID server", 14);
+	if (!br_ssl_client_reset(&rn_cc, "first.example", 0)
+		|| !br_ssl_server_reset(&rn_sc))
+	{
+		fprintf(stderr, "fake session ID: reset failed\n");
+		exit(EXIT_FAILURE);
+	}
+	rn_pump();
+	rn_check("fake session ID, first connection");
+	br_ssl_engine_get_session_parameters(&rn_sc.eng, &fs_params);
+	printf(".");
+	fflush(stdout);
+
+	/* Same context, another name, no trusted certificate: it is the
+	   first server that answers. */
+	br_ssl_engine_set_x509(&rn_cc.eng, &rn_xc.vtable);
+	cache = &fs_vtable;
+	br_ssl_server_set_cache(&rn_sc, &cache);
+	br_ssl_engine_set_buffer(&rn_cc.eng, rn_cbuf, sizeof rn_cbuf, 1);
+	br_ssl_engine_set_buffer(&rn_sc.eng, rn_sbuf, sizeof rn_sbuf, 1);
+	if (!br_ssl_client_reset(&rn_cc, "second.example", 0)
+		|| !br_ssl_server_reset(&rn_sc))
+	{
+		fprintf(stderr, "fake session ID: second reset failed\n");
+		exit(EXIT_FAILURE);
+	}
+	rn_pump();
+	if (br_ssl_engine_last_error(&rn_cc.eng) != BR_ERR_RESUME_MISMATCH) {
+		fprintf(stderr, "fake session ID: %s (error %d)\n",
+			(br_ssl_engine_current_state(&rn_cc.eng)
+			& BR_SSL_SENDAPP) != 0
+			? "connected without a certificate" : "not refused",
+			br_ssl_engine_last_error(&rn_cc.eng));
+		exit(EXIT_FAILURE);
+	}
+	printf(".");
+	fflush(stdout);
+
+	printf(" done.\n");
+	fflush(stdout);
+}
+
+/*
  * Transport for the br_sslio functions of the client rn_cc, connected to
  * the server rn_sc: it never blocks, and low_read() returns 0 when the
  * server has nothing to send.
@@ -12442,6 +12547,7 @@ static const struct {
 	STU(TLS_client_rsa_no_hash),
 	STU(TLS13_client_full),
 	STU(TLS13_renegotiation),
+	STU(TLS13_fake_session_id),
 	STU(TLS12_client_sign_hash),
 	STU(TLS_no_SHA1_sign),
 	STU(sslio_peek),

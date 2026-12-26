@@ -933,6 +933,12 @@ cc: ext-ALPN-length ( -- len ) {
 		addr-session_id_len get8 ifnot
 			addr-session_id 32 mkrand
 			32 addr-session_id_len set8
+			\ This ID is not the one of a session: a TLS 1.2
+			\ server that echoes it claims a resumption, which
+			\ must fail (no version matches 0). Otherwise the
+			\ client would use the parameters left by the
+			\ previous connection, and check no certificate.
+			0 addr-version set16
 		then
 	then
 	[then]
