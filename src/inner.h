@@ -2050,6 +2050,16 @@ extern const br_ec_curve_def br_secp384r1;
 extern const br_ec_curve_def br_secp521r1;
 
 /*
+ * Curves supported by br_ec_all_m15 and br_ec_all_m31 (bit field, see
+ * br_ec_impl).
+ */
+#define BR_EC_ALL_CURVES \
+	(((uint32_t)!!BR_ENABLE_SECP256R1 << BR_EC_secp256r1) \
+	| ((uint32_t)!!BR_ENABLE_SECP384R1 << BR_EC_secp384r1) \
+	| ((uint32_t)!!BR_ENABLE_SECP521R1 << BR_EC_secp521r1) \
+	| ((uint32_t)!!BR_ENABLE_X25519 << BR_EC_curve25519))
+
+/*
  * For Curve25519, the advertised "order" really is 2^255-1, since the
  * point multipliction function really works over arbitrary 255-bit
  * scalars. This value is only meant as a hint for ECDH key generation;

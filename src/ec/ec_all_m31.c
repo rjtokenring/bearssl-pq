@@ -28,20 +28,28 @@ static const unsigned char *
 api_generator(int curve, size_t *len)
 {
 	switch (curve) {
+#if BR_ENABLE_SECP256R1
 	case BR_EC_secp256r1:
 #if BR_INT128 || BR_UMUL128
 		return br_ec_p256_m64.generator(curve, len);
 #else
 		return br_ec_p256_m31.generator(curve, len);
 #endif
+#endif
+#if BR_ENABLE_X25519
 	case BR_EC_curve25519:
 #if BR_INT128 || BR_UMUL128
 		return br_ec_c25519_m64.generator(curve, len);
 #else
 		return br_ec_c25519_m31.generator(curve, len);
 #endif
+#endif
 	default:
+#if BR_ENABLE_SECP384R1 || BR_ENABLE_SECP521R1
 		return br_ec_prime_i31.generator(curve, len);
+#else
+		return 0;
+#endif
 	}
 }
 
@@ -49,20 +57,28 @@ static const unsigned char *
 api_order(int curve, size_t *len)
 {
 	switch (curve) {
+#if BR_ENABLE_SECP256R1
 	case BR_EC_secp256r1:
 #if BR_INT128 || BR_UMUL128
 		return br_ec_p256_m64.order(curve, len);
 #else
 		return br_ec_p256_m31.order(curve, len);
 #endif
+#endif
+#if BR_ENABLE_X25519
 	case BR_EC_curve25519:
 #if BR_INT128 || BR_UMUL128
 		return br_ec_c25519_m64.order(curve, len);
 #else
 		return br_ec_c25519_m31.order(curve, len);
 #endif
+#endif
 	default:
+#if BR_ENABLE_SECP384R1 || BR_ENABLE_SECP521R1
 		return br_ec_prime_i31.order(curve, len);
+#else
+		return 0;
+#endif
 	}
 }
 
@@ -70,20 +86,28 @@ static size_t
 api_xoff(int curve, size_t *len)
 {
 	switch (curve) {
+#if BR_ENABLE_SECP256R1
 	case BR_EC_secp256r1:
 #if BR_INT128 || BR_UMUL128
 		return br_ec_p256_m64.xoff(curve, len);
 #else
 		return br_ec_p256_m31.xoff(curve, len);
 #endif
+#endif
+#if BR_ENABLE_X25519
 	case BR_EC_curve25519:
 #if BR_INT128 || BR_UMUL128
 		return br_ec_c25519_m64.xoff(curve, len);
 #else
 		return br_ec_c25519_m31.xoff(curve, len);
 #endif
+#endif
 	default:
+#if BR_ENABLE_SECP384R1 || BR_ENABLE_SECP521R1
 		return br_ec_prime_i31.xoff(curve, len);
+#else
+		return 0;
+#endif
 	}
 }
 
@@ -92,20 +116,28 @@ api_mul(unsigned char *G, size_t Glen,
 	const unsigned char *kb, size_t kblen, int curve)
 {
 	switch (curve) {
+#if BR_ENABLE_SECP256R1
 	case BR_EC_secp256r1:
 #if BR_INT128 || BR_UMUL128
 		return br_ec_p256_m64.mul(G, Glen, kb, kblen, curve);
 #else
 		return br_ec_p256_m31.mul(G, Glen, kb, kblen, curve);
 #endif
+#endif
+#if BR_ENABLE_X25519
 	case BR_EC_curve25519:
 #if BR_INT128 || BR_UMUL128
 		return br_ec_c25519_m64.mul(G, Glen, kb, kblen, curve);
 #else
 		return br_ec_c25519_m31.mul(G, Glen, kb, kblen, curve);
 #endif
+#endif
 	default:
+#if BR_ENABLE_SECP384R1 || BR_ENABLE_SECP521R1
 		return br_ec_prime_i31.mul(G, Glen, kb, kblen, curve);
+#else
+		return 0;
+#endif
 	}
 }
 
@@ -114,20 +146,28 @@ api_mulgen(unsigned char *R,
 	const unsigned char *x, size_t xlen, int curve)
 {
 	switch (curve) {
+#if BR_ENABLE_SECP256R1
 	case BR_EC_secp256r1:
 #if BR_INT128 || BR_UMUL128
 		return br_ec_p256_m64.mulgen(R, x, xlen, curve);
 #else
 		return br_ec_p256_m31.mulgen(R, x, xlen, curve);
 #endif
+#endif
+#if BR_ENABLE_X25519
 	case BR_EC_curve25519:
 #if BR_INT128 || BR_UMUL128
 		return br_ec_c25519_m64.mulgen(R, x, xlen, curve);
 #else
 		return br_ec_c25519_m31.mulgen(R, x, xlen, curve);
 #endif
+#endif
 	default:
+#if BR_ENABLE_SECP384R1 || BR_ENABLE_SECP521R1
 		return br_ec_prime_i31.mulgen(R, x, xlen, curve);
+#else
+		return 0;
+#endif
 	}
 }
 
@@ -137,6 +177,7 @@ api_muladd(unsigned char *A, const unsigned char *B, size_t len,
 	const unsigned char *y, size_t ylen, int curve)
 {
 	switch (curve) {
+#if BR_ENABLE_SECP256R1
 	case BR_EC_secp256r1:
 #if BR_INT128 || BR_UMUL128
 		return br_ec_p256_m64.muladd(A, B, len,
@@ -145,6 +186,8 @@ api_muladd(unsigned char *A, const unsigned char *B, size_t len,
 		return br_ec_p256_m31.muladd(A, B, len,
 			x, xlen, y, ylen, curve);
 #endif
+#endif
+#if BR_ENABLE_X25519
 	case BR_EC_curve25519:
 #if BR_INT128 || BR_UMUL128
 		return br_ec_c25519_m64.muladd(A, B, len,
@@ -153,15 +196,20 @@ api_muladd(unsigned char *A, const unsigned char *B, size_t len,
 		return br_ec_c25519_m31.muladd(A, B, len,
 			x, xlen, y, ylen, curve);
 #endif
+#endif
 	default:
+#if BR_ENABLE_SECP384R1 || BR_ENABLE_SECP521R1
 		return br_ec_prime_i31.muladd(A, B, len,
 			x, xlen, y, ylen, curve);
+#else
+		return 0;
+#endif
 	}
 }
 
 /* see bearssl_ec.h */
 const br_ec_impl br_ec_all_m31 = {
-	(uint32_t)0x23800000,
+	BR_EC_ALL_CURVES,
 	&api_generator,
 	&api_order,
 	&api_xoff,
