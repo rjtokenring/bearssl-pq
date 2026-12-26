@@ -9,8 +9,15 @@
 #   test/footprint/footprint.sh [tree]           (default: this tree)
 #
 # Environment:
-#   CROSS     tool prefix (default: arm-none-eabi-)
-#   CPUFLAGS  target flags (default: Cortex-M33, hard float)
+#   TARGET    target family, which sets CROSS and CPUFLAGS:
+#               cortex-m33     arm-none-eabi-, hard float (default)
+#               cortex-m0plus  arm-none-eabi-
+#               esp32c3        riscv32-esp-elf-, rv32imc
+#               esp32          xtensa-esp32-elf-, -mlongcalls
+#               esp32s3        xtensa-esp32s3-elf-, -mlongcalls
+#   CROSS     tool prefix (default: the target's)
+#   CPUFLAGS  target flags (default: the target's; may be set empty)
+#   WFLAGS    extra compiler flags for the library, e.g. "-W -Wall -Werror"
 #   JOBS      parallel compilations (default: 4)
 #   KEEP      if set, a directory where the link maps are copied
 #
@@ -24,8 +31,25 @@ set -e
 
 HERE=$(cd "$(dirname "$0")" && pwd)
 TREE=$(cd "${1:-$HERE/../..}" && pwd)
-CROSS=${CROSS:-arm-none-eabi-}
-CPUFLAGS=${CPUFLAGS:--mcpu=cortex-m33 -mthumb -mfloat-abi=hard -mfpu=fpv5-sp-d16}
+case ${TARGET:=cortex-m33} in
+cortex-m33)
+	cross=arm-none-eabi-
+	cpu="-mcpu=cortex-m33 -mthumb -mfloat-abi=hard -mfpu=fpv5-sp-d16" ;;
+cortex-m0plus)
+	cross=arm-none-eabi-
+	cpu="-mcpu=cortex-m0plus -mthumb" ;;
+esp32c3)
+	cross=riscv32-esp-elf-
+	cpu="-march=rv32imc_zicsr_zifencei -mabi=ilp32" ;;
+esp32|esp32s3)
+	cross=xtensa-$TARGET-elf-
+	cpu="-mlongcalls" ;;
+*)
+	echo "unknown target: $TARGET" >&2
+	exit 2 ;;
+esac
+CROSS=${CROSS:-$cross}
+CPUFLAGS=${CPUFLAGS-$cpu}
 JOBS=${JOBS:-4}
 CFLAGS="$CPUFLAGS -Os -std=c99 -ffunction-sections -fdata-sections"
 W=$(mktemp -d)
@@ -38,7 +62,7 @@ mkdir "$W/obj"
 	| sed 's|^\./||' \
 	| xargs -P "$JOBS" -I '{}' sh -c '
 		o=$(echo "{}" | tr / _ | sed "s/\.c$/.o/")
-		'"${CROSS}"'gcc '"$CFLAGS"' -I"'"$TREE"'/inc" -I"'"$TREE"'/src" \
+		'"${CROSS}"'gcc '"$CFLAGS $WFLAGS"' -I"'"$TREE"'/inc" -I"'"$TREE"'/src" \
 			-c "'"$TREE"'/src/{}" -o "'"$W"'/obj/$o"'
 "${CROSS}ar" rcs "$W/libbearssl.a" "$W"/obj/*.o
 "${CROSS}gcc" $CFLAGS -fno-builtin -fno-tree-loop-distribute-patterns \
@@ -68,6 +92,14 @@ for p in $profiles ; do
 		-Wl,--gc-sections -Wl,-e,fp_entry -Wl,-Map,"$W/$p.map" \
 		"$W/client_$p.o" "$W/stubs.o" "$W/libbearssl.a" -lgcc \
 		-o "$W/$p.elf"
+	# Every allocated byte must be in one of the four sections counted.
+	"${CROSS}objdump" -h "$W/$p.elf" | awk -v p="$p" '
+		$1 ~ /^[0-9]+$/ { name = $2; size = $3; next }
+		/ALLOC/ && name !~ /^\.(text|rodata|data|bss)$/ && size !~ /^0+$/ {
+			print p ": section " name " (0x" size " bytes) not counted"
+			bad = 1
+		}
+		END { exit bad }' >&2
 	sec() {
 		"${CROSS}size" -A "$W/$p.elf" | awk -v s="$1" '$1 == s { print $2 }'
 	}
