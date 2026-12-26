@@ -11696,6 +11696,62 @@ test_TLS13_fake_session_id(void)
 }
 
 /*
+ * br_ssl_key_export() uses the TLS 1.2 PRF and master secret: it must
+ * fail on a TLS 1.3 connection, where the master secret is cleared.
+ */
+static void
+test_TLS_key_export(void)
+{
+	static const unsigned char dummy_cert[] = { 0x30, 0x00 };
+	static const br_x509_certificate chain = {
+		(unsigned char *)dummy_cert, sizeof dummy_cert
+	};
+	unsigned char k1[32], k2[32];
+
+	printf("Test key export: ");
+	fflush(stdout);
+
+	br_ssl_client_init_full(&rn_cc, &rn_xc, NULL, 0);
+	br_x509_knownkey_init_rsa(&rn_kc, &RSA_PK, BR_KEYTYPE_SIGN);
+	br_ssl_engine_set_x509(&rn_cc.eng, &rn_kc.vtable);
+	br_ssl_engine_set_buffer(&rn_cc.eng, rn_cbuf, sizeof rn_cbuf, 1);
+	br_ssl_engine_inject_entropy(&rn_cc.eng, "export client", 13);
+	br_ssl_server_init_full_rsa(&rn_sc, &chain, 1, &RSA_SK);
+	br_ssl_engine_set_buffer(&rn_sc.eng, rn_sbuf, sizeof rn_sbuf, 1);
+	br_ssl_engine_inject_entropy(&rn_sc.eng, "export server", 13);
+	if (!br_ssl_client_reset(&rn_cc, "localhost", 0)
+		|| !br_ssl_server_reset(&rn_sc))
+	{
+		fprintf(stderr, "key export: reset failed\n");
+		exit(EXIT_FAILURE);
+	}
+	rn_pump();
+	rn_check("key export");
+	if (!br_ssl_key_export(&rn_cc.eng, k1, sizeof k1, "test", NULL, 0)
+		|| !br_ssl_key_export(&rn_sc.eng, k2, sizeof k2,
+			"test", NULL, 0))
+	{
+		fprintf(stderr, "key export: TLS 1.2 failed\n");
+		exit(EXIT_FAILURE);
+	}
+	check_equals("key export", k1, k2, sizeof k1);
+	printf(".");
+	fflush(stdout);
+
+	/* Not a TLS 1.3 connection, but the engine only knows this flag. */
+	rn_cc.eng.tls13 = 1;
+	if (br_ssl_key_export(&rn_cc.eng, k1, sizeof k1, "test", NULL, 0)) {
+		fprintf(stderr, "key export: accepted with TLS 1.3\n");
+		exit(EXIT_FAILURE);
+	}
+	printf(".");
+	fflush(stdout);
+
+	printf(" done.\n");
+	fflush(stdout);
+}
+
+/*
  * Transport for the br_sslio functions of the client rn_cc, connected to
  * the server rn_sc: it never blocks, and low_read() returns 0 when the
  * server has nothing to send.
@@ -12671,6 +12727,7 @@ static const struct {
 	STU(TLS13_client_full),
 	STU(TLS13_renegotiation),
 	STU(TLS13_fake_session_id),
+	STU(TLS_key_export),
 	STU(TLS12_client_sign_hash),
 	STU(TLS_no_SHA1_sign),
 	STU(sslio_peek),

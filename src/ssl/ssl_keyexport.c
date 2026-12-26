@@ -47,7 +47,11 @@ br_ssl_key_export(br_ssl_engine_context *cc,
 	unsigned char tmp[2];
 	int prf_id;
 
-	if (cc->application_data != 1) {
+	/*
+	 * TLS 1.3 has another exporter (RFC 8446, section 7.5), not
+	 * implemented; its master secret is cleared after the handshake.
+	 */
+	if (cc->application_data != 1 || cc->tls13) {
 		return 0;
 	}
 	chunks[0].data = cc->client_random;

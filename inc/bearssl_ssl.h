@@ -2407,7 +2407,8 @@ int br_ssl_engine_renegotiate(br_ssl_engine_context *cc);
  * secret of a connected SSL engine. If the provided context is not
  * currently in "application data" state (initial handshake is not
  * finished, another handshake is ongoing, or the connection failed or
- * was closed), then this function returns 0. Otherwise, a secret key of
+ * was closed), or if it uses TLS 1.3 (whose exporter is not implemented),
+ * then this function returns 0. Otherwise, a secret key of
  * length `len` bytes is computed and written in the buffer pointed to
  * by `dst`, and 1 is returned.
  *
