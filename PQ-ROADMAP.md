@@ -417,43 +417,54 @@ suites. The stack peak does not change (3984 to 5472 B before, 3968 to
   MCU, handshakes recorded from OpenSSL and replayed: see the cost
   section).
 
-### 6. Compile-time algorithm selection (ROM size)
-Goal: a board firmware contains only the algorithms it uses. A
-configuration (one header, or `-D` flags) fixes protocol versions (TLS 1.3
-only, or with the TLS 1.2 fallback), cipher suites, key exchange groups,
-signature algorithms and client authentication; whatever is disabled is
-absent from the binary, C code **and** T0 bytecode.
+### 6. Compile-time algorithm selection (ROM size) (done 2026-12-26)
+Goal: a board firmware contains only the algorithms it uses; whatever is
+disabled is absent from the binary, C code **and** T0 bytecode.
 
-- C code: the linker already drops unreferenced functions. What keeps
-  them alive are the `*_init_full` profiles and the engine setters that
-  reference every algorithm: they become conditional on the
-  configuration, and smaller init profiles are added (e.g. TLS 1.3 only,
-  ECDSA only).
-- T0 bytecode: each `.t0` compiles to one bytecode blob, which the linker
-  cannot trim. Options, to be decided with footprint numbers:
-  - (a) conditional compilation in T0 (compile-time flags tested by
-    immediate words), used to pre-generate a small set of profiles that
-    are committed in the repo and selected with a macro: users need no
-    .NET toolchain;
-  - (b) regeneration of a custom profile at build time (needs .NET;
-    for advanced users), on top of (a);
-  - (c) only guarding the native `cc:` words with `#if`, leaving dead
-    bytecode: least work, partial gain.
-- Candidate profiles: `full` (TLS 1.3 + TLS 1.2 fallback), `tls13`
-  (TLS 1.3 only), `tls13-ec` (TLS 1.3 only, ECDSA certificates,
-  X25519 / P-256, one AEAD).
-- Every profile is built and interop-tested in CI, and its flash / RAM
-  size is reported per target.
-- To make this possible, the TLS 1.3 and TLS 1.2 handshake paths are
-  kept in separate T0 words from the start.
+ArduinoIoTCloud does it today with its own client profile (ECDSA,
+AES-128-GCM, SHA-256). A profile chosen at run time is not enough: built
+on this fork, that one still took 42.4 KiB (Cortex-M33), with P-384, P-521
+and X25519, linked through the default EC implementation, and the
+handshake code of TLS 1.3, which it does not offer.
 
-### 7. Arduino packaging
-- Arduino library layout, `Client`-wrapping class (like SSLClient /
-  ArduinoBearSSL), examples for ESP32, RP2040/RP2350, UNO Q, Portenta C33.
-- Profile selection (phase 6) from the sketch or the board configuration.
-- Carry over useful patches from
-  [earlephilhower/bearssl-esp8266](https://github.com/earlephilhower/bearssl-esp8266)
-  (PROGMEM tables, stack placement) where they apply.
+- [x] One flag per protocol version and algorithm (`BR_ENABLE_*`,
+  `src/config.h`), all enabled by default: no fixed profiles, who builds
+  the firmware decides. Set with `-D`, or in a `bearssl_config.h` found in
+  the include path. `br_ssl_client_init_full()` configures what is
+  enabled, `br_ec_all_*` and ECDSA support the enabled curves only.
+  Structures and public headers do not depend on the flags. Combinations
+  that cannot connect do not compile.
+- [x] T0 bytecode: `[ifdef]` in T0Comp, and three variants of the client
+  handshake generated from the same source and committed (TLS 1.2 + 1.3,
+  1.2 only, 1.3 only): users need no .NET. Bytecode of 5.1, 3.1 and 3.2
+  KB; the native code that only one version uses goes too.
+- [x] Test: `test/config/config.sh`, in CI: 8 configurations, servers
+  that each must accept and refuse, symbols that must not be linked; the
+  TLS 1.2 and 1.3 variants run all the interop cases of their version.
+
+Flash of `br_ssl_client_init_full()` (KiB, code + constants, GCC 14.2
+`-Os`, BearSSL's default implementations, without the hybrid):
+
+| Configuration | Cortex-M0+ | Cortex-M33 |
+|---|---|---|
+| everything | 65.5 | 59.3 |
+| `TLS12=0` | 51.3 | 45.8 |
+| `TLS13=0` | 57.4 | 51.5 |
+| `TLS12=0`, `RSA=0` | 49.6 | 44.2 |
+| P-256, AES-GCM, SHA-256 only | 42.1 | 38.2 |
+| the same, `TLS12=0` | 36.4 | 33.0 |
+| the same, `TLS13=0` | 35.2 | 31.6 |
+
+Savings of each flag: `README.md`. Left out, about 0.7 KiB for the hybrid:
+its handshake code, and that of client certificates, is in every variant
+with TLS 1.3; each would double the number of variants.
+
+### 7. Arduino (dropped 2026-12-26)
+No new Arduino library: the existing ones (ArduinoBearSSL) will be updated
+to this version. To check then: how `bearssl_config.h` reaches the include
+path of the library in an Arduino build, and the patches of
+[earlephilhower/bearssl-esp8266](https://github.com/earlephilhower/bearssl-esp8266)
+(PROGMEM tables, stack placement) where they apply.
 
 ### Later
 - TLS 1.3 server; PSK resumption.
@@ -557,7 +568,7 @@ with `-mlong-calls` and comes out somewhat larger):
 | Build | code | constants | total | Δ |
 |---|---|---|---|---|
 | upstream BearSSL, TLS 1.2 | 33.5 | 10.9 | 44.4 | |
-| bearssl-pq, TLS 1.2 only | 37.2 | 13.4 | 50.6 | +6.2: the TLS 1.3 handshake code, hybrid included, is always linked (T0, phase 6) |
+| bearssl-pq, TLS 1.2 only | 37.2 | 13.4 | 50.6 | +6.2: the TLS 1.3 handshake code, hybrid included, is always linked (since phase 6, not with `BR_ENABLE_TLS13=0`) |
 | bearssl-pq, TLS 1.3 + 1.2 | 39.1 | 13.4 | 52.5 | +1.9: TLS 1.3 records, RSA-PSS |
 | + X25519MLKEM768 | 48.8 | 13.9 | 62.7 | +10.2: ML-KEM 4.8, Keccak 4.6, encapsulation 0.4 (linked through `br_mlkem768_portable`, unused by the client) |
 

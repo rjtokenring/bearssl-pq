@@ -37,6 +37,13 @@ The history must stay clean and reviewable.
   maximum stack depth (`ds`/`rs`), which must stay within 32 (31 for
   `x509_minimal`): `regen.sh` fails otherwise. The TLS client is at
   `rs=29`.
+- The TLS client handshake is generated in three variants
+  (`ssl_hs_client.c`, `_tls12.c`, `_tls13.c`) from `ssl_hs_client.t0`,
+  with `[ifdef] tls12` / `tls13`; its C preamble uses `#if
+  BR_ENABLE_TLS12` / `TLS13`. `regen.sh` writes all three.
+- Compile-time selection (`BR_ENABLE_*`, `src/config.h`): code that
+  references an algorithm unconditionally keeps it linked. After such a
+  change run `test/config/config.sh [NAME...]`.
 - New source files: add them to `mk/mkrules.sh`, then run `sh mkrules.sh`
   from `mk/` to regenerate `mk/Rules.mk`.
 - `src/kem/mlkem-native/` is mlkem-native imported unmodified
@@ -66,6 +73,7 @@ The history must stay clean and reviewable.
 - T0 names are global: a local may not reuse a kernel word (`cr` is one).
   `tools/t0comp/regen.sh` stops on compilation errors.
 - Interop tests: `test/tls13/interop.sh` (OpenSSL 3.5+ locally).
+  Runs in parallel need separate `PORTS` ranges.
   `openssl s_server -Verify` only logs a client chain that does not
   verify: mTLS cases need `-verify_return_error` too. The
   `tls13-cookie-*` cases need the OpenSSL headers (`libssl-dev`), else
@@ -96,6 +104,7 @@ The history must stay clean and reviewable.
 - GitHub runs scheduled workflows only from the default branch, which is
   therefore `pq`, not `main`.
 - CI: `.github/workflows/ci.yml` (unit tests, T0 check, interop,
-  cross-builds without warnings, footprint report),
+  compile-time configurations, cross-builds without warnings, footprint
+  report),
   `mqtt.yml` (Mosquitto containers, public brokers) and `fuzz.yml` (all
   harnesses, 30 s on push, 5 min nightly).
