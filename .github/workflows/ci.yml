@@ -92,14 +92,16 @@ jobs:
         run: |
           apt-get update -q
           apt-get install -y -q --no-install-recommends build-essential \
-            clang libclang-rt-dev openssl perl git ca-certificates
+            clang libclang-rt-dev openssl libssl-dev perl git \
+            ca-certificates
       - uses: actions/checkout@v7
       - name: Build
         run: make -j"$(nproc)" CONF=${{ matrix.conf }} BUILD=build
       - name: Interop
         run: |
           openssl version
-          BRSSL=build/brssl sh test/sanrun.sh sh test/tls13/interop.sh
+          NO_SKIP=1 BRSSL=build/brssl sh test/sanrun.sh \
+            sh test/tls13/interop.sh
 
   footprint:
     name: Cross-builds and footprint

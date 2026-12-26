@@ -11,6 +11,10 @@
 # sends an HTTP request and checks the output: the version and cipher
 # suite that brssl reports once the handshake completes, or the server
 # page (application data). Exit status is the number of failed cases.
+#
+# The tls13-cookie-* cases need cookie_server.c, built here with cc and
+# the headers of the same OpenSSL (Debian: libssl-dev). They are skipped
+# if it does not build, or fail with NO_SKIP=1 (CI).
 
 ROOT=$(cd "$(dirname "$0")/../.." && pwd)
 BRSSL="${BRSSL:-$ROOT/build/brssl}"
@@ -87,18 +91,28 @@ LOOP: while (1) {
 EOF
 
 # case NAME EXPECTED-REGEX "SERVER-ARGS" "CLIENT-ARGS" [FRAGMENT]
-# With FRAGMENT, the client goes through the relay above.
+# With FRAGMENT, the client goes through the relay above. With
+# COOKIE_GROUPS set, the server is cookie_server with these groups, and
+# SERVER-ARGS is not used.
 FAILED=0
 PASSED=0
+SKIPPED=0
+COOKIE_GROUPS=
 run_case() {
 	name=$1; expect=$2; sargs=$3; cargs=$4; frag=$5
 	if [ -n "$ONLY" ] && ! echo " $ONLY " | grep -q " $name "; then
 		return
 	fi
 	port=$((20000 + $(od -An -N2 -tu2 /dev/urandom | tr -d ' ') % 20000))
-	# shellcheck disable=SC2086
-	limit 20 "$OPENSSL" s_server -accept "127.0.0.1:$port" -www -naccept 1 \
-		$sargs > "$WORK/$name.srv" 2>&1 &
+	if [ -n "$COOKIE_GROUPS" ]; then
+		limit 20 "$WORK/cookie_server" $port "$COOKIE_GROUPS" \
+			"$S/cert-ee-ec.pem" "$S/key-ee-ec.pem" \
+			"$S/cert-ica-ec.pem" > "$WORK/$name.srv" 2>&1 &
+	else
+		# shellcheck disable=SC2086
+		limit 20 "$OPENSSL" s_server -accept "127.0.0.1:$port" -www \
+			-naccept 1 $sargs > "$WORK/$name.srv" 2>&1 &
+	fi
 	spid=$!
 	i=0
 	# s_server prints ACCEPT once listening.
@@ -272,8 +286,7 @@ run_case tls13-many-tickets 'Protocol +: TLSv1\.3' \
 	"$EC_SRV $T13 -num_tickets 5" "$EC_CA -vmax tls13"
 
 # HelloRetryRequest: the server does not accept our X25519 key share and
-# asks for another group. (OpenSSL s_server sends no cookie in its retry
-# requests, even with -stateless: the cookie path is not covered here.)
+# asks for another group.
 run_case tls13-hrr-p256 'Protocol +: TLSv1\.3' \
 	"$EC_SRV $T13 -groups P-256" "$EC_CA -vmax tls13"
 run_case tls13-hrr-p384 'Protocol +: TLSv1\.3' \
@@ -283,6 +296,37 @@ run_case tls13-hrr-p521-rsa 'Protocol +: TLSv1\.3' \
 run_case tls13-hrr-chacha 'Cipher is TLS_CHACHA20_POLY1305_SHA256' \
 	"$EC_SRV $T13 -groups P-256" \
 	"$EC_CA -vmax tls13 -cs CHACHA20_POLY1305_SHA256"
+
+# HelloRetryRequest with a cookie (cookie_server.c). If the server
+# accepts one of the client's key shares, it only asks for the cookie: the
+# client must send the same key shares again, the hybrid included.
+cookie_case() {
+	COOKIE_GROUPS=$2
+	run_case "$1" "Cookie accepted, group: $3\$" "" "$EC_CA -vmax tls13 $4" $5
+	COOKIE_GROUPS=
+}
+prefix=$(dirname "$(dirname "$(realpath "$(command -v "$OPENSSL")")")")
+if ${CC:-cc} -W -Wall -I"$prefix/include" -o "$WORK/cookie_server" \
+	"$ROOT/test/tls13/cookie_server.c" -L"$prefix/lib" \
+	-Wl,-rpath,"$prefix/lib" -lssl -lcrypto > "$WORK/cc.log" 2>&1
+then
+	cookie_case tls13-cookie-mlkem X25519MLKEM768 X25519MLKEM768
+	cookie_case tls13-cookie-both X25519MLKEM768:X25519 X25519MLKEM768
+	cookie_case tls13-cookie-x25519 X25519 x25519
+	cookie_case tls13-cookie-mono X25519 x25519 -mono
+	cookie_case tls13-cookie-sha384 X25519MLKEM768 X25519MLKEM768 \
+		"-cs AES_256_GCM_SHA384"
+	cookie_case tls13-cookie-frag7 X25519MLKEM768 X25519MLKEM768 "" 7
+	# Cookie and another group.
+	cookie_case tls13-cookie-p256 P-256 secp256r1
+elif [ -n "$NO_SKIP" ]; then
+	echo "FAIL  tls13-cookie-*   (cookie_server.c does not build)"
+	head -5 "$WORK/cc.log"
+	FAILED=$((FAILED + 1))
+else
+	echo "SKIP  tls13-cookie-*   (cookie_server.c does not build)"
+	SKIPPED=$((SKIPPED + 1))
+fi
 
 # TLS 1.3 mTLS: the server requires a client certificate (EC key:
 # ECDSA with the hash of the curve; RSA key: RSA-PSS).
@@ -359,5 +403,5 @@ bulk_case tls12-cbc-sha1 ECDHE-RSA-AES128-SHA ECDHE_RSA_WITH_AES_128_CBC_SHA
 bulk_case tls12-cbc-sha384 ECDHE-RSA-AES256-SHA384 \
 	ECDHE_RSA_WITH_AES_256_CBC_SHA384
 
-echo "$PASSED passed, $FAILED failed"
+echo "$PASSED passed, $FAILED failed, $SKIPPED skipped"
 exit $FAILED
