@@ -256,6 +256,12 @@ run_case tls12-no-static-rsa 'SSL error 296' \
 run_case tls12-mtls-ec 'Client certificate' \
 	"$EC_SRV -tls1_2 -Verify 2 $VFY -CAfile $S/cert-root-ec.pem" "$EC_CA $EC_CLI"
 
+# TLS 1.3 only client; a TLS 1.2 server refuses it (alert protocol_version,
+# 256 + 70).
+run_case tls13-only 'version: +TLS 1\.3' "$EC_SRV" "$EC_CA -vmin tls13 -vmax tls13"
+run_case tls13-only-tls12 'SSL error 326' "$EC_SRV -tls1_2" \
+	"$EC_CA -vmin tls13 -vmax tls13"
+
 # TLS 1.2 server forced to sign its ServerKeyExchange with RSA-PSS (the
 # client advertises RSA-PSS when it offers TLS 1.3).
 run_case tls12-rsa-pss 'version: +TLS 1\.2' \

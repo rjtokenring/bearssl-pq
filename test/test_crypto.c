@@ -10267,15 +10267,17 @@ tls12_server_hello(br_ssl_client_context *cc, const unsigned char *tail)
 }
 
 static int
-downgrade_try(const unsigned char *tail, unsigned vmax)
+downgrade_try(const unsigned char *tail, unsigned vmin, unsigned vmax)
 {
 	static const uint16_t suites[] = {
 		BR_TLS_AES_128_GCM_SHA256,
 		BR_TLS_ECDHE_RSA_WITH_AES_128_GCM_SHA256
 	};
+	const unsigned char *buf;
+	size_t len;
 
 	br_ssl_client_init_full(&dg_cc, &dg_xc, NULL, 0);
-	br_ssl_engine_set_versions(&dg_cc.eng, BR_TLS12, vmax);
+	br_ssl_engine_set_versions(&dg_cc.eng, vmin, vmax);
 	if (vmax >= BR_TLS13) {
 		br_ssl_engine_set_suites(&dg_cc.eng, suites, 2);
 	} else {
@@ -10284,6 +10286,11 @@ downgrade_try(const unsigned char *tail, unsigned vmax)
 	br_ssl_engine_set_buffer(&dg_cc.eng, dg_buf, sizeof dg_buf, 1);
 	br_ssl_engine_inject_entropy(&dg_cc.eng, "downgrade test", 14);
 	if (!br_ssl_client_reset(&dg_cc, "localhost", 0)) {
+		return -1;
+	}
+	/* The first record is never marked as TLS 1.3. */
+	buf = br_ssl_engine_sendrec_buf(&dg_cc.eng, &len);
+	if (buf == NULL || len < 5 || br_dec16be(buf + 1) != BR_TLS12) {
 		return -1;
 	}
 	return tls12_server_hello(&dg_cc, tail);
@@ -10300,25 +10307,31 @@ test_TLS13_downgrade(void)
 	printf("Test TLS 1.3 downgrade protection: ");
 	fflush(stdout);
 
-	err = downgrade_try(plain, BR_TLS13);
+	err = downgrade_try(plain, BR_TLS12, BR_TLS13);
 	if (err != 0) {
 		fprintf(stderr, "plain TLS 1.2 ServerHello rejected: %d\n", err);
 		exit(EXIT_FAILURE);
 	}
-	err = downgrade_try(sentinel12, BR_TLS13);
+	err = downgrade_try(sentinel12, BR_TLS12, BR_TLS13);
 	if (err != BR_ERR_DOWNGRADE) {
 		fprintf(stderr, "TLS 1.2 sentinel not detected: %d\n", err);
 		exit(EXIT_FAILURE);
 	}
-	err = downgrade_try(sentinel11, BR_TLS13);
+	err = downgrade_try(sentinel11, BR_TLS12, BR_TLS13);
 	if (err != BR_ERR_DOWNGRADE) {
 		fprintf(stderr, "TLS 1.1 sentinel not detected: %d\n", err);
 		exit(EXIT_FAILURE);
 	}
 	/* A client that does not offer TLS 1.3 does not check. */
-	err = downgrade_try(sentinel12, BR_TLS12);
+	err = downgrade_try(sentinel12, BR_TLS12, BR_TLS12);
 	if (err != 0) {
 		fprintf(stderr, "sentinel checked without TLS 1.3: %d\n", err);
+		exit(EXIT_FAILURE);
+	}
+	/* A client that supports only TLS 1.3 refuses TLS 1.2. */
+	err = downgrade_try(plain, BR_TLS13, BR_TLS13);
+	if (err != BR_ERR_UNSUPPORTED_VERSION) {
+		fprintf(stderr, "TLS 1.2 accepted by TLS 1.3 only: %d\n", err);
 		exit(EXIT_FAILURE);
 	}
 
