@@ -2184,6 +2184,8 @@ cc: tls13-client-sign ( -- scheme sig-len ) {
 
 \ TLS 1.3 handshake, after the ServerHello.
 : tls13-handshake ( -- )
+	\ The ServerHello must end its record: what follows is encrypted.
+	more-incoming-bytes? if ERR_UNEXPECTED fail then
 	tls13-handshake-keys
 	read-EncryptedExtensions
 

@@ -11223,6 +11223,78 @@ test_TLS13_hrr_cookie(void)
 }
 
 /*
+ * Send the client of mlkem_hello() a TLS 1.3 ServerHello that selects
+ * its X25519 key share, followed in the same record by extra_len bytes.
+ * Returned value is the client error after processing it.
+ */
+static int
+tls13_server_hello(const unsigned char *extra, size_t extra_len)
+{
+	unsigned char rec[160];
+	size_t off;
+
+	rec[0] = 22;
+	br_enc16be(rec + 1, 0x0303);
+	rec[5] = 2;
+	rec[6] = 0;
+	br_enc16be(rec + 9, 0x0303);
+	memset(rec + 11, 0x55, 32);
+	memcpy(rec + 43, hello_rec + 43, 33);
+	br_enc16be(rec + 76, BR_TLS_AES_128_GCM_SHA256);
+	rec[78] = 0;
+	br_enc16be(rec + 79, 46);
+	br_enc16be(rec + 81, 0x002B);
+	br_enc16be(rec + 83, 2);
+	br_enc16be(rec + 85, 0x0304);
+	br_enc16be(rec + 87, 0x0033);
+	br_enc16be(rec + 89, 36);
+	br_enc16be(rec + 91, BR_EC_curve25519);
+	br_enc16be(rec + 93, 32);
+	memset(rec + 95, 0, 32);
+	rec[95] = 9;
+	off = 127;
+	br_enc16be(rec + 7, off - 9);
+	memcpy(rec + off, extra, extra_len);
+	off += extra_len;
+	br_enc16be(rec + 3, off - 5);
+	return feed_records(&mh_cc.eng, rec, off);
+}
+
+/*
+ * The ServerHello must end its record, since the keys change after it
+ * (RFC 8446, section 5.1): an EncryptedExtensions message sent in clear
+ * with it is refused.
+ */
+static void
+test_TLS13_key_change_boundary(void)
+{
+	static const unsigned char ee[] = { 8, 0, 0, 2, 0, 0 };
+	size_t u;
+
+	printf("Test TLS 1.3 key change boundary: ");
+	fflush(stdout);
+
+	for (u = 0; u <= sizeof ee; u ++) {
+		int err, expected;
+
+		mlkem_hello_check("key change", mlkem_hello(0,
+			BR_MLKEM768_DK_SIZE), 1);
+		expected = u == 0 ? 0 : BR_ERR_UNEXPECTED;
+		err = tls13_server_hello(ee, u);
+		if (err != expected) {
+			fprintf(stderr, "%lu bytes after the ServerHello:"
+				" error %d\n", (unsigned long)u, err);
+			exit(EXIT_FAILURE);
+		}
+		printf(".");
+		fflush(stdout);
+	}
+
+	printf(" done.\n");
+	fflush(stdout);
+}
+
+/*
  * ClientHello of the full client profile with its defaults: TLS 1.3 and
  * 1.2 only, TLS 1.3 suites first, an X25519 key share (no hybrid
  * without a decapsulation key buffer), RSA-PSS signatures.
@@ -12538,6 +12610,7 @@ static const struct {
 	STU(TLS13_downgrade),
 	STU(TLS13_mlkem_hello),
 	STU(TLS13_hrr_cookie),
+	STU(TLS13_key_change_boundary),
 	STU(TLS12_min_version),
 	STU(TLS_no_3DES),
 	STU(TLS_no_static_RSA),
