@@ -67,7 +67,9 @@ The history must stay clean and reviewable.
   `tools/t0comp/regen.sh` stops on compilation errors.
 - Interop tests: `test/tls13/interop.sh` (OpenSSL 3.5+ locally).
   `openssl s_server -Verify` only logs a client chain that does not
-  verify: mTLS cases need `-verify_return_error` too.
+  verify: mTLS cases need `-verify_return_error` too. The
+  `tls13-cookie-*` cases need the OpenSSL headers (`libssl-dev`), else
+  they are skipped (`NO_SKIP=1`: failed).
 - MQTT tests: `test/mqtt/mosquitto.sh` (Docker: local Mosquitto
   containers, the regression check; `MOSQUITTO_IMAGE` picks the
   version) and `test/mqtt/mqtt.sh` (public brokers, which can be down

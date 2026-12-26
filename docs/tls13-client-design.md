@@ -139,10 +139,11 @@ keys with a KeyUpdate reply. No renegotiation in TLS 1.3.
   - The seed alone (64 bytes) would not fit: decapsulation after
     re-deriving the key needs dk + ciphertext + work buffer = 17 856
     bytes, more than the default output buffer (16 469).
-- Limitation, also for X25519: a HelloRetryRequest with a cookie and no
-  `key_share` should leave the key shares unchanged; the second
-  ClientHello carries a new X25519 share and no hybrid. Not covered by
-  interop (OpenSSL sends no cookie).
+- A HelloRetryRequest with a cookie and no `key_share` leaves the key
+  shares unchanged (RFC 8446, section 4.1.2): the keys are kept, and the
+  second ClientHello is the first one plus the cookie. One that asks for
+  another group replaces them with a share for that group, and the
+  hybrid is dropped.
 
 ### Constraint: compile-time profiles
 
@@ -185,7 +186,7 @@ separate from the TLS 1.2 ones, with the version decision in one place
 - [x] 3 ServerHello 1.3, key schedule, handshake keys, EncryptedExtensions (the handshake stops there on purpose)
 - [x] 4 server Certificate / CertificateVerify / Finished, RSA-PSS (also for the TLS 1.2 fallback), client Finished, application keys: first complete TLS 1.3 handshake
 - [x] 5 post-handshake messages: NewSessionTicket ignored, KeyUpdate (with reply when requested), renegotiation refused
-- [x] 6 HelloRetryRequest (group change, cookie echo). The cookie path is not covered by interop: OpenSSL s_server sends no cookie
+- [x] 6 HelloRetryRequest (group change, cookie echo). Cookie interop: `test/tls13/cookie_server.c` (`SSL_stateless()` of OpenSSL; `s_server -stateless` closes the connection)
 - [x] 7 mTLS: CertificateRequest, client Certificate and CertificateVerify (ECDSA with the curve hash, RSA-PSS)
 - [x] 8 downgrade protection: BR_ERR_DOWNGRADE when TLS 1.3 was offered and the server signals it in a TLS 1.2 or older ServerHello
 
@@ -193,4 +194,4 @@ Hybrid key exchange (roadmap phase 5): X25519MLKEM768 in the client,
 done 2026-12-18; interop with OpenSSL 4.1.1, Cloudflare
 (`/cdn-cgi/trace`: `kex=X25519MLKEM768`) and Google.
 
-The TLS 1.3 client milestone is complete. Known gaps: HelloRetryRequest cookie not covered by interop tests; no PSK / resumption / 0-RTT (by design).
+The TLS 1.3 client milestone is complete. Known gaps: cookies of more than 256 bytes are refused (`BR_ERR_LIMIT_EXCEEDED`); no PSK / resumption / 0-RTT (by design).

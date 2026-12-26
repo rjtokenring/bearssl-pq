@@ -309,9 +309,6 @@ suites. The stack peak does not change (3984 to 5472 B before, 3968 to
     rejected with nothing written. Mutants caught: a release out of
     order in mlkem-native, the length check removed. On target, the
     test sketch fails if one operation uses more than 4 KB of stack.
-- [ ] Further, upstream: K-PKE.Encrypt holds the whole matrix A (4.6 KB
-  of the 14 KB); generating it row by row would save ~3 KB. Needs a
-  change in mlkem-native, to propose upstream.
 - [x] RAM strategy for the client (phase 5): the client keeps `dk`
   (2400 B) between ClientHello and ServerHello, in a buffer of the
   caller (only clients that enable the hybrid pay for it). Keeping
@@ -401,8 +398,15 @@ suites. The stack peak does not change (3984 to 5472 B before, 3968 to
   wrong name, no client certificate, no common group, no common
   version. Mutants caught: client without ML-KEM, client without trust
   anchors.
-- [ ] BoringSSL directly; a server that sends a HelloRetryRequest with a
-  cookie and no key share (the client then changes its key shares).
+- [x] HelloRetryRequest with a cookie (2026-12-26). With no `key_share` in
+  it, the client used to generate a new X25519 key and drop the hybrid,
+  against RFC 8446 section 4.1.2: a server that chose X25519MLKEM768 and
+  asked for a cookie refused the connection (OpenSSL: alert 47). The key
+  shares are now sent again unchanged. Tests: `TLS13_hrr_cookie`
+  (testcrypto: second ClientHello identical but for the cookie) and the
+  `tls13-cookie-*` cases of `interop.sh`, with a small server on top of
+  OpenSSL's `SSL_stateless()` (`test/tls13/cookie_server.c`).
+- [ ] BoringSSL directly.
 - [x] The decapsulation key moved from the client context (+2400 B
   for every client) to a caller buffer. Test `TLS13_mlkem_hello`
   (testcrypto, no network): the ClientHello carries the `ek` contained
@@ -453,6 +457,12 @@ absent from the binary, C code **and** T0 bytecode.
 
 ### Later
 - TLS 1.3 server; PSK resumption.
+- ML-KEM work buffer 3 KB smaller (14.0 to ~11 KB): K-PKE.Encrypt holds
+  the whole matrix A (4.6 KB), which could be generated row by row. It
+  needs a change in mlkem-native, so only if upstream makes it. No gain
+  for the TLS client with the default buffers: ML-KEM works in the idle
+  output buffer, which is 16 KB anyway. It would only lower the smallest
+  output buffer that allows the hybrid, from 15.2 to ~12.2 KB.
 - ML-DSA (FIPS 204) signature verification in the X.509 engine
   (`BR_X509_BUFSIZE_KEY`/`_SIG` are 520/512 today; ML-DSA-65 needs
   1952/3309).
