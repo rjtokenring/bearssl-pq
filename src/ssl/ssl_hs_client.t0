@@ -23,6 +23,15 @@
 \ ----------------------------------------------------------------------
 \ Handshake processing code, for the client.
 \ The common T0 code (ssl_hs_common.t0) shall be read first.
+\
+\ This file is compiled in three variants, selected in C by the
+\ BR_ENABLE_TLS12 and BR_ENABLE_TLS13 flags (config.h), with the symbols
+\ 'tls12' and 'tls13' for [ifdef]:
+\    ssl_hs_client.c         both
+\    ssl_hs_client_tls12.c   tls12 (TLS 1.2 only)
+\    ssl_hs_client_tls13.c   tls13 (TLS 1.3 only)
+\ Words that a variant does not reach are not part of its output, thus
+\ [ifdef] is needed only where they are used.
 
 preamble {
 
@@ -35,6 +44,8 @@ preamble {
  * within the structure work for both kinds of context.
  */
 #define CTX  ((br_ssl_client_context *)ENG)
+
+#if BR_ENABLE_TLS13
 
 /*
  * TLS 1.3, X25519MLKEM768: clear the decapsulation key if the buffer
@@ -513,6 +524,10 @@ tls13_app_keys_in(br_ssl_client_context *ctx)
 	return 0;
 }
 
+#endif
+
+#if BR_ENABLE_TLS12
+
 /*
  * OID for hash functions in RSA signatures.
  */
@@ -710,6 +725,8 @@ make_client_sign(br_ssl_client_context *ctx)
 		ctx->eng.pad, sizeof ctx->eng.pad);
 }
 
+#endif
+
 }
 
 \ =======================================================================
@@ -791,7 +808,9 @@ addr-ctx: tls13_kem
 			1 >>
 		repeat
 		drop x 1 << 6 +
+		[ifdef] tls13
 		1 tls13-kem? if 2+ then
+		[then]
 	then ;
 
 \ Length of Supported Point Formats extension.
@@ -804,6 +823,7 @@ addr-ctx: tls13_kem
 
 \ Lowest version listed in supported_versions (TLS 1.2 at least).
 : supported-versions-min ( -- version )
+	[ifndef] tls12 0x0304 ret [then]
 	addr-version_min get16 dup 0x0303 < if drop 0x0303 then ;
 
 \ Length of Supported Versions extension (TLS 1.3 only).
@@ -899,6 +919,7 @@ cc: ext-ALPN-length ( -- len ) {
 	\ TLS 1.3: generate the key share (public value in the pad, until
 	\ the extension is written) and, in middlebox compatibility mode,
 	\ a random 32-byte legacy session ID when not resuming a session.
+	[ifdef] tls13
 	tls13-enabled? if
 		\ After a HelloRetryRequest, the group it selected, or
 		\ the same as before if it only has a cookie.
@@ -914,14 +935,21 @@ cc: ext-ALPN-length ( -- len ) {
 			32 addr-session_id_len set8
 		then
 	then
+	[then]
 
 	\ Compute length for extensions (without the general two-byte header).
 	\ This does not take padding extension into account.
-	ext-reneg-length ext-sni-length + ext-frag-length +
+	ext-sni-length ext-frag-length +
 	ext-signatures-length +
 	ext-supported-curves-length + ext-point-format-length +
+	[ifdef] tls12
+	ext-reneg-length +
+	[then]
+	[ifdef] tls13
 	ext-supported-versions-length + ext-key-share-length +
-	ext-cookie-length + ext-ALPN-length +
+	ext-cookie-length +
+	[then]
+	ext-ALPN-length +
 	>total-ext-length
 
 	\ ClientHello type
@@ -955,10 +983,10 @@ cc: ext-ALPN-length ( -- len ) {
 
 	\ Client random (the same in a second ClientHello, after a
 	\ HelloRetryRequest)
-	addr-tls13_hrr get8 ifnot
+	[ifdef] tls13 addr-tls13_hrr get8 ifnot [then]
 		addr-client_random 4 bzero
 		addr-client_random 4 + 28 mkrand
-	then
+	[ifdef] tls13 then [then]
 	addr-client_random 32 write-blob
 
 	\ Session ID
@@ -983,12 +1011,14 @@ cc: ext-ALPN-length ( -- len ) {
 	\ Extensions
 	total-ext-length if
 		total-ext-length write16
+		[ifdef] tls12
 		ext-reneg-length if
 			0xFF01 write16          \ extension type (0xFF01)
 			addr-saved_finished
 			ext-reneg-length 4 - dup write16 \ extension length
 			1- write-blob-head8              \ verify data
 		then
+		[then]
 		ext-sni-length if
 			0x0000 write16          \ extension type (0)
 			addr-server_name
@@ -1017,7 +1047,9 @@ cc: ext-ALPN-length ( -- len ) {
 			0x000A write16          \ extension type (10)
 			4 - dup write16         \ extension length
 			2- write16              \ list length
+			[ifdef] tls13
 			1 tls13-kem? if 0x11EC write16 then  \ X25519MLKEM768
+			[then]
 			supported-curves
 			dup 0x20000000 and if
 				0xDFFFFFFF and 29 write16
@@ -1036,6 +1068,7 @@ cc: ext-ALPN-length ( -- len ) {
 			0x0002 write16          \ extension length
 			0x0100 write16          \ value: 1 format: uncompressed
 		then
+		[ifdef] tls13
 		ext-supported-versions-length dup if
 			0x002B write16          \ extension type (43)
 			4 - dup write16         \ extension length
@@ -1075,6 +1108,7 @@ cc: ext-ALPN-length ( -- len ) {
 		else
 			drop
 		then
+		[then]
 		ext-ALPN-length dup if
 			0x0010 write16          \ extension type (16)
 			4 - dup write16         \ extension length
@@ -1331,10 +1365,12 @@ cc: DEBUG-BLOB ( addr len -- ) {
 	\ Server random. A HelloRetryRequest is a ServerHello with a
 	\ fixed random; only one is allowed.
 	addr-server_random 32 read-blob
+	[ifdef] tls13
 	hrr-random? if
 		addr-tls13_hrr get8 if ERR_UNEXPECTED fail then
 		1 addr-tls13_hrr set8
 	then
+	[then]
 
 	\ The "session resumption" flag.
 	0 { resume }
@@ -1359,6 +1395,7 @@ cc: DEBUG-BLOB ( addr len -- ) {
 	dup scan-suite 0< if ERR_BAD_CIPHER_SUITE fail then
 	{ suite }
 
+	[ifdef] tls13
 	\ HelloRetryRequest: restart the transcript now that the suite
 	\ (hence the hash function) is known.
 	addr-tls13_hrr get8 1 = if suite tls13-hrr-transcript then
@@ -1368,6 +1405,7 @@ cc: DEBUG-BLOB ( addr len -- ) {
 	\ done once extensions are read. The flag lives in the engine, not
 	\ in a local, to save return stack space.
 	0 addr-tls13 set8
+	[then]
 
 	\ Compression method. Should be 0 (no compression).
 	read8 if ERR_BAD_COMPRESSION fail then
@@ -1382,6 +1420,7 @@ cc: DEBUG-BLOB ( addr len -- ) {
 		\ Enumerate extensions. For each of them, check that we
 		\ sent an extension of that type, and did not see it
 		\ yet; and then process it.
+		[ifdef] tls12
 		ext-sni-length { ok-sni }
 		ext-reneg-length { ok-reneg }
 		ext-frag-length { ok-frag }
@@ -1389,10 +1428,14 @@ cc: DEBUG-BLOB ( addr len -- ) {
 		ext-supported-curves-length { ok-curves }
 		ext-point-format-length { ok-points }
 		ext-ALPN-length { ok-ALPN }
+		[then]
+		[ifdef] tls13
 		ext-key-share-length { ok-key-share }
+		[then]
 		begin dup while
 			read16
 			case
+				[ifdef] tls12
 				\ Server Name Indication. The server may
 				\ send such an extension if it uses the SNI
 				\ from the client, but that "response
@@ -1463,7 +1506,9 @@ cc: DEBUG-BLOB ( addr len -- ) {
 					0 >ok-ALPN
 					read-ALPN-from-server
 				endof
+				[then]
 
+				[ifdef] tls13
 				\ Supported Versions (TLS 1.3): the
 				\ selected version must be TLS 1.3.
 				0x002B of
@@ -1504,14 +1549,17 @@ cc: DEBUG-BLOB ( addr len -- ) {
 					then
 					read-hrr-cookie
 				endof
+				[then]
 
 				ERR_EXTRA_EXTENSION fail
 			endcase
 		repeat
 
+		[ifdef] tls13
 		\ A TLS 1.3 ServerHello has only the two extensions
 		\ above; TLS 1.2 ones are errors.
 		addr-tls13 get8 if
+			[ifdef] tls12
 			ok-sni ext-sni-length =
 			ok-reneg ext-reneg-length = and
 			ok-frag ext-frag-length = and
@@ -1520,6 +1568,7 @@ cc: DEBUG-BLOB ( addr len -- ) {
 			ok-points ext-point-format-length = and
 			ok-ALPN ext-ALPN-length = and
 			ifnot ERR_EXTRA_EXTENSION fail then
+			[then]
 			\ A key share is required, except in a
 			\ HelloRetryRequest that carries a cookie.
 			ok-key-share if
@@ -1533,30 +1582,36 @@ cc: DEBUG-BLOB ( addr len -- ) {
 				ERR_EXTRA_EXTENSION fail
 			then
 		then
+		[then]
 
+		[ifdef] tls12
 		\ If we sent a secure renegotiation extension but did not
 		\ receive a response, then the server does not support
 		\ secure renegotiation. This is a hard failure if this
 		\ is a renegotiation.
 		\ Not for a HelloRetryRequest: the second ClientHello must
 		\ keep the same extensions.
-		addr-tls13_hrr get8 1 = ifnot
+		[ifdef] tls13 addr-tls13_hrr get8 1 = ifnot [then]
 			ok-reneg if
 				ok-reneg 5 > if ERR_BAD_SECRENEG fail then
 				1 addr-reneg set8
 			then
-		then
+		[ifdef] tls13 then [then]
+		[then]
 		close-elt
 	else
+		[ifdef] tls12
 		\ No extension received at all, so the server does not
 		\ support secure renegotiation. This is a hard failure
 		\ if the server was previously known to support it (i.e.
 		\ this is a renegotiation).
 		ext-reneg-length 5 > if ERR_BAD_SECRENEG fail then
 		1 addr-reneg set8
+		[then]
 	then
 	close-elt
 
+	[ifdef] tls13
 	addr-tls13 get8 if
 		\ TLS 1.3: the server echoes our legacy session ID (which
 		\ set 'resume'); there is no session resumption.
@@ -1572,20 +1627,29 @@ cc: DEBUG-BLOB ( addr len -- ) {
 		suite addr-cipher_suite set16
 		0
 	else
+	[then]
+	[ifdef] tls12
 		addr-version_min get16 version > if
 			ERR_UNSUPPORTED_VERSION fail
 		then
 		suite use-tls13? if ERR_BAD_CIPHER_SUITE fail then
+		[ifdef] tls13
 		addr-tls13_hrr get8 if ERR_UNEXPECTED fail then
 		\ Downgrade protection (RFC 8446, section 4.1.3): we
 		\ offered TLS 1.3, the server must not signal it.
 		tls13-enabled? downgrade-sentinel? and if
 			ERR_DOWNGRADE fail
 		then
+		[then]
 		version addr-version resume check-resume
 		suite addr-cipher_suite resume check-resume
 		resume
+	[else]
+		ERR_UNSUPPORTED_VERSION fail
+	[then]
+	[ifdef] tls13
 	then
+	[then]
 	;
 
 \ Read Certificate message from server.
@@ -2157,9 +2221,10 @@ cc: tls13-client-sign ( -- scheme sig-len ) {
 	0 addr-selected_protocol set16
 	multihash-init
 
+	0 addr-tls13_group set16
+	[ifdef] tls13
 	0 addr-tls13_hrr set8
 	0 addr-tls13_cookie_len set16
-	0 addr-tls13_group set16
 	\ A key left by a handshake that failed before the ServerHello
 	\ is cleared now.
 	tls13-mlkem-clear
@@ -2169,11 +2234,18 @@ cc: tls13-client-sign ( -- scheme sig-len ) {
 	\ stays TLS 1.2 ('reneg' is 0 only before the first ServerHello).
 	addr-version_max get16 0x0304 >= addr-reneg get8 0= and
 	addr-tls13_offer set8
+	[ifndef] tls12
+	tls13-enabled? ifnot ERR_UNSUPPORTED_VERSION fail then
+	[then]
+	[then]
 	write-ClientHello
 	flush-record
+	[ifdef] tls13
 	tls13-enabled? if tls13-save-ch1-hashes then
+	[then]
 	read-ServerHello
 
+	[ifdef] tls13
 	\ TLS 1.3 HelloRetryRequest: second ClientHello, then the real
 	\ ServerHello (read-ServerHello rejects a second retry request).
 	addr-tls13_hrr get8 if
@@ -2186,10 +2258,16 @@ cc: tls13-client-sign ( -- scheme sig-len ) {
 
 	\ The version decision is here only: TLS 1.3 and TLS 1.2 have
 	\ separate code paths.
+	[ifdef] tls12
 	addr-tls13 get8 if
+	[then]
 		drop tls13-handshake
+	[ifdef] tls12
 	else
 	tls13-mlkem-clear
+	[then]
+	[then]
+	[ifdef] tls12
 	if
 		\ Session resumption.
 		-1 read-CCS-Finished
@@ -2245,7 +2323,10 @@ cc: tls13-client-sign ( -- scheme sig-len ) {
 		-1 write-CCS-Finished
 		-1 read-CCS-Finished
 	then
+	[ifdef] tls13
 	then
+	[then]
+	[then]
 
 	\ Now we should be invoked only in case of renegotiation.
 	1 addr-application_data set8
@@ -2307,7 +2388,10 @@ cc: tls13-client-sign ( -- scheme sig-len ) {
 	do-handshake
 
 	\ TLS 1.3 has its own post-handshake processing.
+	[ifndef] tls12 tls13-main-loop [else]
+	[ifdef] tls13
 	addr-tls13 get8 if tls13-main-loop then
+	[then]
 
 	begin
 		\ Wait for further invocation. At that point, we should
@@ -2346,4 +2430,5 @@ cc: tls13-client-sign ( -- scheme sig-len ) {
 			ERR_UNEXPECTED fail
 		endcase
 	again
+	[then]
 	;

@@ -45,7 +45,7 @@ result() {
 # rsa) certificate, which must succeed or not.
 try() {
 	want=$1; key=$2; sargs=$3
-	port=$((20000 + $(od -An -N2 -tu2 /dev/urandom | tr -d ' ') % 20000))
+	port=$((40000 + $(od -An -N2 -tu2 /dev/urandom | tr -d ' ') % 5000))
 	# Before the server starts: the redirection below is done by the
 	# background process, the output of the previous case would be read.
 	rm -f "$WORK/srv"
@@ -78,7 +78,7 @@ try() {
 # build NAME "FLAGS": library and client; 1 if the configuration is not
 # to be run.
 build() {
-	name=$1
+	name=$1; flags=$2
 	if [ -n "$ONLY" ] && ! echo " $ONLY " | grep -q " $name "; then
 		return 1
 	fi
@@ -109,6 +109,36 @@ absent() {
 				|| result 1 "$name: no symbol $r in 'default'"
 		done
 	fi
+}
+
+# interop PREFIX: the cases of test/tls13/interop.sh whose names start
+# with PREFIX, with brssl on this library, 4 groups in parallel. They
+# cover the whole handshake: client certificates, HelloRetryRequest,
+# hybrid key exchange, KeyUpdate, bulk data.
+interop() {
+	if ! make -C "$ROOT" -s -j"$JOBS" tools BUILD="$WORK/$name" \
+		CC="$CC" LD="$CC" CFLAGS="$WARN $flags" > "$WORK/log" 2>&1
+	then
+		result 1 "$name: build brssl"
+		tail -20 "$WORK/log"
+		return
+	fi
+	grep -oE "[a-z]+_case +$1[a-z0-9-]+" "$ROOT/test/tls13/interop.sh" \
+		| awk '{ print $2 }' | grep -vE "${2:-^$}" > "$WORK/cases"
+	pids=
+	for g in 0 1 2 3; do
+		# shellcheck disable=SC2046
+		BRSSL="$WORK/$name/brssl" OPENSSL="$OPENSSL" \
+			PORTS="$((20000 + g * 5000)) 5000" sh "$ROOT/test/tls13/interop.sh" \
+			$(awk "NR % 4 == $g" "$WORK/cases") > "$WORK/i$g" 2>&1 &
+		pids="$pids $!"
+	done
+	# shellcheck disable=SC2086
+	wait $pids
+	grep -hv '^PASS\|passed' "$WORK"/i[0-3]
+	n=$(cat "$WORK"/i[0-3] | grep -c '^PASS\|^SKIP')
+	[ "$n" -gt 0 ] && [ "$n" = "$(wc -l < "$WORK/cases" | tr -d ' ')" ]
+	result $? "$name: interop.sh $1*: $n cases"
 }
 
 T12=-tls1_2
@@ -159,7 +189,8 @@ if build tls12 "-DBR_ENABLE_TLS13=0"; then
 	try yes ec $T12
 	try yes rsa $T12
 	try no ec $T13
-	absent "br_sslrec_in_gcm13|br_sslrec_in_chapol13|br_rsa_i.*_pss"
+	absent "br_sslrec_in_gcm13|br_sslrec_in_chapol13|br_rsa_i.*_pss|br_tls13_"
+	interop tls12- rsa-pss
 fi
 
 if build tls13 "-DBR_ENABLE_TLS12=0"; then
@@ -167,6 +198,8 @@ if build tls13 "-DBR_ENABLE_TLS12=0"; then
 	try yes rsa $T13
 	try no ec $T12
 	absent "br_sslrec_in_ccm|br_sslrec_in_cbc|br_aes_.*cbcdec|br_sha1_"
+	absent "br_sslrec_in_gcm_|br_sslrec_in_chapol_|br_tls_phash|br_tls12_"
+	interop tls13-
 fi
 
 if build rsa "-DBR_ENABLE_ECDSA=0 $NO_P384P521 -DBR_ENABLE_SECP256R1=0"; then

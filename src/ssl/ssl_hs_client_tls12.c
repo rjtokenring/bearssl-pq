@@ -1,0 +1,2234 @@
+/* Automatically generated code; do not modify directly. */
+
+#include "inner.h"
+
+#if BR_HS_CLIENT_TLS12
+
+#include <stddef.h>
+#include <stdint.h>
+
+typedef struct {
+	uint32_t *dp;
+	uint32_t *rp;
+	const unsigned char *ip;
+} t0_context;
+
+static uint32_t
+t0_parse7E_unsigned(const unsigned char **p)
+{
+	uint32_t x;
+
+	x = 0;
+	for (;;) {
+		unsigned y;
+
+		y = *(*p) ++;
+		x = (x << 7) | (uint32_t)(y & 0x7F);
+		if (y < 0x80) {
+			return x;
+		}
+	}
+}
+
+static int32_t
+t0_parse7E_signed(const unsigned char **p)
+{
+	int neg;
+	uint32_t x;
+
+	neg = ((**p) >> 6) & 1;
+	x = (uint32_t)-neg;
+	for (;;) {
+		unsigned y;
+
+		y = *(*p) ++;
+		x = (x << 7) | (uint32_t)(y & 0x7F);
+		if (y < 0x80) {
+			if (neg) {
+				return -(int32_t)~x - 1;
+			} else {
+				return (int32_t)x;
+			}
+		}
+	}
+}
+
+#define T0_VBYTE(x, n)   (unsigned char)((((uint32_t)(x) >> (n)) & 0x7F) | 0x80)
+#define T0_FBYTE(x, n)   (unsigned char)(((uint32_t)(x) >> (n)) & 0x7F)
+#define T0_SBYTE(x)      (unsigned char)((((uint32_t)(x) >> 28) + 0xF8) ^ 0xF8)
+#define T0_INT1(x)       T0_FBYTE(x, 0)
+#define T0_INT2(x)       T0_VBYTE(x, 7), T0_FBYTE(x, 0)
+#define T0_INT3(x)       T0_VBYTE(x, 14), T0_VBYTE(x, 7), T0_FBYTE(x, 0)
+#define T0_INT4(x)       T0_VBYTE(x, 21), T0_VBYTE(x, 14), T0_VBYTE(x, 7), T0_FBYTE(x, 0)
+#define T0_INT5(x)       T0_SBYTE(x), T0_VBYTE(x, 21), T0_VBYTE(x, 14), T0_VBYTE(x, 7), T0_FBYTE(x, 0)
+
+/* static const unsigned char t0_datablock[]; */
+
+
+void br_ssl_hs_client_init_main(void *t0ctx);
+
+void br_ssl_hs_client_run(void *t0ctx);
+
+
+
+#include <stddef.h>
+#include <string.h>
+
+#include "inner.h"
+
+/*
+ * This macro evaluates to a pointer to the current engine context.
+ */
+#define ENG  ((br_ssl_engine_context *)(void *)((unsigned char *)t0ctx - offsetof(br_ssl_engine_context, cpu)))
+
+
+
+
+
+/*
+ * This macro evaluates to a pointer to the client context, under that
+ * specific name. It must be noted that since the engine context is the
+ * first field of the br_ssl_client_context structure ('eng'), then
+ * pointers values of both types are interchangeable, modulo an
+ * appropriate cast. This also means that "addresses" computed as offsets
+ * within the structure work for both kinds of context.
+ */
+#define CTX  ((br_ssl_client_context *)ENG)
+
+#if BR_ENABLE_TLS13
+
+/*
+ * TLS 1.3, X25519MLKEM768: clear the decapsulation key if the buffer
+ * holds one (key share sent), and forget the key share and the server
+ * choice (the supported_groups bit is kept). The buffer is not written
+ * otherwise.
+ */
+static void
+tls13_mlkem_clear(br_ssl_client_context *ctx)
+{
+	if ((ctx->tls13_kem & 2) != 0 && ctx->tls13_mlkem_dk != NULL) {
+		memset(ctx->tls13_mlkem_dk, 0, BR_MLKEM768_DK_SIZE);
+	}
+	ctx->tls13_kem &= 1;
+}
+
+/*
+ * TLS 1.3, X25519MLKEM768, first ClientHello: the hybrid is offered if
+ * there is an ML-KEM implementation (and a buffer for the decapsulation
+ * key, set with it), the key share is for X25519, and
+ * the output buffer is idle (hence separate from the input buffer) and
+ * large enough; otherwise, X25519 is offered alone. The key pair is
+ * generated with the output buffer as work buffer (and the
+ * encapsulation key at its end); the decapsulation key goes to the
+ * caller's buffer (tls13_mlkem_dk), and contains the encapsulation key
+ * (FIPS 203: dk = dk_PKE || ek || H(ek) || z), written from there in
+ * the key share.
+ * After a HelloRetryRequest for another group, the key share is for
+ * that group only. Returned value is 1 on success, 0 on error.
+ */
+static int
+tls13_mlkem_keygen(br_ssl_client_context *ctx, int curve)
+{
+	unsigned char seed[BR_MLKEM768_SEED_SIZE];
+	unsigned char *buf;
+	size_t len;
+	uint32_t r;
+
+	tls13_mlkem_clear(ctx);
+	if (ctx->tls13_hrr != 0) {
+		return 1;
+	}
+	ctx->tls13_kem = 0;
+	if (ctx->eng.imlkem == NULL || ctx->tls13_mlkem_dk == NULL
+		|| curve != BR_EC_curve25519)
+	{
+		return 1;
+	}
+	buf = br_ssl_engine_idle_obuf(&ctx->eng, &len);
+	if (buf == NULL || len < BR_SSL_TLS13_MLKEM768_OBUF_SIZE) {
+		return 1;
+	}
+	ctx->tls13_kem = 1;
+	len -= BR_MLKEM768_EK_SIZE;
+	br_hmac_drbg_generate(&ctx->eng.rng, seed, sizeof seed);
+	r = ctx->eng.imlkem->keygen(buf + len, ctx->tls13_mlkem_dk, seed,
+		buf, len);
+	memset(seed, 0, sizeof seed);
+	if (!r) {
+		return 0;
+	}
+	ctx->tls13_kem |= 2;
+	return 1;
+}
+
+/*
+ * TLS 1.3: generate the key share for 'curve' (X25519 or a NIST curve
+ * with an order of at most 32 bytes). The private key goes to
+ * tls13_kx_priv, the public value to the pad, the curve to ecdhe_curve;
+ * with X25519, the ML-KEM key pair of X25519MLKEM768 may be generated
+ * too (tls13_mlkem_keygen()).
+ * After a HelloRetryRequest that does not ask for another group (it
+ * only has a cookie), the key shares must not change (RFC 8446, section
+ * 4.1.2): ecdhe_point_len is still set (see read-hrr-key-share), the
+ * keys are kept, and the public value is computed again, since the pad
+ * was reused. Returned value is the public value length, or 0 on error.
+ */
+static size_t
+tls13_make_key_share(br_ssl_client_context *ctx, int curve)
+{
+	const unsigned char *order;
+	unsigned char *priv;
+	size_t olen, len;
+	unsigned char mask;
+
+	if (ctx->eng.iec == NULL || curve <= 0 || curve > 31
+		|| (ctx->eng.iec->supported_curves
+		& ((uint32_t)1 << curve)) == 0)
+	{
+		return 0;
+	}
+	order = ctx->eng.iec->order(curve, &olen);
+	if (olen > sizeof ctx->eng.tls13_kx_priv) {
+		return 0;
+	}
+
+	if (ctx->tls13_hrr != 0 && ctx->eng.ecdhe_point_len != 0) {
+		return ctx->eng.iec->mulgen(ctx->eng.pad,
+			ctx->eng.tls13_kx_priv, olen, curve);
+	}
+
+	/*
+	 * Same key generation as for TLS 1.2 ECDHE: random value, top
+	 * bits cleared below the order, bottom bit set (non-zero).
+	 */
+	priv = ctx->eng.tls13_kx_priv;
+	mask = 0xFF;
+	while (mask >= order[0]) {
+		mask >>= 1;
+	}
+	br_hmac_drbg_generate(&ctx->eng.rng, priv, olen);
+	priv[0] &= mask;
+	priv[olen - 1] |= 0x01;
+	ctx->eng.ecdhe_curve = (unsigned char)curve;
+	len = ctx->eng.iec->mulgen(ctx->eng.pad, priv, olen, curve);
+	if (len == 0 || !tls13_mlkem_keygen(ctx, curve)) {
+		return 0;
+	}
+	return len;
+}
+
+/*
+ * TLS 1.3: after the ServerHello, compute the (EC)DHE shared secret
+ * from tls13_kx_priv and the server share (ecdhe_point), run the key
+ * schedule (RFC 8446, section 7.1) up to the handshake traffic secrets
+ * (tls13_c_secret, tls13_s_secret) and the master secret (kept in
+ * session.master_secret), and switch the input to the server handshake
+ * keys. With X25519MLKEM768, the shared secret is the ML-KEM shared
+ * secret (decapsulation of the ciphertext at the start of the output
+ * buffer) followed by the X25519 shared secret (RFC 10024, section
+ * 4.3). The private keys are erased. Returned value is 0 on success,
+ * or an error code.
+ */
+static int
+tls13_handshake_keys(br_ssl_client_context *ctx)
+{
+	br_ssl_engine_context *eng;
+	const br_hash_class *dig;
+	unsigned char point[133], zeros[48], early[48], tmp[48], hs[48];
+	unsigned char th[64], ss[BR_MLKEM768_SS_SIZE + 32];
+	const unsigned char *ikm;
+	unsigned char *buf;
+	unsigned suite, z;
+	size_t olen, glen, xoff, xlen, hlen, len, u;
+	int curve, hash_id, hybrid;
+	uint32_t r;
+
+	eng = &ctx->eng;
+	suite = eng->session.cipher_suite;
+	dig = br_ssl_engine_tls13_hash(eng, suite);
+	if (dig == NULL) {
+		return BR_ERR_BAD_CIPHER_SUITE;
+	}
+	hlen = br_digest_size(dig);
+	hash_id = (int)((dig->desc >> BR_HASHDESC_ID_OFF)
+		& BR_HASHDESC_ID_MASK);
+
+	/*
+	 * X25519MLKEM768: ML-KEM shared secret, at the start of ss. The
+	 * decapsulation key is cleared in all cases.
+	 */
+	hybrid = (ctx->tls13_kem & 4) != 0;
+	r = 1;
+	if (hybrid) {
+		buf = br_ssl_engine_idle_obuf(eng, &len);
+		r = buf != NULL && len >= BR_MLKEM768_CT_SIZE
+			&& eng->imlkem->decaps(ss, buf, ctx->tls13_mlkem_dk,
+				buf + BR_MLKEM768_CT_SIZE,
+				len - BR_MLKEM768_CT_SIZE);
+	}
+	tls13_mlkem_clear(ctx);
+	if (!r) {
+		return BR_ERR_INVALID_ALGORITHM;
+	}
+
+	/*
+	 * (EC)DHE. For X25519, an all-zero shared secret must be
+	 * rejected (RFC 8446, section 7.4.2).
+	 */
+	curve = eng->ecdhe_curve;
+	eng->iec->order(curve, &olen);
+	eng->iec->generator(curve, &glen);
+	if (eng->ecdhe_point_len != glen) {
+		return BR_ERR_INVALID_ALGORITHM;
+	}
+	memcpy(point, eng->ecdhe_point, glen);
+	if (!eng->iec->mul(point, glen, eng->tls13_kx_priv, olen, curve)) {
+		return BR_ERR_INVALID_ALGORITHM;
+	}
+	memset(eng->tls13_kx_priv, 0, sizeof eng->tls13_kx_priv);
+	xoff = eng->iec->xoff(curve, &xlen);
+	z = 0;
+	for (u = 0; u < xlen; u ++) {
+		z |= point[xoff + u];
+	}
+	if (z == 0) {
+		return BR_ERR_INVALID_ALGORITHM;
+	}
+
+	/*
+	 * Input of the handshake secret: the (EC)DHE shared secret, or
+	 * for X25519MLKEM768 the ML-KEM shared secret followed by the
+	 * X25519 shared secret (RFC 10024, section 4.3).
+	 */
+	ikm = point + xoff;
+	if (hybrid) {
+		if (xlen != sizeof ss - BR_MLKEM768_SS_SIZE) {
+			return BR_ERR_INVALID_ALGORITHM;
+		}
+		memcpy(ss + BR_MLKEM768_SS_SIZE, ikm, xlen);
+		ikm = ss;
+		xlen = sizeof ss;
+	}
+
+	/*
+	 * Early secret (no PSK), handshake secret, handshake traffic
+	 * secrets (transcript ClientHello..ServerHello), master secret.
+	 */
+	memset(zeros, 0, sizeof zeros);
+	br_tls13_hkdf_extract(dig, NULL, 0, zeros, hlen, early);
+	br_tls13_derive_secret_empty(dig, early, "derived", tmp);
+	br_tls13_hkdf_extract(dig, tmp, hlen, ikm, xlen, hs);
+	memset(ss, 0, sizeof ss);
+	br_multihash_out(&eng->mhash, hash_id, th);
+	br_tls13_derive_secret(dig, hs, "c hs traffic", th,
+		eng->tls13_c_secret);
+	br_tls13_derive_secret(dig, hs, "s hs traffic", th,
+		eng->tls13_s_secret);
+	br_tls13_derive_secret_empty(dig, hs, "derived", tmp);
+	br_tls13_hkdf_extract(dig, tmp, hlen, zeros, hlen,
+		eng->session.master_secret);
+
+	if (!br_ssl_engine_tls13_switch_in(eng, suite, eng->tls13_s_secret)) {
+		return BR_ERR_BAD_CIPHER_SUITE;
+	}
+	return 0;
+}
+
+/*
+ * Random value of a HelloRetryRequest: SHA-256("HelloRetryRequest")
+ * (RFC 8446, section 4.1.3).
+ */
+static const unsigned char TLS13_HRR_RANDOM[] = {
+	0xCF, 0x21, 0xAD, 0x74, 0xE5, 0x9A, 0x61, 0x11,
+	0xBE, 0x1D, 0x8C, 0x02, 0x1E, 0x65, 0xB8, 0x91,
+	0xC2, 0xA2, 0x11, 0x16, 0x7A, 0xBB, 0x8C, 0x5E,
+	0x07, 0x9E, 0x09, 0xE2, 0xC8, 0xA8, 0x33, 0x9C
+};
+
+/*
+ * TLS 1.3 HelloRetryRequest: rebuild the transcript (RFC 8446,
+ * section 4.4.1). The hashes of the first ClientHello were saved in
+ * ecdhe_point (SHA-256 at offset 0, SHA-384 at offset 32). The
+ * multi-hasher restarts with message_hash(ClientHello1), then the part
+ * of the HelloRetryRequest already read: header, legacy version,
+ * random, session ID echo and cipher suite. 'msg_len' is the length of
+ * the HelloRetryRequest body.
+ */
+static int
+tls13_hrr_transcript(br_ssl_client_context *ctx, size_t msg_len,
+	unsigned suite)
+{
+	br_ssl_engine_context *eng;
+	const br_hash_class *dig;
+	unsigned char buf[80];
+	size_t hlen;
+	int hash_id;
+
+	eng = &ctx->eng;
+	dig = br_ssl_engine_tls13_hash(eng, suite);
+	if (dig == NULL) {
+		return BR_ERR_BAD_CIPHER_SUITE;
+	}
+	hlen = br_digest_size(dig);
+	hash_id = (int)((dig->desc >> BR_HASHDESC_ID_OFF)
+		& BR_HASHDESC_ID_MASK);
+	br_multihash_init(&eng->mhash);
+	buf[0] = 254;
+	buf[1] = 0;
+	buf[2] = 0;
+	buf[3] = (unsigned char)hlen;
+	memcpy(buf + 4, eng->ecdhe_point
+		+ (hash_id == br_sha384_ID ? 32 : 0), hlen);
+	br_multihash_update(&eng->mhash, buf, 4 + hlen);
+	buf[0] = 2;
+	buf[1] = (unsigned char)(msg_len >> 16);
+	buf[2] = (unsigned char)(msg_len >> 8);
+	buf[3] = (unsigned char)msg_len;
+	br_enc16be(buf + 4, 0x0303);
+	br_multihash_update(&eng->mhash, buf, 6);
+	br_multihash_update(&eng->mhash, TLS13_HRR_RANDOM, 32);
+	buf[0] = eng->session.session_id_len;
+	br_multihash_update(&eng->mhash, buf, 1);
+	br_multihash_update(&eng->mhash, eng->session.session_id,
+		eng->session.session_id_len);
+	br_enc16be(buf, suite);
+	br_multihash_update(&eng->mhash, buf, 2);
+	return 0;
+}
+
+/*
+ * TLS 1.3: hash function of the negotiated suite, and its ID.
+ */
+static const br_hash_class *
+tls13_suite_hash(br_ssl_engine_context *eng, int *hash_id)
+{
+	const br_hash_class *dig;
+
+	dig = br_ssl_engine_tls13_hash(eng, eng->session.cipher_suite);
+	if (dig != NULL && hash_id != NULL) {
+		*hash_id = (int)((dig->desc >> BR_HASHDESC_ID_OFF)
+			& BR_HASHDESC_ID_MASK);
+	}
+	return dig;
+}
+
+/*
+ * TLS 1.3: verify the server CertificateVerify (RFC 8446, section
+ * 4.4.3). The signature is in the pad; the transcript hash up to the
+ * Certificate message was saved in ecdhe_point. Accepted schemes are
+ * the ones we advertise: ECDSA with the curve matching the hash, and
+ * RSA-PSS (rsae). Returned value is 0 on success, or an error code.
+ */
+static int
+tls13_verify_cv(br_ssl_client_context *ctx, unsigned scheme, size_t sig_len)
+{
+	static const char label[] = "TLS 1.3, server CertificateVerify";
+	br_ssl_engine_context *eng;
+	const br_x509_class **xc;
+	const br_x509_pkey *pk;
+	const br_hash_class *dig, *hf;
+	br_hash_compat_context hc;
+	unsigned char spaces[64], hv[64];
+	size_t hv_len;
+	int hash_id, curve;
+
+	eng = &ctx->eng;
+	dig = tls13_suite_hash(eng, NULL);
+	xc = eng->x509ctx;
+	pk = (*xc)->get_pkey(xc, NULL);
+	if (dig == NULL || pk == NULL) {
+		return BR_ERR_BAD_STATE;
+	}
+	switch (scheme) {
+	case 0x0403: case 0x0503: case 0x0603:
+		hash_id = (int)(scheme >> 8);
+		curve = (hash_id == br_sha256_ID) ? BR_EC_secp256r1
+			: (hash_id == br_sha384_ID) ? BR_EC_secp384r1
+			: BR_EC_secp521r1;
+		if (pk->key_type != BR_KEYTYPE_EC || pk->key.ec.curve != curve
+			|| eng->iecdsa == 0)
+		{
+			return BR_ERR_INVALID_ALGORITHM;
+		}
+		break;
+	case 0x0804: case 0x0805: case 0x0806:
+		hash_id = (int)(scheme & 0xFF);
+		if (pk->key_type != BR_KEYTYPE_RSA || eng->irsapssvrfy == 0) {
+			return BR_ERR_INVALID_ALGORITHM;
+		}
+		break;
+	default:
+		return BR_ERR_INVALID_ALGORITHM;
+	}
+	hf = br_multihash_getimpl(&eng->mhash, hash_id);
+	if (hf == NULL) {
+		return BR_ERR_INVALID_ALGORITHM;
+	}
+
+	/*
+	 * Signed content: 64 spaces, the label, a zero byte, the
+	 * transcript hash.
+	 */
+	memset(spaces, 0x20, sizeof spaces);
+	hf->init(&hc.vtable);
+	hf->update(&hc.vtable, spaces, sizeof spaces);
+	hf->update(&hc.vtable, label, sizeof label);
+	hf->update(&hc.vtable, eng->ecdhe_point, br_digest_size(dig));
+	hf->out(&hc.vtable, hv);
+	hv_len = br_digest_size(hf);
+
+	if (pk->key_type == BR_KEYTYPE_EC) {
+		if (!eng->iecdsa(eng->iec, hv, hv_len, &pk->key.ec,
+			eng->pad, sig_len))
+		{
+			return BR_ERR_BAD_SIGNATURE;
+		}
+	} else {
+		if (!eng->irsapssvrfy(eng->pad, sig_len, hf, hf,
+			hv, hv_len, &pk->key.rsa))
+		{
+			return BR_ERR_BAD_SIGNATURE;
+		}
+	}
+	return 0;
+}
+
+/*
+ * TLS 1.3: client CertificateVerify (RFC 8446, section 4.4.3). The
+ * content (64 spaces, label, zero byte, transcript hash up to the client
+ * Certificate) is hashed with the hash chosen with the certificate, and
+ * signed by the client certificate handler: RSA-PSS (flag
+ * BR_SSL_HASH_PSS) or ECDSA. The signature goes to the pad; *scheme
+ * receives the signature scheme. Returned value is the signature
+ * length, or 0 on error.
+ */
+static size_t
+tls13_client_sign(br_ssl_client_context *ctx, unsigned *scheme)
+{
+	static const char label[] = "TLS 1.3, client CertificateVerify";
+	br_ssl_engine_context *eng;
+	const br_hash_class *dig, *hf;
+	br_hash_compat_context hc;
+	unsigned char spaces[64], th[64];
+	int hash_id, suite_hash_id;
+	size_t hv_len;
+
+	eng = &ctx->eng;
+	hash_id = ctx->hash_id;
+	dig = tls13_suite_hash(eng, &suite_hash_id);
+	hf = br_multihash_getimpl(&eng->mhash, hash_id);
+	if (dig == NULL || hf == NULL || ctx->client_auth_vtable == NULL) {
+		return 0;
+	}
+	br_multihash_out(&eng->mhash, suite_hash_id, th);
+	memset(spaces, 0x20, sizeof spaces);
+	hf->init(&hc.vtable);
+	hf->update(&hc.vtable, spaces, sizeof spaces);
+	hf->update(&hc.vtable, label, sizeof label);
+	hf->update(&hc.vtable, th, br_digest_size(dig));
+	hf->out(&hc.vtable, eng->pad);
+	hv_len = br_digest_size(hf);
+	if (ctx->auth_type == BR_AUTH_RSA) {
+		*scheme = 0x0800 | (unsigned)hash_id;
+		hash_id |= BR_SSL_HASH_PSS;
+	} else if (ctx->auth_type == BR_AUTH_ECDSA) {
+		*scheme = ((unsigned)hash_id << 8) | 0x03;
+	} else {
+		return 0;
+	}
+	return (*ctx->client_auth_vtable)->do_sign(ctx->client_auth_vtable,
+		hash_id, hv_len, eng->pad, sizeof eng->pad);
+}
+
+/*
+ * TLS 1.3: after the server Finished, derive the application traffic
+ * secrets (transcript up to the server Finished) and switch the input
+ * to the server application keys. The client application secret
+ * replaces the master secret in session.master_secret until the client
+ * Finished is sent.
+ */
+static int
+tls13_app_keys_in(br_ssl_client_context *ctx)
+{
+	br_ssl_engine_context *eng;
+	const br_hash_class *dig;
+	unsigned char th[64], c_ap[48];
+	int hash_id;
+
+	eng = &ctx->eng;
+	dig = tls13_suite_hash(eng, &hash_id);
+	if (dig == NULL) {
+		return BR_ERR_BAD_STATE;
+	}
+	br_multihash_out(&eng->mhash, hash_id, th);
+	br_tls13_derive_secret(dig, eng->session.master_secret,
+		"s ap traffic", th, eng->tls13_s_secret);
+	br_tls13_derive_secret(dig, eng->session.master_secret,
+		"c ap traffic", th, c_ap);
+	memcpy(eng->session.master_secret, c_ap, br_digest_size(dig));
+	if (!br_ssl_engine_tls13_switch_in(eng,
+		eng->session.cipher_suite, eng->tls13_s_secret))
+	{
+		return BR_ERR_BAD_CIPHER_SUITE;
+	}
+	return 0;
+}
+
+#endif
+
+#if BR_ENABLE_TLS12
+
+/*
+ * OID for hash functions in RSA signatures.
+ */
+static const unsigned char *HASH_OID[] = {
+	BR_HASH_OID_SHA256,
+	BR_HASH_OID_SHA384,
+	BR_HASH_OID_SHA512
+};
+
+/*
+ * Check the RSA signature on the ServerKeyExchange message.
+ *
+ *   hash      hash function ID (4 to 6)
+ *   use_rsa   non-zero for RSA signature, zero for ECDSA
+ *   sig_len   signature length (in bytes); signature value is in the pad
+ *
+ * Returned value is 0 on success, or an error code.
+ */
+static int
+verify_SKE_sig(br_ssl_client_context *ctx,
+	int hash, int use_rsa, size_t sig_len)
+{
+	int pss;
+
+	const br_x509_class **xc;
+	const br_x509_pkey *pk;
+	br_multihash_context mhc;
+	unsigned char hv[64], head[4];
+	size_t hv_len;
+
+	/*
+	 * Flag 0x10 on 'hash' marks an RSA-PSS signature
+	 * (rsa_pss_rsae_*, with the same hash for MGF1).
+	 */
+	pss = hash & 0x10;
+	hash &= 0x0F;
+	xc = ctx->eng.x509ctx;
+	pk = (*xc)->get_pkey(xc, NULL);
+	br_multihash_zero(&mhc);
+	br_multihash_copyimpl(&mhc, &ctx->eng.mhash);
+	br_multihash_init(&mhc);
+	br_multihash_update(&mhc,
+		ctx->eng.client_random, sizeof ctx->eng.client_random);
+	br_multihash_update(&mhc,
+		ctx->eng.server_random, sizeof ctx->eng.server_random);
+	head[0] = 3;
+	head[1] = 0;
+	head[2] = ctx->eng.ecdhe_curve;
+	head[3] = ctx->eng.ecdhe_point_len;
+	br_multihash_update(&mhc, head, sizeof head);
+	br_multihash_update(&mhc,
+		ctx->eng.ecdhe_point, ctx->eng.ecdhe_point_len);
+	hv_len = br_multihash_out(&mhc, hash, hv);
+	if (hv_len == 0) {
+		return BR_ERR_INVALID_ALGORITHM;
+	}
+	if (pss) {
+		const br_hash_class *hf;
+
+		hf = br_multihash_getimpl(&ctx->eng.mhash, hash);
+		if (hf == NULL || ctx->eng.irsapssvrfy == 0) {
+			return BR_ERR_INVALID_ALGORITHM;
+		}
+		if (!ctx->eng.irsapssvrfy(ctx->eng.pad, sig_len,
+			hf, hf, hv, hv_len, &pk->key.rsa))
+		{
+			return BR_ERR_BAD_SIGNATURE;
+		}
+	} else if (use_rsa) {
+		unsigned char tmp[64];
+
+		if (!ctx->eng.irsavrfy(ctx->eng.pad, sig_len,
+			HASH_OID[hash - br_sha256_ID], hv_len,
+			&pk->key.rsa, tmp)
+			|| memcmp(tmp, hv, hv_len) != 0)
+		{
+			return BR_ERR_BAD_SIGNATURE;
+		}
+	} else {
+		if (!ctx->eng.iecdsa(ctx->eng.iec, hv, hv_len, &pk->key.ec,
+			ctx->eng.pad, sig_len))
+		{
+			return BR_ERR_BAD_SIGNATURE;
+		}
+	}
+	return 0;
+}
+
+/*
+ * Perform client-side ECDHE. The point that should be sent to
+ * the server is written in the pad; returned value is either the point
+ * length (in bytes), or -x on error, with 'x' being an error code.
+ *
+ * The point _from_ the server is taken from ecdhe_point[].
+ */
+static int
+make_pms_ecdh(br_ssl_client_context *ctx, int prf_id)
+{
+	int curve;
+	unsigned char key[66], point[133];
+	const unsigned char *order, *point_src;
+	size_t glen, olen, point_len, xoff, xlen;
+	unsigned char mask;
+
+	curve = ctx->eng.ecdhe_curve;
+	point_src = ctx->eng.ecdhe_point;
+	point_len = ctx->eng.ecdhe_point_len;
+	if ((ctx->eng.iec->supported_curves & ((uint32_t)1 << curve)) == 0) {
+		return -BR_ERR_INVALID_ALGORITHM;
+	}
+
+	/*
+	 * We need to generate our key, as a non-zero random value which
+	 * is lower than the curve order, in a "large enough" range. We
+	 * force top bit to 0 and bottom bit to 1, which guarantees that
+	 * the value is in the proper range.
+	 */
+	order = ctx->eng.iec->order(curve, &olen);
+	mask = 0xFF;
+	while (mask >= order[0]) {
+		mask >>= 1;
+	}
+	br_hmac_drbg_generate(&ctx->eng.rng, key, olen);
+	key[0] &= mask;
+	key[olen - 1] |= 0x01;
+
+	/*
+	 * Compute the common ECDH point, whose X coordinate is the
+	 * pre-master secret.
+	 */
+	ctx->eng.iec->generator(curve, &glen);
+	if (glen != point_len) {
+		return -BR_ERR_INVALID_ALGORITHM;
+	}
+
+	memcpy(point, point_src, glen);
+	if (!ctx->eng.iec->mul(point, glen, key, olen, curve)) {
+		return -BR_ERR_INVALID_ALGORITHM;
+	}
+
+	/*
+	 * The pre-master secret is the X coordinate.
+	 */
+	xoff = ctx->eng.iec->xoff(curve, &xlen);
+
+	/*
+	 * With X25519, a low-order point from the server yields an
+	 * all-zero shared secret, which must be rejected (RFC 8422,
+	 * section 5.11); the X25519 implementations do not report it.
+	 */
+	if (curve == BR_EC_curve25519) {
+		size_t u;
+		unsigned z;
+
+		z = 0;
+		for (u = 0; u < xlen; u ++) {
+			z |= point[xoff + u];
+		}
+		if (z == 0) {
+			return -BR_ERR_INVALID_ALGORITHM;
+		}
+	}
+	br_ssl_engine_compute_master(&ctx->eng, prf_id, point + xoff, xlen);
+
+	ctx->eng.iec->mulgen(point, key, olen, curve);
+	memcpy(ctx->eng.pad, point, glen);
+	return (int)glen;
+}
+
+/*
+ * Compute the client-side signature. This is invoked only when a
+ * signature-based client authentication was selected. The computed
+ * signature is in the pad; its length (in bytes) is returned. On
+ * error, 0 is returned.
+ */
+static size_t
+make_client_sign(br_ssl_client_context *ctx)
+{
+	size_t hv_len;
+
+	/*
+	 * Compute hash of handshake messages so far. This "cannot" fail
+	 * because the list of supported hash functions provided to the
+	 * client certificate handler was trimmed to include only the
+	 * hash functions that the multi-hasher supports. A handler that
+	 * returns a value other than SHA-256 to SHA-512 gets an error.
+	 */
+	if (ctx->hash_id < br_sha256_ID || ctx->hash_id > br_sha512_ID) {
+		return 0;
+	}
+	hv_len = br_multihash_out(&ctx->eng.mhash,
+		ctx->hash_id, ctx->eng.pad);
+	return (*ctx->client_auth_vtable)->do_sign(
+		ctx->client_auth_vtable, ctx->hash_id, hv_len,
+		ctx->eng.pad, sizeof ctx->eng.pad);
+}
+
+#endif
+
+
+
+static const unsigned char t0_datablock[] = {
+	0x00, 0x13, 0x01, 0x53, 0x04, 0x13, 0x02, 0x54, 0x05, 0x13, 0x03, 0x55,
+	0x04, 0xC0, 0x09, 0x21, 0x24, 0xC0, 0x0A, 0x22, 0x24, 0xC0, 0x13, 0x11,
+	0x24, 0xC0, 0x14, 0x12, 0x24, 0xC0, 0x23, 0x21, 0x44, 0xC0, 0x24, 0x22,
+	0x55, 0xC0, 0x27, 0x11, 0x44, 0xC0, 0x28, 0x12, 0x55, 0xC0, 0x2B, 0x23,
+	0x04, 0xC0, 0x2C, 0x24, 0x05, 0xC0, 0x2F, 0x13, 0x04, 0xC0, 0x30, 0x14,
+	0x05, 0xC0, 0xAC, 0x26, 0x04, 0xC0, 0xAD, 0x27, 0x04, 0xC0, 0xAE, 0x28,
+	0x04, 0xC0, 0xAF, 0x29, 0x04, 0xCC, 0xA8, 0x15, 0x04, 0xCC, 0xA9, 0x25,
+	0x04, 0x00, 0x00
+};
+
+static const unsigned char t0_codeblock[] = {
+	0x00, 0x01, 0x00, 0x0A, 0x00, 0x00, 0x01, 0x00, 0x0D, 0x00, 0x00, 0x01,
+	0x00, 0x0E, 0x00, 0x00, 0x01, 0x00, 0x0F, 0x00, 0x00, 0x01, 0x01, 0x08,
+	0x00, 0x00, 0x01, 0x01, 0x09, 0x00, 0x00, 0x01, 0x02, 0x08, 0x00, 0x00,
+	0x01, 0x02, 0x09, 0x00, 0x00, 0x23, 0x23, 0x00, 0x00, 0x01,
+	T0_INT1(BR_ERR_BAD_CCS), 0x00, 0x00, 0x01,
+	T0_INT1(BR_ERR_BAD_CIPHER_SUITE), 0x00, 0x00, 0x01,
+	T0_INT1(BR_ERR_BAD_COMPRESSION), 0x00, 0x00, 0x01,
+	T0_INT1(BR_ERR_BAD_FINISHED), 0x00, 0x00, 0x01,
+	T0_INT1(BR_ERR_BAD_FRAGLEN), 0x00, 0x00, 0x01,
+	T0_INT1(BR_ERR_BAD_HANDSHAKE), 0x00, 0x00, 0x01,
+	T0_INT1(BR_ERR_BAD_HELLO_DONE), 0x00, 0x00, 0x01,
+	T0_INT1(BR_ERR_BAD_PARAM), 0x00, 0x00, 0x01,
+	T0_INT1(BR_ERR_BAD_SECRENEG), 0x00, 0x00, 0x01,
+	T0_INT1(BR_ERR_BAD_SNI), 0x00, 0x00, 0x01, T0_INT1(BR_ERR_BAD_VERSION),
+	0x00, 0x00, 0x01, T0_INT1(BR_ERR_EXTRA_EXTENSION), 0x00, 0x00, 0x01,
+	T0_INT1(BR_ERR_INVALID_ALGORITHM), 0x00, 0x00, 0x01,
+	T0_INT1(BR_ERR_LIMIT_EXCEEDED), 0x00, 0x00, 0x01, T0_INT1(BR_ERR_OK),
+	0x00, 0x00, 0x01, T0_INT1(BR_ERR_OVERSIZED_ID), 0x00, 0x00, 0x01,
+	T0_INT1(BR_ERR_RESUME_MISMATCH), 0x00, 0x00, 0x01,
+	T0_INT1(BR_ERR_UNEXPECTED), 0x00, 0x00, 0x01,
+	T0_INT1(BR_ERR_UNSUPPORTED_VERSION), 0x00, 0x00, 0x01,
+	T0_INT1(BR_ERR_WRONG_KEY_USAGE), 0x00, 0x00, 0x01,
+	T0_INT2(offsetof(br_ssl_engine_context, action)), 0x00, 0x00, 0x01,
+	T0_INT2(offsetof(br_ssl_engine_context, alert)), 0x00, 0x00, 0x01,
+	T0_INT2(offsetof(br_ssl_engine_context, application_data)), 0x00, 0x00,
+	0x01, T0_INT2(offsetof(br_ssl_client_context, auth_type)), 0x00, 0x00,
+	0x01,
+	T0_INT2(offsetof(br_ssl_engine_context, session) + offsetof(br_ssl_session_parameters, cipher_suite)),
+	0x00, 0x00, 0x01,
+	T0_INT2(offsetof(br_ssl_engine_context, client_random)), 0x00, 0x00,
+	0x01, T0_INT2(offsetof(br_ssl_engine_context, close_received)), 0x00,
+	0x00, 0x01, T0_INT2(offsetof(br_ssl_engine_context, ecdhe_curve)),
+	0x00, 0x00, 0x01,
+	T0_INT2(offsetof(br_ssl_engine_context, ecdhe_point)), 0x00, 0x00,
+	0x01, T0_INT2(offsetof(br_ssl_engine_context, ecdhe_point_len)), 0x00,
+	0x00, 0x01, T0_INT2(offsetof(br_ssl_engine_context, flags)), 0x00,
+	0x00, 0x01, T0_INT2(offsetof(br_ssl_client_context, hash_id)), 0x00,
+	0x00, 0x01, T0_INT2(offsetof(br_ssl_client_context, hashes)), 0x00,
+	0x00, 0x01, T0_INT2(offsetof(br_ssl_engine_context, log_max_frag_len)),
+	0x00, 0x00, 0x01,
+	T0_INT2(offsetof(br_ssl_client_context, min_clienthello_len)), 0x00,
+	0x00, 0x01, T0_INT2(offsetof(br_ssl_engine_context, pad)), 0x00, 0x00,
+	0x01, T0_INT2(offsetof(br_ssl_engine_context, protocol_names_num)),
+	0x00, 0x00, 0x01,
+	T0_INT2(offsetof(br_ssl_engine_context, record_type_in)), 0x00, 0x00,
+	0x01, T0_INT2(offsetof(br_ssl_engine_context, record_type_out)), 0x00,
+	0x00, 0x01, T0_INT2(offsetof(br_ssl_engine_context, reneg)), 0x00,
+	0x00, 0x01, T0_INT2(offsetof(br_ssl_engine_context, saved_finished)),
+	0x00, 0x00, 0x01,
+	T0_INT2(offsetof(br_ssl_engine_context, selected_protocol)), 0x00,
+	0x00, 0x01, T0_INT2(offsetof(br_ssl_engine_context, server_name)),
+	0x00, 0x00, 0x01,
+	T0_INT2(offsetof(br_ssl_engine_context, server_random)), 0x00, 0x00,
+	0x01,
+	T0_INT2(offsetof(br_ssl_engine_context, session) + offsetof(br_ssl_session_parameters, session_id)),
+	0x00, 0x00, 0x01,
+	T0_INT2(offsetof(br_ssl_engine_context, session) + offsetof(br_ssl_session_parameters, session_id_len)),
+	0x00, 0x00, 0x01,
+	T0_INT2(offsetof(br_ssl_engine_context, shutdown_recv)), 0x00, 0x00,
+	0x01, T0_INT2(offsetof(br_ssl_engine_context, suites_buf)), 0x00, 0x00,
+	0x01, T0_INT2(offsetof(br_ssl_engine_context, suites_num)), 0x00, 0x00,
+	0x01, T0_INT2(offsetof(br_ssl_engine_context, tls13_group)), 0x00,
+	0x00, 0x01,
+	T0_INT2(offsetof(br_ssl_engine_context, session) + offsetof(br_ssl_session_parameters, version)),
+	0x00, 0x00, 0x01, T0_INT2(offsetof(br_ssl_engine_context, version_in)),
+	0x00, 0x00, 0x01,
+	T0_INT2(offsetof(br_ssl_engine_context, version_max)), 0x00, 0x00,
+	0x01, T0_INT2(offsetof(br_ssl_engine_context, version_min)), 0x00,
+	0x00, 0x01, T0_INT2(offsetof(br_ssl_engine_context, version_out)),
+	0x00, 0x00, 0x09, 0x24, 0x56, 0x06, 0x02, 0x66, 0x26, 0x00, 0x00, 0x06,
+	0x08, 0x2A, 0x0E, 0x05, 0x02, 0x6F, 0x26, 0x04, 0x01, 0x39, 0x00, 0x00,
+	0x01, 0x01, 0x00, 0x01, 0x03, 0x00, 0x98, 0x24, 0x5C, 0x42, 0x9C, 0x24,
+	0x05, 0x04, 0x5E, 0x01, 0x00, 0x00, 0x02, 0x00, 0x0E, 0x06, 0x02, 0x9C,
+	0x00, 0x5C, 0x04, 0x6B, 0x00, 0x06, 0x02, 0x66, 0x26, 0x00, 0x00, 0x24,
+	0x87, 0x42, 0x05, 0x03, 0x01, 0x0C, 0x08, 0x42, 0x77, 0x2A, 0xAA, 0x1C,
+	0x82, 0x01, 0x0C, 0x2F, 0x00, 0x00, 0x24, 0x1F, 0x01, 0x08, 0x0B, 0x42,
+	0x5A, 0x1F, 0x08, 0x00, 0x01, 0x03, 0x00, 0x75, 0x2C, 0x02, 0x00, 0x34,
+	0x17, 0x01, 0x01, 0x0B, 0x75, 0x3B, 0x27, 0x1A, 0x34, 0x06, 0x07, 0x02,
+	0x00, 0xCD, 0x03, 0x00, 0x04, 0x75, 0x01, 0x00, 0xC6, 0x02, 0x00, 0x24,
+	0x1A, 0x17, 0x06, 0x02, 0x6D, 0x26, 0xCD, 0x04, 0x76, 0x01, 0x01, 0x00,
+	0x75, 0x3B, 0x01, 0x16, 0x85, 0x3B, 0x01, 0x00, 0x88, 0x39, 0x32, 0x01,
+	0x00, 0x90, 0x39, 0xD3, 0x27, 0xB4, 0x06, 0x08, 0x01, 0x7F, 0xAF, 0x01,
+	0x7F, 0xD0, 0x04, 0x36, 0xB1, 0xB5, 0xB9, 0x24, 0x01, 0x0D, 0x0E, 0x06,
+	0x07, 0x23, 0xB8, 0xB9, 0x01, 0x7F, 0x04, 0x02, 0x01, 0x00, 0x03, 0x00,
+	0x01, 0x0E, 0x0E, 0x05, 0x02, 0x70, 0x26, 0x06, 0x02, 0x65, 0x26, 0x31,
+	0x06, 0x02, 0x70, 0x26, 0x02, 0x00, 0x06, 0x07, 0xD1, 0xD4, 0x06, 0x01,
+	0xD2, 0x04, 0x01, 0xD4, 0x01, 0x7F, 0xD0, 0x01, 0x7F, 0xAF, 0x01, 0x01,
+	0x75, 0x3B, 0x01, 0x17, 0x85, 0x3B, 0x00, 0x00, 0x36, 0x36, 0x00, 0x00,
+	0x99, 0x01, 0x0C, 0x11, 0x01, 0x01, 0x36, 0x0E, 0x06, 0x05, 0x23, 0x01,
+	T0_INT1(BR_KEYTYPE_RSA | BR_KEYTYPE_SIGN), 0x04, 0x0F, 0x01, 0x02,
+	0x36, 0x0E, 0x06, 0x05, 0x23, 0x01,
+	T0_INT1(BR_KEYTYPE_EC  | BR_KEYTYPE_SIGN), 0x04, 0x04, 0x01, 0x00,
+	0x42, 0x23, 0x00, 0x00, 0x80, 0x2C, 0x01, 0x0E, 0x0E, 0x06, 0x04, 0x01,
+	0x00, 0x04, 0x02, 0x01, 0x05, 0x00, 0x00, 0x3D, 0x06, 0x04, 0x01, 0x06,
+	0x04, 0x02, 0x01, 0x00, 0x00, 0x00, 0x86, 0x2C, 0x24, 0x06, 0x08, 0x01,
+	0x01, 0x09, 0x01, 0x11, 0x07, 0x04, 0x03, 0x23, 0x01, 0x05, 0x00, 0x01,
+	0x3E, 0x03, 0x00, 0x23, 0x01, 0x00, 0x41, 0x06, 0x03, 0x02, 0x00, 0x08,
+	0x3F, 0x06, 0x03, 0x02, 0x00, 0x08, 0xAD, 0x08, 0x24, 0x06, 0x06, 0x01,
+	0x01, 0x0B, 0x01, 0x06, 0x08, 0x00, 0x00, 0x89, 0x3C, 0x24, 0x06, 0x03,
+	0x01, 0x09, 0x08, 0x00, 0x01, 0x3D, 0x24, 0x06, 0x1E, 0x01, 0x00, 0x03,
+	0x00, 0x24, 0x06, 0x0E, 0x24, 0x01, 0x01, 0x17, 0x02, 0x00, 0x08, 0x03,
+	0x00, 0x01, 0x01, 0x11, 0x04, 0x6F, 0x23, 0x02, 0x00, 0x01, 0x01, 0x0B,
+	0x01, 0x06, 0x08, 0x00, 0x00, 0x7D, 0x2B, 0x42, 0x11, 0x01, 0x01, 0x17,
+	0x33, 0x00, 0x00, 0x9E, 0xCC, 0x24, 0x01, 0x07, 0x17, 0x01, 0x00, 0x36,
+	0x0E, 0x06, 0x09, 0x23, 0x01, 0x10, 0x17, 0x06, 0x01, 0x9E, 0x04, 0x35,
+	0x01, 0x01, 0x36, 0x0E, 0x06, 0x2C, 0x23, 0x23, 0x01, 0x00, 0x75, 0x3B,
+	0xB3, 0x86, 0x2C, 0x01, 0x01, 0x0E, 0x01, 0x01, 0xA7, 0x35, 0x06, 0x17,
+	0x27, 0x1A, 0x34, 0x06, 0x04, 0xCC, 0x23, 0x04, 0x78, 0x01, 0x80, 0x64,
+	0xC6, 0x01, 0x01, 0x75, 0x3B, 0x01, 0x17, 0x85, 0x3B, 0x04, 0x01, 0x9E,
+	0x04, 0x03, 0x70, 0x26, 0x23, 0x04, 0xFF, 0x34, 0x01, 0x24, 0x03, 0x00,
+	0x09, 0x24, 0x56, 0x06, 0x02, 0x66, 0x26, 0x02, 0x00, 0x00, 0x00, 0x99,
+	0x01, 0x0F, 0x17, 0x00, 0x00, 0x74, 0x2C, 0x01, 0x00, 0x36, 0x0E, 0x06,
+	0x10, 0x23, 0x24, 0x01, 0x01, 0x0D, 0x06, 0x03, 0x23, 0x01, 0x02, 0x74,
+	0x3B, 0x01, 0x00, 0x04, 0x21, 0x01, 0x01, 0x36, 0x0E, 0x06, 0x14, 0x23,
+	0x01, 0x00, 0x74, 0x3B, 0x24, 0x01, 0x80, 0x64, 0x0E, 0x06, 0x05, 0x01,
+	0x82, 0x00, 0x08, 0x26, 0x58, 0x04, 0x07, 0x23, 0x01, 0x82, 0x00, 0x08,
+	0x26, 0x23, 0x00, 0x00, 0x01, 0x00, 0x2D, 0x06, 0x05, 0x38, 0xAB, 0x35,
+	0x04, 0x78, 0x24, 0x06, 0x04, 0x01, 0x01, 0x8D, 0x3B, 0x00, 0x00, 0x40,
+	0x05, 0x03, 0x01, 0x00, 0x00, 0x3E, 0x23, 0x24, 0x01, 0x04, 0x11, 0x01,
+	0x01, 0x17, 0x36, 0x01, 0x05, 0x11, 0x01, 0x01, 0x17, 0x08, 0x42, 0x01,
+	0x06, 0x11, 0x01, 0x01, 0x17, 0x08, 0x00, 0x01, 0xC0, 0xA9, 0xC0, 0xA9,
+	0xC2, 0x82, 0x42, 0x24, 0x03, 0x00, 0xB7, 0x9A, 0x9A, 0x02, 0x00, 0x4B,
+	0x24, 0x56, 0x06, 0x0A, 0x01, 0x03, 0xA7, 0x06, 0x02, 0x70, 0x26, 0x23,
+	0x04, 0x03, 0x5A, 0x88, 0x39, 0x00, 0x00, 0x2D, 0x06, 0x0B, 0x84, 0x2C,
+	0x01, 0x14, 0x0D, 0x06, 0x02, 0x70, 0x26, 0x04, 0x11, 0xCC, 0x01, 0x07,
+	0x17, 0x24, 0x01, 0x02, 0x0D, 0x06, 0x06, 0x06, 0x02, 0x70, 0x26, 0x04,
+	0x70, 0x23, 0xC3, 0x01, 0x01, 0x0D, 0x31, 0x35, 0x06, 0x02, 0x5F, 0x26,
+	0x24, 0x01, 0x01, 0xC9, 0x34, 0xB2, 0x00, 0x01, 0xB9, 0x01, 0x0B, 0x0E,
+	0x05, 0x02, 0x70, 0x26, 0x24, 0x01, 0x03, 0x0E, 0x06, 0x08, 0xC1, 0x06,
+	0x02, 0x66, 0x26, 0x42, 0x23, 0x00, 0x42, 0x55, 0xC1, 0xA9, 0x24, 0x06,
+	0x23, 0xC1, 0xA9, 0x24, 0x54, 0x24, 0x06, 0x18, 0x24, 0x01, 0x82, 0x00,
+	0x0F, 0x06, 0x05, 0x01, 0x82, 0x00, 0x04, 0x01, 0x24, 0x03, 0x00, 0x82,
+	0x02, 0x00, 0xB7, 0x02, 0x00, 0x51, 0x04, 0x65, 0x9A, 0x52, 0x04, 0x5A,
+	0x9A, 0x9A, 0x53, 0x24, 0x06, 0x02, 0x33, 0x00, 0x23, 0x29, 0x00, 0x00,
+	0x77, 0x2A, 0xA0, 0x01, 0x7F, 0xB0, 0x24, 0x56, 0x06, 0x02, 0x33, 0x26,
+	0x24, 0x05, 0x02, 0x70, 0x26, 0x36, 0x17, 0x0D, 0x06, 0x02, 0x72, 0x26,
+	0x00, 0x00, 0x9B, 0xB9, 0x01, 0x14, 0x0D, 0x06, 0x02, 0x70, 0x26, 0x82,
+	0x01, 0x0C, 0x08, 0x01, 0x0C, 0xB7, 0x9A, 0x82, 0x24, 0x01, 0x0C, 0x08,
+	0x01, 0x0C, 0x2E, 0x05, 0x02, 0x62, 0x26, 0x00, 0x00, 0xBA, 0x06, 0x02,
+	0x70, 0x26, 0x06, 0x02, 0x64, 0x26, 0x00, 0x0B, 0xB9, 0x01, 0x02, 0x0E,
+	0x05, 0x02, 0x70, 0x26, 0xC0, 0x03, 0x00, 0x02, 0x00, 0x01, 0x86, 0x03,
+	0x0D, 0x06, 0x02, 0x71, 0x26, 0x02, 0x00, 0x92, 0x2A, 0x0D, 0x06, 0x02,
+	0x69, 0x26, 0x02, 0x00, 0x95, 0x39, 0x8A, 0x01, 0x20, 0xB7, 0x01, 0x00,
+	0x03, 0x01, 0xC2, 0x03, 0x02, 0x02, 0x02, 0x01, 0x20, 0x0F, 0x06, 0x02,
+	0x6E, 0x26, 0x82, 0x02, 0x02, 0xB7, 0x02, 0x02, 0x8C, 0x2C, 0x0E, 0x02,
+	0x02, 0x01, 0x00, 0x0F, 0x17, 0x06, 0x0B, 0x8B, 0x82, 0x02, 0x02, 0x2E,
+	0x06, 0x04, 0x01, 0x7F, 0x03, 0x01, 0x8B, 0x82, 0x02, 0x02, 0x2F, 0x02,
+	0x02, 0x8C, 0x3B, 0xC0, 0x24, 0xC4, 0x56, 0x06, 0x02, 0x60, 0x26, 0x03,
+	0x03, 0xC2, 0x06, 0x02, 0x61, 0x26, 0x24, 0x06, 0x81, 0x47, 0xC0, 0xA9,
+	0xA5, 0x03, 0x04, 0xA3, 0x03, 0x05, 0xA1, 0x03, 0x06, 0xA4, 0x03, 0x07,
+	0xA6, 0x03, 0x08, 0xA2, 0x03, 0x09, 0x25, 0x03, 0x0A, 0x24, 0x06, 0x81,
+	0x18, 0xC0, 0x01, 0x00, 0x36, 0x0E, 0x06, 0x0F, 0x23, 0x02, 0x04, 0x05,
+	0x02, 0x6A, 0x26, 0x01, 0x00, 0x03, 0x04, 0xBF, 0x04, 0x80, 0x7F, 0x01,
+	0x01, 0x36, 0x0E, 0x06, 0x0F, 0x23, 0x02, 0x06, 0x05, 0x02, 0x6A, 0x26,
+	0x01, 0x00, 0x03, 0x06, 0xBD, 0x04, 0x80, 0x6A, 0x01, 0x83, 0xFE, 0x01,
+	0x36, 0x0E, 0x06, 0x0F, 0x23, 0x02, 0x05, 0x05, 0x02, 0x6A, 0x26, 0x01,
+	0x00, 0x03, 0x05, 0xBE, 0x04, 0x80, 0x53, 0x01, 0x0D, 0x36, 0x0E, 0x06,
+	0x0E, 0x23, 0x02, 0x07, 0x05, 0x02, 0x6A, 0x26, 0x01, 0x00, 0x03, 0x07,
+	0xBB, 0x04, 0x3F, 0x01, 0x0A, 0x36, 0x0E, 0x06, 0x0E, 0x23, 0x02, 0x08,
+	0x05, 0x02, 0x6A, 0x26, 0x01, 0x00, 0x03, 0x08, 0xBB, 0x04, 0x2B, 0x01,
+	0x0B, 0x36, 0x0E, 0x06, 0x0E, 0x23, 0x02, 0x09, 0x05, 0x02, 0x6A, 0x26,
+	0x01, 0x00, 0x03, 0x09, 0xBB, 0x04, 0x17, 0x01, 0x10, 0x36, 0x0E, 0x06,
+	0x0E, 0x23, 0x02, 0x0A, 0x05, 0x02, 0x6A, 0x26, 0x01, 0x00, 0x03, 0x0A,
+	0xAE, 0x04, 0x03, 0x6A, 0x26, 0x23, 0x04, 0xFE, 0x64, 0x02, 0x05, 0x06,
+	0x0D, 0x02, 0x05, 0x01, 0x05, 0x0F, 0x06, 0x02, 0x67, 0x26, 0x01, 0x01,
+	0x86, 0x3B, 0x9A, 0x04, 0x0C, 0xA3, 0x01, 0x05, 0x0F, 0x06, 0x02, 0x67,
+	0x26, 0x01, 0x01, 0x86, 0x3B, 0x9A, 0x94, 0x2A, 0x02, 0x00, 0x0F, 0x06,
+	0x02, 0x71, 0x26, 0x02, 0x03, 0xCB, 0x06, 0x02, 0x60, 0x26, 0x02, 0x00,
+	0x91, 0x02, 0x01, 0x97, 0x02, 0x03, 0x77, 0x02, 0x01, 0x97, 0x02, 0x01,
+	0x00, 0x03, 0xB9, 0x01, 0x0C, 0x0E, 0x05, 0x02, 0x70, 0x26, 0xC2, 0x01,
+	0x03, 0x0E, 0x05, 0x02, 0x6B, 0x26, 0xC0, 0x24, 0x7A, 0x3B, 0x24, 0x01,
+	0x20, 0x10, 0x06, 0x02, 0x6B, 0x26, 0x3D, 0x42, 0x11, 0x01, 0x01, 0x17,
+	0x05, 0x02, 0x6B, 0x26, 0xC2, 0x24, 0x01, 0x81, 0x05, 0x0F, 0x06, 0x02,
+	0x6B, 0x26, 0x24, 0x7C, 0x3B, 0x7B, 0x42, 0xB7, 0x77, 0x2A, 0xCA, 0x03,
+	0x00, 0x01, 0x00, 0x03, 0x01, 0xC2, 0x24, 0x01, 0x08, 0x0E, 0x06, 0x1D,
+	0x23, 0xC2, 0x24, 0x01, 0x04, 0x0A, 0x36, 0x01, 0x06, 0x0F, 0x35, 0x02,
+	0x00, 0x34, 0x35, 0x40, 0x34, 0x35, 0x06, 0x02, 0x6B, 0x26, 0x01, 0x10,
+	0x35, 0x03, 0x01, 0x04, 0x1E, 0x24, 0x24, 0x01, 0x04, 0x0A, 0x42, 0x01,
+	0x06, 0x0F, 0x35, 0x06, 0x02, 0x6B, 0x26, 0x03, 0x01, 0xC2, 0x02, 0x00,
+	0x01, 0x01, 0x0B, 0x01, 0x03, 0x08, 0x0E, 0x05, 0x02, 0x6B, 0x26, 0xC0,
+	0x24, 0x03, 0x02, 0x24, 0x01, 0x84, 0x00, 0x0F, 0x06, 0x02, 0x6C, 0x26,
+	0x82, 0x42, 0xB7, 0x02, 0x01, 0x02, 0x00, 0x02, 0x02, 0x4E, 0x24, 0x06,
+	0x01, 0x26, 0x23, 0x9A, 0x00, 0x01, 0x16, 0xC0, 0xA9, 0x24, 0x06, 0x23,
+	0xC0, 0xA9, 0x24, 0x15, 0x24, 0x06, 0x18, 0x24, 0x01, 0x82, 0x00, 0x0F,
+	0x06, 0x05, 0x01, 0x82, 0x00, 0x04, 0x01, 0x24, 0x03, 0x00, 0x82, 0x02,
+	0x00, 0xB7, 0x02, 0x00, 0x12, 0x04, 0x65, 0x9A, 0x13, 0x04, 0x5A, 0x9A,
+	0x14, 0x00, 0x02, 0x03, 0x00, 0x03, 0x01, 0x02, 0x00, 0x96, 0x02, 0x01,
+	0x02, 0x00, 0x37, 0x24, 0x01, 0x00, 0x0E, 0x06, 0x02, 0x5E, 0x00, 0xCE,
+	0x04, 0x74, 0x01, 0x01, 0x00, 0x03, 0x00, 0xC2, 0xA9, 0x24, 0x06, 0x26,
+	0xC2, 0x01, 0x01, 0x36, 0x0E, 0x06, 0x06, 0x23, 0x01, 0x81, 0x7F, 0x04,
+	0x12, 0x01, 0x80, 0x40, 0x36, 0x0E, 0x06, 0x07, 0x23, 0x01, 0x83, 0xFE,
+	0x00, 0x04, 0x04, 0x01, 0x00, 0x42, 0x23, 0x02, 0x00, 0x35, 0x03, 0x00,
+	0x04, 0x57, 0x9A, 0xBC, 0x24, 0x7F, 0x3A, 0x3E, 0x23, 0x24, 0x01, 0x08,
+	0x0B, 0x35, 0x17, 0x02, 0x00, 0x17, 0x03, 0x00, 0xB6, 0x9A, 0x02, 0x00,
+	0x28, 0x00, 0x00, 0xBA, 0x24, 0x58, 0x06, 0x07, 0x23, 0x06, 0x02, 0x64,
+	0x26, 0x04, 0x74, 0x00, 0x00, 0xC3, 0x01, 0x03, 0xC1, 0x42, 0x23, 0x42,
+	0x00, 0x00, 0xC0, 0xC7, 0x00, 0x03, 0x01, 0x00, 0x03, 0x00, 0xC0, 0xA9,
+	0x24, 0x06, 0x80, 0x50, 0xC2, 0x03, 0x01, 0xC2, 0x03, 0x02, 0x02, 0x01,
+	0x01, 0x08, 0x0E, 0x06, 0x16, 0x02, 0x02, 0x01, 0x0F, 0x0C, 0x06, 0x0D,
+	0x01, 0x01, 0x02, 0x02, 0x01, 0x10, 0x08, 0x0B, 0x02, 0x00, 0x35, 0x03,
+	0x00, 0x04, 0x2A, 0x02, 0x01, 0x01, 0x04, 0x10, 0x02, 0x01, 0x01, 0x06,
+	0x0C, 0x17, 0x02, 0x02, 0x01, 0x01, 0x0E, 0x02, 0x02, 0x01, 0x03, 0x0E,
+	0x35, 0x17, 0x06, 0x11, 0x02, 0x00, 0x01, 0x01, 0x02, 0x02, 0x5B, 0x01,
+	0x02, 0x0B, 0x02, 0x01, 0x08, 0x0B, 0x35, 0x03, 0x00, 0x04, 0xFF, 0x2C,
+	0x9A, 0x02, 0x00, 0x00, 0x00, 0xC0, 0x01, 0x01, 0x0E, 0x05, 0x02, 0x63,
+	0x26, 0xC2, 0x01, 0x08, 0x08, 0x80, 0x2C, 0x0E, 0x05, 0x02, 0x63, 0x26,
+	0x00, 0x00, 0xC0, 0x86, 0x2C, 0x05, 0x15, 0x01, 0x01, 0x0E, 0x05, 0x02,
+	0x67, 0x26, 0xC2, 0x01, 0x00, 0x0E, 0x05, 0x02, 0x67, 0x26, 0x01, 0x02,
+	0x86, 0x3B, 0x04, 0x1C, 0x01, 0x19, 0x0E, 0x05, 0x02, 0x67, 0x26, 0xC2,
+	0x01, 0x18, 0x0E, 0x05, 0x02, 0x67, 0x26, 0x82, 0x01, 0x18, 0xB7, 0x87,
+	0x82, 0x01, 0x18, 0x2E, 0x05, 0x02, 0x67, 0x26, 0x00, 0x00, 0xC0, 0x06,
+	0x02, 0x68, 0x26, 0x00, 0x00, 0x01, 0x02, 0x96, 0xC3, 0x01, 0x08, 0x0B,
+	0xC3, 0x08, 0x00, 0x00, 0x01, 0x03, 0x96, 0xC3, 0x01, 0x08, 0x0B, 0xC3,
+	0x08, 0x01, 0x08, 0x0B, 0xC3, 0x08, 0x00, 0x00, 0x01, 0x01, 0x96, 0xC3,
+	0x00, 0x00, 0x38, 0x24, 0x56, 0x05, 0x01, 0x00, 0x23, 0xCE, 0x04, 0x76,
+	0x02, 0x03, 0x00, 0x8F, 0x2C, 0x03, 0x01, 0x01, 0x00, 0x24, 0x02, 0x01,
+	0x0A, 0x06, 0x10, 0x24, 0x01, 0x01, 0x0B, 0x8E, 0x08, 0x2A, 0x02, 0x00,
+	0x0E, 0x06, 0x01, 0x00, 0x5A, 0x04, 0x6A, 0x23, 0x01, 0x7F, 0x00, 0x00,
+	0x01, 0x15, 0x85, 0x3B, 0x42, 0x50, 0x23, 0x50, 0x23, 0x27, 0x00, 0x00,
+	0x01, 0x01, 0x42, 0xC5, 0x00, 0x00, 0x42, 0x36, 0x96, 0x42, 0x24, 0x06,
+	0x05, 0xC3, 0x23, 0x5B, 0x04, 0x78, 0x23, 0x00, 0x00, 0x24, 0x01, 0x81,
+	0xAC, 0x00, 0x0E, 0x06, 0x04, 0x23, 0x01, 0x7F, 0x00, 0x99, 0x57, 0x00,
+	0x02, 0x03, 0x00, 0x77, 0x2A, 0x99, 0x03, 0x01, 0x02, 0x01, 0x01, 0x0F,
+	0x17, 0x02, 0x01, 0x01, 0x04, 0x11, 0x01, 0x0F, 0x17, 0x02, 0x01, 0x01,
+	0x08, 0x11, 0x01, 0x0F, 0x17, 0x01, 0x01, 0x36, 0x0E, 0x06, 0x0E, 0x23,
+	0x01, 0x10, 0x02, 0x00, 0x06, 0x03, 0x47, 0x04, 0x01, 0x48, 0x04, 0x80,
+	0x7A, 0x01, 0x02, 0x36, 0x0E, 0x06, 0x0E, 0x23, 0x01, 0x20, 0x02, 0x00,
+	0x06, 0x03, 0x47, 0x04, 0x01, 0x48, 0x04, 0x80, 0x66, 0x01, 0x03, 0x36,
+	0x0E, 0x06, 0x0F, 0x23, 0x23, 0x01, 0x10, 0x02, 0x00, 0x06, 0x03, 0x45,
+	0x04, 0x01, 0x46, 0x04, 0x80, 0x51, 0x01, 0x04, 0x36, 0x0E, 0x06, 0x0E,
+	0x23, 0x23, 0x01, 0x20, 0x02, 0x00, 0x06, 0x03, 0x45, 0x04, 0x01, 0x46,
+	0x04, 0x3D, 0x01, 0x05, 0x36, 0x0E, 0x06, 0x0C, 0x23, 0x23, 0x02, 0x00,
+	0x06, 0x03, 0x49, 0x04, 0x01, 0x4A, 0x04, 0x2B, 0x24, 0x01, 0x06, 0x0A,
+	0x36, 0x01, 0x09, 0x0F, 0x35, 0x06, 0x02, 0x66, 0x26, 0x42, 0x23, 0x24,
+	0x01, 0x01, 0x17, 0x01, 0x04, 0x0B, 0x01, 0x10, 0x08, 0x42, 0x01, 0x08,
+	0x17, 0x01, 0x10, 0x42, 0x09, 0x02, 0x00, 0x06, 0x03, 0x43, 0x04, 0x01,
+	0x44, 0x00, 0x23, 0x00, 0x00, 0x99, 0x01, 0x0C, 0x11, 0x01, 0x01, 0x0E,
+	0x00, 0x00, 0x99, 0x01, 0x0C, 0x11, 0x01, 0x05, 0x0E, 0x00, 0x00, 0x1B,
+	0x01, 0x00, 0x73, 0x2C, 0x24, 0x06, 0x22, 0x01, 0x01, 0x36, 0x0E, 0x06,
+	0x06, 0x23, 0x01, 0x00, 0x9D, 0x04, 0x14, 0x01, 0x02, 0x36, 0x0E, 0x06,
+	0x0D, 0x23, 0x75, 0x2C, 0x01, 0x01, 0x0E, 0x06, 0x03, 0x01, 0x10, 0x35,
+	0x04, 0x01, 0x23, 0x04, 0x01, 0x23, 0x79, 0x2C, 0x05, 0x33, 0x2D, 0x06,
+	0x30, 0x84, 0x2C, 0x01, 0x14, 0x36, 0x0E, 0x06, 0x06, 0x23, 0x01, 0x02,
+	0x35, 0x04, 0x22, 0x01, 0x15, 0x36, 0x0E, 0x06, 0x09, 0x23, 0xAC, 0x06,
+	0x03, 0x01, 0x7F, 0x9D, 0x04, 0x13, 0x01, 0x16, 0x36, 0x0E, 0x06, 0x06,
+	0x23, 0x01, 0x01, 0x35, 0x04, 0x07, 0x23, 0x01, 0x04, 0x35, 0x01, 0x00,
+	0x23, 0x1A, 0x06, 0x03, 0x01, 0x08, 0x35, 0x00, 0x00, 0x1B, 0x24, 0x05,
+	0x13, 0x2D, 0x06, 0x10, 0x84, 0x2C, 0x01, 0x15, 0x0E, 0x06, 0x08, 0x23,
+	0xAC, 0x01, 0x00, 0x75, 0x3B, 0x04, 0x01, 0x20, 0x00, 0x00, 0xCC, 0x01,
+	0x07, 0x17, 0x01, 0x01, 0x0F, 0x06, 0x02, 0x70, 0x26, 0x00, 0x01, 0x03,
+	0x00, 0x27, 0x1A, 0x06, 0x05, 0x02, 0x00, 0x85, 0x3B, 0x00, 0xCC, 0x23,
+	0x04, 0x74, 0x00, 0x01, 0x14, 0xCF, 0x01, 0x01, 0xDD, 0x27, 0x24, 0x01,
+	0x00, 0xC9, 0x01, 0x16, 0xCF, 0xD5, 0x27, 0x00, 0x00, 0x01, 0x0B, 0xDD,
+	0x4C, 0x24, 0x24, 0x01, 0x03, 0x08, 0xDC, 0xDC, 0x18, 0x24, 0x56, 0x06,
+	0x02, 0x23, 0x00, 0xDC, 0x1D, 0x24, 0x06, 0x05, 0x82, 0x42, 0xD6, 0x04,
+	0x77, 0x23, 0x04, 0x6C, 0x00, 0x21, 0x01, 0x0F, 0xDD, 0x24, 0x01, 0x04,
+	0x08, 0xDC, 0x7E, 0x2C, 0xDD, 0x76, 0x2C, 0xDD, 0x24, 0xDB, 0x82, 0x42,
+	0xD6, 0x00, 0x02, 0xA5, 0xA1, 0x08, 0xA4, 0x08, 0xA6, 0x08, 0xA2, 0x08,
+	0xA3, 0x08, 0x25, 0x08, 0x03, 0x00, 0x01, 0x01, 0xDD, 0x01, 0x27, 0x8C,
+	0x2C, 0x08, 0x8F, 0x2C, 0x01, 0x01, 0x0B, 0x08, 0x02, 0x00, 0x06, 0x04,
+	0x5C, 0x02, 0x00, 0x08, 0x81, 0x2A, 0x36, 0x09, 0x24, 0x59, 0x06, 0x24,
+	0x02, 0x00, 0x05, 0x04, 0x42, 0x5C, 0x42, 0x5D, 0x01, 0x04, 0x09, 0x24,
+	0x56, 0x06, 0x03, 0x23, 0x01, 0x00, 0x24, 0x01, 0x04, 0x08, 0x02, 0x00,
+	0x08, 0x03, 0x00, 0x42, 0x01, 0x04, 0x08, 0x36, 0x08, 0x42, 0x04, 0x03,
+	0x23, 0x01, 0x7F, 0x03, 0x01, 0xDC, 0x93, 0x2A, 0x24, 0x01, 0x86, 0x03,
+	0x0F, 0x06, 0x04, 0x23, 0x01, 0x86, 0x03, 0xDB, 0x78, 0x01, 0x04, 0x19,
+	0x78, 0x01, 0x04, 0x08, 0x01, 0x1C, 0x30, 0x78, 0x01, 0x20, 0xD6, 0x8B,
+	0x8C, 0x2C, 0xD8, 0x8F, 0x2C, 0x24, 0x01, 0x01, 0x0B, 0xDB, 0x8E, 0x42,
+	0x24, 0x06, 0x0F, 0x5B, 0x36, 0x2A, 0x24, 0xC8, 0x05, 0x02, 0x60, 0x26,
+	0xDB, 0x42, 0x5C, 0x42, 0x04, 0x6E, 0x5E, 0x01, 0x01, 0xDD, 0x01, 0x00,
+	0xDD, 0x02, 0x00, 0x06, 0x81, 0x5E, 0x02, 0x00, 0xDB, 0xA3, 0x06, 0x0E,
+	0x01, 0x83, 0xFE, 0x01, 0xDB, 0x87, 0xA3, 0x01, 0x04, 0x09, 0x24, 0xDB,
+	0x5B, 0xD8, 0xA5, 0x06, 0x16, 0x01, 0x00, 0xDB, 0x89, 0xA5, 0x01, 0x04,
+	0x09, 0x24, 0xDB, 0x01, 0x02, 0x09, 0x24, 0xDB, 0x01, 0x00, 0xDD, 0x01,
+	0x03, 0x09, 0xD7, 0xA1, 0x06, 0x0C, 0x01, 0x01, 0xDB, 0x01, 0x01, 0xDB,
+	0x80, 0x2C, 0x01, 0x08, 0x09, 0xDD, 0xA4, 0x06, 0x1D, 0x01, 0x0D, 0xDB,
+	0xA4, 0x01, 0x04, 0x09, 0x24, 0xDB, 0x01, 0x02, 0x09, 0xDB, 0x3F, 0x06,
+	0x03, 0x01, 0x03, 0xD9, 0x40, 0x06, 0x01, 0xDA, 0x41, 0x06, 0x03, 0x01,
+	0x01, 0xD9, 0xA6, 0x24, 0x06, 0x36, 0x01, 0x0A, 0xDB, 0x01, 0x04, 0x09,
+	0x24, 0xDB, 0x5D, 0xDB, 0x3D, 0x24, 0x01, 0x82, 0x80, 0x80, 0x80, 0x00,
+	0x17, 0x06, 0x0A, 0x01, 0xFD, 0xFF, 0xFF, 0xFF, 0x7F, 0x17, 0x01, 0x1D,
+	0xDB, 0x01, 0x00, 0x24, 0x01, 0x20, 0x0A, 0x06, 0x0C, 0x9F, 0x11, 0x01,
+	0x01, 0x17, 0x06, 0x02, 0x24, 0xDB, 0x5A, 0x04, 0x6E, 0x5E, 0x04, 0x01,
+	0x23, 0xA2, 0x06, 0x0A, 0x01, 0x0B, 0xDB, 0x01, 0x02, 0xDB, 0x01, 0x82,
+	0x00, 0xDB, 0x25, 0x24, 0x06, 0x1F, 0x01, 0x10, 0xDB, 0x01, 0x04, 0x09,
+	0x24, 0xDB, 0x5D, 0xDB, 0x83, 0x2A, 0x01, 0x00, 0x9F, 0x0F, 0x06, 0x0A,
+	0x24, 0x1E, 0x24, 0xDD, 0x82, 0x42, 0xD6, 0x5A, 0x04, 0x72, 0x5E, 0x04,
+	0x01, 0x23, 0x02, 0x01, 0x56, 0x05, 0x11, 0x01, 0x15, 0xDB, 0x02, 0x01,
+	0x24, 0xDB, 0x24, 0x06, 0x06, 0x5B, 0x01, 0x00, 0xDD, 0x04, 0x77, 0x23,
+	0x00, 0x00, 0x01, 0x10, 0xDD, 0x77, 0x2A, 0xAA, 0x22, 0x24, 0x5A, 0xDC,
+	0x24, 0xDD, 0x82, 0x42, 0xD6, 0x00, 0x00, 0x9B, 0x01, 0x14, 0xDD, 0x01,
+	0x0C, 0xDC, 0x82, 0x01, 0x0C, 0xD6, 0x00, 0x00, 0x4F, 0x24, 0x01, 0x00,
+	0x0E, 0x06, 0x02, 0x5E, 0x00, 0xCC, 0x23, 0x04, 0x73, 0x00, 0x24, 0xDB,
+	0xD6, 0x00, 0x00, 0x24, 0xDD, 0xD6, 0x00, 0x01, 0x03, 0x00, 0x3E, 0x23,
+	0x24, 0x01, 0x10, 0x17, 0x06, 0x06, 0x01, 0x04, 0xDD, 0x02, 0x00, 0xDD,
+	0x24, 0x01, 0x20, 0x17, 0x06, 0x06, 0x01, 0x05, 0xDD, 0x02, 0x00, 0xDD,
+	0x01, 0x80, 0x40, 0x17, 0x06, 0x06, 0x01, 0x06, 0xDD, 0x02, 0x00, 0xDD,
+	0x00, 0x00, 0x3E, 0x23, 0x24, 0x01, 0x10, 0x17, 0x06, 0x06, 0x01, 0x08,
+	0xDD, 0x01, 0x04, 0xDD, 0x24, 0x01, 0x20, 0x17, 0x06, 0x06, 0x01, 0x08,
+	0xDD, 0x01, 0x05, 0xDD, 0x01, 0x80, 0x40, 0x17, 0x06, 0x06, 0x01, 0x08,
+	0xDD, 0x01, 0x06, 0xDD, 0x00, 0x00, 0x24, 0x01, 0x08, 0x4D, 0xDD, 0xDD,
+	0x00, 0x00, 0x24, 0x01, 0x10, 0x4D, 0xDD, 0xDB, 0x00, 0x00, 0x24, 0x50,
+	0x06, 0x02, 0x23, 0x00, 0xCC, 0x23, 0x04, 0x76
+};
+
+static const uint16_t t0_caddr[] = {
+	0,
+	5,
+	10,
+	15,
+	20,
+	25,
+	30,
+	35,
+	40,
+	44,
+	48,
+	52,
+	56,
+	60,
+	64,
+	68,
+	72,
+	76,
+	80,
+	84,
+	88,
+	92,
+	96,
+	100,
+	104,
+	108,
+	112,
+	116,
+	120,
+	124,
+	129,
+	134,
+	139,
+	144,
+	149,
+	154,
+	159,
+	164,
+	169,
+	174,
+	179,
+	184,
+	189,
+	194,
+	199,
+	204,
+	209,
+	214,
+	219,
+	224,
+	229,
+	234,
+	239,
+	244,
+	249,
+	254,
+	259,
+	264,
+	269,
+	274,
+	279,
+	284,
+	289,
+	294,
+	299,
+	308,
+	321,
+	325,
+	350,
+	356,
+	375,
+	386,
+	427,
+	521,
+	525,
+	557,
+	572,
+	583,
+	601,
+	632,
+	642,
+	678,
+	688,
+	766,
+	780,
+	786,
+	845,
+	864,
+	897,
+	932,
+	981,
+	1057,
+	1083,
+	1114,
+	1125,
+	1479,
+	1639,
+	1684,
+	1708,
+	1780,
+	1794,
+	1803,
+	1807,
+	1902,
+	1923,
+	1979,
+	1986,
+	1997,
+	2013,
+	2019,
+	2030,
+	2065,
+	2077,
+	2083,
+	2098,
+	2114,
+	2286,
+	2295,
+	2304,
+	2410,
+	2435,
+	2448,
+	2464,
+	2482,
+	2514,
+	2536,
+	2919,
+	2936,
+	2949,
+	2963,
+	2968,
+	2973,
+	3015,
+	3055,
+	3063,
+	3071
+};
+
+#define T0_INTERPRETED   86
+
+#define T0_ENTER(ip, rp, slot)   do { \
+		const unsigned char *t0_newip; \
+		uint32_t t0_lnum; \
+		t0_newip = &t0_codeblock[t0_caddr[(slot) - T0_INTERPRETED]]; \
+		t0_lnum = t0_parse7E_unsigned(&t0_newip); \
+		(rp) += t0_lnum; \
+		*((rp) ++) = (uint32_t)((ip) - &t0_codeblock[0]) + (t0_lnum << 16); \
+		(ip) = t0_newip; \
+	} while (0)
+
+#define T0_DEFENTRY(name, slot) \
+void \
+name(void *ctx) \
+{ \
+	t0_context *t0ctx = ctx; \
+	t0ctx->ip = &t0_codeblock[0]; \
+	T0_ENTER(t0ctx->ip, t0ctx->rp, slot); \
+}
+
+T0_DEFENTRY(br_ssl_hs_client_init_main, 168)
+
+#define T0_NEXT(t0ipp)   (*(*(t0ipp)) ++)
+
+void
+br_ssl_hs_client_run(void *t0ctx)
+{
+	uint32_t *dp, *rp;
+	const unsigned char *ip;
+
+#define T0_LOCAL(x)    (*(rp - 2 - (x)))
+#define T0_POP()       (*-- dp)
+#define T0_POPi()      (*(int32_t *)(-- dp))
+#define T0_PEEK(x)     (*(dp - 1 - (x)))
+#define T0_PEEKi(x)    (*(int32_t *)(dp - 1 - (x)))
+#define T0_PUSH(v)     do { *dp = (v); dp ++; } while (0)
+#define T0_PUSHi(v)    do { *(int32_t *)dp = (v); dp ++; } while (0)
+#define T0_RPOP()      (*-- rp)
+#define T0_RPOPi()     (*(int32_t *)(-- rp))
+#define T0_RPUSH(v)    do { *rp = (v); rp ++; } while (0)
+#define T0_RPUSHi(v)   do { *(int32_t *)rp = (v); rp ++; } while (0)
+#define T0_ROLL(x)     do { \
+	size_t t0len = (size_t)(x); \
+	uint32_t t0tmp = *(dp - 1 - t0len); \
+	memmove(dp - t0len - 1, dp - t0len, t0len * sizeof *dp); \
+	*(dp - 1) = t0tmp; \
+} while (0)
+#define T0_SWAP()      do { \
+	uint32_t t0tmp = *(dp - 2); \
+	*(dp - 2) = *(dp - 1); \
+	*(dp - 1) = t0tmp; \
+} while (0)
+#define T0_ROT()       do { \
+	uint32_t t0tmp = *(dp - 3); \
+	*(dp - 3) = *(dp - 2); \
+	*(dp - 2) = *(dp - 1); \
+	*(dp - 1) = t0tmp; \
+} while (0)
+#define T0_NROT()       do { \
+	uint32_t t0tmp = *(dp - 1); \
+	*(dp - 1) = *(dp - 2); \
+	*(dp - 2) = *(dp - 3); \
+	*(dp - 3) = t0tmp; \
+} while (0)
+#define T0_PICK(x)      do { \
+	uint32_t t0depth = (x); \
+	T0_PUSH(T0_PEEK(t0depth)); \
+} while (0)
+#define T0_CO()         do { \
+	goto t0_exit; \
+} while (0)
+#define T0_RET()        goto t0_next
+
+	dp = ((t0_context *)t0ctx)->dp;
+	rp = ((t0_context *)t0ctx)->rp;
+	ip = ((t0_context *)t0ctx)->ip;
+	goto t0_next;
+	for (;;) {
+		uint32_t t0x;
+
+	t0_next:
+		t0x = T0_NEXT(&ip);
+		if (t0x < T0_INTERPRETED) {
+			switch (t0x) {
+				int32_t t0off;
+
+			case 0: /* ret */
+				t0x = T0_RPOP();
+				rp -= (t0x >> 16);
+				t0x &= 0xFFFF;
+				if (t0x == 0) {
+					ip = NULL;
+					goto t0_exit;
+				}
+				ip = &t0_codeblock[t0x];
+				break;
+			case 1: /* literal constant */
+				T0_PUSHi(t0_parse7E_signed(&ip));
+				break;
+			case 2: /* read local */
+				T0_PUSH(T0_LOCAL(t0_parse7E_unsigned(&ip)));
+				break;
+			case 3: /* write local */
+				T0_LOCAL(t0_parse7E_unsigned(&ip)) = T0_POP();
+				break;
+			case 4: /* jump */
+				t0off = t0_parse7E_signed(&ip);
+				ip += t0off;
+				break;
+			case 5: /* jump if */
+				t0off = t0_parse7E_signed(&ip);
+				if (T0_POP()) {
+					ip += t0off;
+				}
+				break;
+			case 6: /* jump if not */
+				t0off = t0_parse7E_signed(&ip);
+				if (!T0_POP()) {
+					ip += t0off;
+				}
+				break;
+			case 7: {
+				/* * */
+
+	uint32_t b = T0_POP();
+	uint32_t a = T0_POP();
+	T0_PUSH(a * b);
+
+				}
+				break;
+			case 8: {
+				/* + */
+
+	uint32_t b = T0_POP();
+	uint32_t a = T0_POP();
+	T0_PUSH(a + b);
+
+				}
+				break;
+			case 9: {
+				/* - */
+
+	uint32_t b = T0_POP();
+	uint32_t a = T0_POP();
+	T0_PUSH(a - b);
+
+				}
+				break;
+			case 10: {
+				/* < */
+
+	int32_t b = T0_POPi();
+	int32_t a = T0_POPi();
+	T0_PUSH(-(uint32_t)(a < b));
+
+				}
+				break;
+			case 11: {
+				/* << */
+
+	int c = (int)T0_POPi();
+	uint32_t x = T0_POP();
+	T0_PUSH(x << c);
+
+				}
+				break;
+			case 12: {
+				/* <= */
+
+	int32_t b = T0_POPi();
+	int32_t a = T0_POPi();
+	T0_PUSH(-(uint32_t)(a <= b));
+
+				}
+				break;
+			case 13: {
+				/* <> */
+
+	uint32_t b = T0_POP();
+	uint32_t a = T0_POP();
+	T0_PUSH(-(uint32_t)(a != b));
+
+				}
+				break;
+			case 14: {
+				/* = */
+
+	uint32_t b = T0_POP();
+	uint32_t a = T0_POP();
+	T0_PUSH(-(uint32_t)(a == b));
+
+				}
+				break;
+			case 15: {
+				/* > */
+
+	int32_t b = T0_POPi();
+	int32_t a = T0_POPi();
+	T0_PUSH(-(uint32_t)(a > b));
+
+				}
+				break;
+			case 16: {
+				/* >= */
+
+	int32_t b = T0_POPi();
+	int32_t a = T0_POPi();
+	T0_PUSH(-(uint32_t)(a >= b));
+
+				}
+				break;
+			case 17: {
+				/* >> */
+
+	int c = (int)T0_POPi();
+	int32_t x = T0_POPi();
+	T0_PUSHi(x >> c);
+
+				}
+				break;
+			case 18: {
+				/* anchor-dn-append-name */
+
+	size_t len;
+
+	len = T0_POP();
+	if (CTX->client_auth_vtable != NULL) {
+		(*CTX->client_auth_vtable)->append_name(
+			CTX->client_auth_vtable, ENG->pad, len);
+	}
+
+				}
+				break;
+			case 19: {
+				/* anchor-dn-end-name */
+
+	if (CTX->client_auth_vtable != NULL) {
+		(*CTX->client_auth_vtable)->end_name(
+			CTX->client_auth_vtable);
+	}
+
+				}
+				break;
+			case 20: {
+				/* anchor-dn-end-name-list */
+
+	if (CTX->client_auth_vtable != NULL) {
+		(*CTX->client_auth_vtable)->end_name_list(
+			CTX->client_auth_vtable);
+	}
+
+				}
+				break;
+			case 21: {
+				/* anchor-dn-start-name */
+
+	size_t len;
+
+	len = T0_POP();
+	if (CTX->client_auth_vtable != NULL) {
+		(*CTX->client_auth_vtable)->start_name(
+			CTX->client_auth_vtable, len);
+	}
+
+				}
+				break;
+			case 22: {
+				/* anchor-dn-start-name-list */
+
+	if (CTX->client_auth_vtable != NULL) {
+		(*CTX->client_auth_vtable)->start_name_list(
+			CTX->client_auth_vtable);
+	}
+
+				}
+				break;
+			case 23: {
+				/* and */
+
+	uint32_t b = T0_POP();
+	uint32_t a = T0_POP();
+	T0_PUSH(a & b);
+
+				}
+				break;
+			case 24: {
+				/* begin-cert */
+
+	if (ENG->chain_len == 0) {
+		T0_PUSHi(-1);
+	} else {
+		ENG->cert_cur = ENG->chain->data;
+		ENG->cert_len = ENG->chain->data_len;
+		ENG->chain ++;
+		ENG->chain_len --;
+		T0_PUSH(ENG->cert_len);
+	}
+
+				}
+				break;
+			case 25: {
+				/* bzero */
+
+	size_t len = (size_t)T0_POP();
+	void *addr = (unsigned char *)ENG + (size_t)T0_POP();
+	memset(addr, 0, len);
+
+				}
+				break;
+			case 26: {
+				/* can-output? */
+
+	T0_PUSHi(-(ENG->hlen_out > 0));
+
+				}
+				break;
+			case 27: {
+				/* co */
+ T0_CO(); 
+				}
+				break;
+			case 28: {
+				/* compute-Finished-inner */
+
+	int prf_id = T0_POP();
+	int from_client = T0_POPi();
+	unsigned char tmp[48];
+	br_tls_prf_seed_chunk seed;
+
+	br_tls_prf_impl prf = br_ssl_engine_get_PRF(ENG, prf_id);
+	seed.data = tmp;
+	seed.len = br_multihash_out(&ENG->mhash, prf_id, tmp);
+	prf(ENG->pad, 12, ENG->session.master_secret,
+		sizeof ENG->session.master_secret,
+		from_client ? "client finished" : "server finished",
+		1, &seed);
+
+				}
+				break;
+			case 29: {
+				/* copy-cert-chunk */
+
+	size_t clen;
+
+	clen = ENG->cert_len;
+	if (clen > sizeof ENG->pad) {
+		clen = sizeof ENG->pad;
+	}
+	memcpy(ENG->pad, ENG->cert_cur, clen);
+	ENG->cert_cur += clen;
+	ENG->cert_len -= clen;
+	T0_PUSH(clen);
+
+				}
+				break;
+			case 30: {
+				/* copy-protocol-name */
+
+	size_t idx = T0_POP();
+	size_t len = strlen(ENG->protocol_names[idx]);
+	memcpy(ENG->pad, ENG->protocol_names[idx], len);
+	T0_PUSH(len);
+
+				}
+				break;
+			case 31: {
+				/* data-get8 */
+
+	size_t addr = T0_POP();
+	T0_PUSH(t0_datablock[addr]);
+
+				}
+				break;
+			case 32: {
+				/* discard-input */
+
+	ENG->hlen_in = 0;
+
+				}
+				break;
+			case 33: {
+				/* do-client-sign */
+
+	size_t sig_len;
+
+	sig_len = make_client_sign(CTX);
+	if (sig_len == 0) {
+		br_ssl_engine_fail(ENG, BR_ERR_INVALID_ALGORITHM);
+		T0_CO();
+	}
+	T0_PUSH(sig_len);
+
+				}
+				break;
+			case 34: {
+				/* do-ecdh */
+
+	unsigned prf_id = T0_POP();
+	int x;
+
+	x = make_pms_ecdh(CTX, prf_id);
+	if (x < 0) {
+		br_ssl_engine_fail(ENG, -x);
+		T0_CO();
+	} else {
+		T0_PUSH(x);
+	}
+
+				}
+				break;
+			case 35: {
+				/* drop */
+ (void)T0_POP(); 
+				}
+				break;
+			case 36: {
+				/* dup */
+ T0_PUSH(T0_PEEK(0)); 
+				}
+				break;
+			case 37: {
+				/* ext-ALPN-length */
+
+	size_t u, len;
+
+	if (ENG->protocol_names_num == 0) {
+		T0_PUSH(0);
+		T0_RET();
+	}
+	len = 6;
+	for (u = 0; u < ENG->protocol_names_num; u ++) {
+		len += 1 + strlen(ENG->protocol_names[u]);
+	}
+	T0_PUSH(len);
+
+				}
+				break;
+			case 38: {
+				/* fail */
+
+	br_ssl_engine_fail(ENG, (int)T0_POPi());
+	T0_CO();
+
+				}
+				break;
+			case 39: {
+				/* flush-record */
+
+	br_ssl_engine_flush_record(ENG);
+
+				}
+				break;
+			case 40: {
+				/* get-client-chain */
+
+	uint32_t auth_types;
+
+	auth_types = T0_POP();
+	if (CTX->client_auth_vtable != NULL) {
+		br_ssl_client_certificate ux;
+
+		(*CTX->client_auth_vtable)->choose(CTX->client_auth_vtable,
+			CTX, auth_types, &ux);
+		CTX->auth_type = (unsigned char)ux.auth_type;
+		CTX->hash_id = (unsigned char)ux.hash_id;
+		ENG->chain = ux.chain;
+		ENG->chain_len = ux.chain_len;
+	} else {
+		CTX->hash_id = 0;
+		ENG->chain_len = 0;
+	}
+
+				}
+				break;
+			case 41: {
+				/* get-key-type-usages */
+
+	const br_x509_class *xc;
+	const br_x509_pkey *pk;
+	unsigned usages;
+
+	xc = *(ENG->x509ctx);
+	pk = xc->get_pkey(ENG->x509ctx, &usages);
+	if (pk == NULL) {
+		T0_PUSH(0);
+	} else {
+		T0_PUSH(pk->key_type | usages);
+	}
+
+				}
+				break;
+			case 42: {
+				/* get16 */
+
+	size_t addr = (size_t)T0_POP();
+	T0_PUSH(*(uint16_t *)(void *)((unsigned char *)ENG + addr));
+
+				}
+				break;
+			case 43: {
+				/* get32 */
+
+	size_t addr = (size_t)T0_POP();
+	T0_PUSH(*(uint32_t *)(void *)((unsigned char *)ENG + addr));
+
+				}
+				break;
+			case 44: {
+				/* get8 */
+
+	size_t addr = (size_t)T0_POP();
+	T0_PUSH(*((unsigned char *)ENG + addr));
+
+				}
+				break;
+			case 45: {
+				/* has-input? */
+
+	T0_PUSHi(-(ENG->hlen_in != 0));
+
+				}
+				break;
+			case 46: {
+				/* memcmp */
+
+	size_t len = (size_t)T0_POP();
+	void *addr2 = (unsigned char *)ENG + (size_t)T0_POP();
+	void *addr1 = (unsigned char *)ENG + (size_t)T0_POP();
+	int x = memcmp(addr1, addr2, len);
+	T0_PUSH((uint32_t)-(x == 0));
+
+				}
+				break;
+			case 47: {
+				/* memcpy */
+
+	size_t len = (size_t)T0_POP();
+	void *src = (unsigned char *)ENG + (size_t)T0_POP();
+	void *dst = (unsigned char *)ENG + (size_t)T0_POP();
+	memcpy(dst, src, len);
+
+				}
+				break;
+			case 48: {
+				/* mkrand */
+
+	size_t len = (size_t)T0_POP();
+	void *addr = (unsigned char *)ENG + (size_t)T0_POP();
+	br_hmac_drbg_generate(&ENG->rng, addr, len);
+
+				}
+				break;
+			case 49: {
+				/* more-incoming-bytes? */
+
+	T0_PUSHi(ENG->hlen_in != 0 || !br_ssl_engine_recvrec_finished(ENG));
+
+				}
+				break;
+			case 50: {
+				/* multihash-init */
+
+	br_multihash_init(&ENG->mhash);
+
+				}
+				break;
+			case 51: {
+				/* neg */
+
+	uint32_t a = T0_POP();
+	T0_PUSH(-a);
+
+				}
+				break;
+			case 52: {
+				/* not */
+
+	uint32_t a = T0_POP();
+	T0_PUSH(~a);
+
+				}
+				break;
+			case 53: {
+				/* or */
+
+	uint32_t b = T0_POP();
+	uint32_t a = T0_POP();
+	T0_PUSH(a | b);
+
+				}
+				break;
+			case 54: {
+				/* over */
+ T0_PUSH(T0_PEEK(1)); 
+				}
+				break;
+			case 55: {
+				/* read-chunk-native */
+
+	size_t clen = ENG->hlen_in;
+	if (clen > 0) {
+		uint32_t addr, len;
+
+		len = T0_POP();
+		addr = T0_POP();
+		if ((size_t)len < clen) {
+			clen = (size_t)len;
+		}
+		memcpy((unsigned char *)ENG + addr, ENG->hbuf_in, clen);
+		if (ENG->record_type_in == BR_SSL_HANDSHAKE) {
+			br_multihash_update(&ENG->mhash, ENG->hbuf_in, clen);
+		}
+		T0_PUSH(addr + (uint32_t)clen);
+		T0_PUSH(len - (uint32_t)clen);
+		ENG->hbuf_in += clen;
+		ENG->hlen_in -= clen;
+	}
+
+				}
+				break;
+			case 56: {
+				/* read8-native */
+
+	if (ENG->hlen_in > 0) {
+		unsigned char x;
+
+		x = *ENG->hbuf_in ++;
+		if (ENG->record_type_in == BR_SSL_HANDSHAKE) {
+			br_multihash_update(&ENG->mhash, &x, 1);
+		}
+		T0_PUSH(x);
+		ENG->hlen_in --;
+	} else {
+		T0_PUSHi(-1);
+	}
+
+				}
+				break;
+			case 57: {
+				/* set16 */
+
+	size_t addr = (size_t)T0_POP();
+	*(uint16_t *)(void *)((unsigned char *)ENG + addr) = (uint16_t)T0_POP();
+
+				}
+				break;
+			case 58: {
+				/* set32 */
+
+	size_t addr = (size_t)T0_POP();
+	*(uint32_t *)(void *)((unsigned char *)ENG + addr) = (uint32_t)T0_POP();
+
+				}
+				break;
+			case 59: {
+				/* set8 */
+
+	size_t addr = (size_t)T0_POP();
+	*((unsigned char *)ENG + addr) = (unsigned char)T0_POP();
+
+				}
+				break;
+			case 60: {
+				/* strlen */
+
+	void *str = (unsigned char *)ENG + (size_t)T0_POP();
+	T0_PUSH((uint32_t)strlen(str));
+
+				}
+				break;
+			case 61: {
+				/* supported-curves */
+
+	uint32_t x = ENG->iec == NULL ? 0 : ENG->iec->supported_curves;
+	T0_PUSH(x);
+
+				}
+				break;
+			case 62: {
+				/* supported-hash-functions */
+
+	int i;
+	unsigned x, num;
+
+	x = 0;
+	num = 0;
+	for (i = br_sha256_ID; i <= br_sha512_ID; i ++) {
+		if (br_multihash_getimpl(&ENG->mhash, i)) {
+			x |= 1U << i;
+			num ++;
+		}
+	}
+	T0_PUSH(x);
+	T0_PUSH(num);
+
+				}
+				break;
+			case 63: {
+				/* supports-ecdsa? */
+
+	T0_PUSHi(-(ENG->iecdsa != 0));
+
+				}
+				break;
+			case 64: {
+				/* supports-rsa-pss? */
+
+	T0_PUSHi(-(ENG->irsapssvrfy != 0));
+
+				}
+				break;
+			case 65: {
+				/* supports-rsa-sign? */
+
+	T0_PUSHi(-(ENG->irsavrfy != 0));
+
+				}
+				break;
+			case 66: {
+				/* swap */
+ T0_SWAP(); 
+				}
+				break;
+			case 67: {
+				/* switch-aesccm-in */
+
+	int is_client, prf_id;
+	unsigned cipher_key_len, tag_len;
+
+	tag_len = T0_POP();
+	cipher_key_len = T0_POP();
+	prf_id = T0_POP();
+	is_client = T0_POP();
+	br_ssl_engine_switch_ccm_in(ENG, is_client, prf_id,
+		ENG->iaes_ctrcbc, cipher_key_len, tag_len);
+
+				}
+				break;
+			case 68: {
+				/* switch-aesccm-out */
+
+	int is_client, prf_id;
+	unsigned cipher_key_len, tag_len;
+
+	tag_len = T0_POP();
+	cipher_key_len = T0_POP();
+	prf_id = T0_POP();
+	is_client = T0_POP();
+	br_ssl_engine_switch_ccm_out(ENG, is_client, prf_id,
+		ENG->iaes_ctrcbc, cipher_key_len, tag_len);
+
+				}
+				break;
+			case 69: {
+				/* switch-aesgcm-in */
+
+	int is_client, prf_id;
+	unsigned cipher_key_len;
+
+	cipher_key_len = T0_POP();
+	prf_id = T0_POP();
+	is_client = T0_POP();
+	br_ssl_engine_switch_gcm_in(ENG, is_client, prf_id,
+		ENG->iaes_ctr, cipher_key_len);
+
+				}
+				break;
+			case 70: {
+				/* switch-aesgcm-out */
+
+	int is_client, prf_id;
+	unsigned cipher_key_len;
+
+	cipher_key_len = T0_POP();
+	prf_id = T0_POP();
+	is_client = T0_POP();
+	br_ssl_engine_switch_gcm_out(ENG, is_client, prf_id,
+		ENG->iaes_ctr, cipher_key_len);
+
+				}
+				break;
+			case 71: {
+				/* switch-cbc-in */
+
+	int is_client, prf_id, mac_id;
+	unsigned cipher_key_len;
+
+	cipher_key_len = T0_POP();
+	mac_id = T0_POP();
+	prf_id = T0_POP();
+	is_client = T0_POP();
+	br_ssl_engine_switch_cbc_in(ENG, is_client, prf_id, mac_id,
+		ENG->iaes_cbcdec, cipher_key_len);
+
+				}
+				break;
+			case 72: {
+				/* switch-cbc-out */
+
+	int is_client, prf_id, mac_id;
+	unsigned cipher_key_len;
+
+	cipher_key_len = T0_POP();
+	mac_id = T0_POP();
+	prf_id = T0_POP();
+	is_client = T0_POP();
+	br_ssl_engine_switch_cbc_out(ENG, is_client, prf_id, mac_id,
+		ENG->iaes_cbcenc, cipher_key_len);
+
+				}
+				break;
+			case 73: {
+				/* switch-chapol-in */
+
+	int is_client, prf_id;
+
+	prf_id = T0_POP();
+	is_client = T0_POP();
+	br_ssl_engine_switch_chapol_in(ENG, is_client, prf_id);
+
+				}
+				break;
+			case 74: {
+				/* switch-chapol-out */
+
+	int is_client, prf_id;
+
+	prf_id = T0_POP();
+	is_client = T0_POP();
+	br_ssl_engine_switch_chapol_out(ENG, is_client, prf_id);
+
+				}
+				break;
+			case 75: {
+				/* test-protocol-name */
+
+	size_t len = T0_POP();
+	size_t u;
+
+	for (u = 0; u < ENG->protocol_names_num; u ++) {
+		const char *name;
+
+		name = ENG->protocol_names[u];
+		if (len == strlen(name) && memcmp(ENG->pad, name, len) == 0) {
+			T0_PUSH(u);
+			T0_RET();
+		}
+	}
+	T0_PUSHi(-1);
+
+				}
+				break;
+			case 76: {
+				/* total-chain-length */
+
+	size_t u;
+	uint32_t total;
+
+	total = 0;
+	for (u = 0; u < ENG->chain_len; u ++) {
+		total += 3 + (uint32_t)ENG->chain[u].data_len;
+	}
+	T0_PUSH(total);
+
+				}
+				break;
+			case 77: {
+				/* u>> */
+
+	int c = (int)T0_POPi();
+	uint32_t x = T0_POP();
+	T0_PUSH(x >> c);
+
+				}
+				break;
+			case 78: {
+				/* verify-SKE-sig */
+
+	size_t sig_len = T0_POP();
+	int use_rsa = T0_POPi();
+	int hash = T0_POPi();
+
+	T0_PUSH(verify_SKE_sig(CTX, hash, use_rsa, sig_len));
+
+				}
+				break;
+			case 79: {
+				/* write-blob-chunk */
+
+	size_t clen = ENG->hlen_out;
+	if (clen > 0) {
+		uint32_t addr, len;
+
+		len = T0_POP();
+		addr = T0_POP();
+		if ((size_t)len < clen) {
+			clen = (size_t)len;
+		}
+		memcpy(ENG->hbuf_out, (unsigned char *)ENG + addr, clen);
+		if (ENG->record_type_out == BR_SSL_HANDSHAKE) {
+			br_multihash_update(&ENG->mhash, ENG->hbuf_out, clen);
+		}
+		T0_PUSH(addr + (uint32_t)clen);
+		T0_PUSH(len - (uint32_t)clen);
+		ENG->hbuf_out += clen;
+		ENG->hlen_out -= clen;
+	}
+
+				}
+				break;
+			case 80: {
+				/* write8-native */
+
+	unsigned char x;
+
+	x = (unsigned char)T0_POP();
+	if (ENG->hlen_out > 0) {
+		if (ENG->record_type_out == BR_SSL_HANDSHAKE) {
+			br_multihash_update(&ENG->mhash, &x, 1);
+		}
+		*ENG->hbuf_out ++ = x;
+		ENG->hlen_out --;
+		T0_PUSHi(-1);
+	} else {
+		T0_PUSHi(0);
+	}
+
+				}
+				break;
+			case 81: {
+				/* x509-append */
+
+	const br_x509_class *xc;
+	size_t len;
+
+	xc = *(ENG->x509ctx);
+	len = T0_POP();
+	xc->append(ENG->x509ctx, ENG->pad, len);
+
+				}
+				break;
+			case 82: {
+				/* x509-end-cert */
+
+	const br_x509_class *xc;
+
+	xc = *(ENG->x509ctx);
+	xc->end_cert(ENG->x509ctx);
+
+				}
+				break;
+			case 83: {
+				/* x509-end-chain */
+
+	const br_x509_class *xc;
+
+	xc = *(ENG->x509ctx);
+	T0_PUSH(xc->end_chain(ENG->x509ctx));
+
+				}
+				break;
+			case 84: {
+				/* x509-start-cert */
+
+	const br_x509_class *xc;
+
+	xc = *(ENG->x509ctx);
+	xc->start_cert(ENG->x509ctx, T0_POP());
+
+				}
+				break;
+			case 85: {
+				/* x509-start-chain */
+
+	const br_x509_class *xc;
+	uint32_t bc;
+
+	bc = T0_POP();
+	xc = *(ENG->x509ctx);
+	xc->start_chain(ENG->x509ctx, bc ? ENG->server_name : NULL);
+
+				}
+				break;
+			}
+
+		} else {
+			T0_ENTER(ip, rp, t0x);
+		}
+	}
+t0_exit:
+	((t0_context *)t0ctx)->dp = dp;
+	((t0_context *)t0ctx)->rp = rp;
+	((t0_context *)t0ctx)->ip = ip;
+}
+
+#endif
