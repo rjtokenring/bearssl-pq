@@ -6,6 +6,9 @@
 #   test/tls13/interop.sh            run all cases
 #   test/tls13/interop.sh NAME...    run the named cases
 #   OPENSSL=/path/to/openssl test/tls13/interop.sh
+#   PORTS="20000 5000" test/tls13/interop.sh
+#                                    ports 20000 to 24999 only: runs in
+#                                    parallel need separate ranges
 #
 # Each case starts a server on a free local port, connects with brssl,
 # sends an HTTP request and checks the output: the version and cipher
@@ -36,6 +39,14 @@ EC_CLI="-cert $WORK/chain-ec.pem -key $S/key-ee-ec.pem"
 RSA_CLI="-cert $WORK/chain-rsa.pem -key $S/key-ee-rsa.pem"
 VFY="-verify_return_error"
 RSA_CA="-CA $S/cert-root-rsa.pem"
+
+# Random port in the range PORTS (first, number). The relay of the
+# fragmented cases uses the next one.
+PORTS=${PORTS:-20000 20000}
+pick_port() {
+	r=$(od -An -N2 -tu2 /dev/urandom | tr -d ' ')
+	echo $((${PORTS% *} + r % (${PORTS#* } - 1)))
+}
 
 # Run a command with a time limit (no 'timeout' on macOS).
 limit() {
@@ -103,7 +114,7 @@ run_case() {
 	if [ -n "$ONLY" ] && ! echo " $ONLY " | grep -q " $name "; then
 		return
 	fi
-	port=$((20000 + $(od -An -N2 -tu2 /dev/urandom | tr -d ' ') % 20000))
+	port=$(pick_port)
 	if [ -n "$COOKIE_GROUPS" ]; then
 		limit 20 "$WORK/cookie_server" $port "$COOKIE_GROUPS" \
 			"$S/cert-ee-ec.pem" "$S/key-ee-ec.pem" \
@@ -169,7 +180,7 @@ ku_case() {
 	if [ -n "$ONLY" ] && ! echo " $ONLY " | grep -q " $name "; then
 		return
 	fi
-	port=$((20000 + $(od -An -N2 -tu2 /dev/urandom | tr -d ' ') % 20000))
+	port=$(pick_port)
 	nap() { perl -e "select(undef, undef, undef, $1)"; }
 	(nap 2; printf '%s\n' "$cmd"; nap 0.5; printf 'server-after-update\n'; nap 2) \
 		| limit 15 "$OPENSSL" s_server -accept "127.0.0.1:$port" \
@@ -207,7 +218,7 @@ bulk_case() {
 	if [ -n "$ONLY" ] && ! echo " $ONLY " | grep -q " $name "; then
 		return
 	fi
-	port=$((20000 + $(od -An -N2 -tu2 /dev/urandom | tr -d ' ') % 20000))
+	port=$(pick_port)
 	nap() { perl -e "select(undef, undef, undef, $1)"; }
 	bulk() { perl -e "print 'x' x 999, \"\\n\" for 1..40; print \"$1\\n\""; }
 	(nap 2; bulk server-bulk-end; nap 2) \
