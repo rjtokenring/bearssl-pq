@@ -264,6 +264,30 @@ non si vedono:
 Arriva ai parser dei messaggi di handshake cifrati, ma non sostituisce
 una revisione a mano del codice TLS 1.3, che resta fuori da questo audit.
 
+## Revisione del client TLS 1.3 (26 dicembre 2026)
+
+Letti a mano: `ssl_engine_tls13.c`, `ssl_rec_gcm13.c`, `ssl_rec_chapol13.c`,
+`tls13_kdf.c`, le parti TLS 1.3 di `ssl_hs_client.t0` e
+`ssl_hs_common.t0`, le differenze di `ssl_engine.c` da upstream. Quattro
+difetti, tutti del fork, corretti e con un test che falliva prima:
+
+| Difetto | Gravità | Commit |
+|---|---|---|
+| **Ripresa di sessione con il session ID casuale.** Il client TLS 1.3 manda 32 byte casuali come session ID. Un server TLS 1.2 che li rimandava indietro veniva creduto in ripresa di sessione, con il master secret lasciato nel contesto dalla connessione precedente: il server di quella connessione TLS 1.2 poteva spacciarsi per qualsiasi altro, senza certificato. Serve un contesto riusato con il solo `br_ssl_client_reset()`: `br_ssl_client_init_full()` lo azzera. | alta, se il contesto è riusato | `b57ec3b` |
+| **`br_ssl_key_export()` con TLS 1.3** restituiva una chiave calcolata da un master secret di zeri e da valori pubblici, quindi nota a tutti. Ora restituisce 0. | alta, per chi usa la funzione | `1e72135` |
+| **Alert di errore con livello "warning"** ignorati in TLS 1.3 (RFC 8446 §6): il client restava in attesa. | bassa | `1841b08` |
+| **Byte in chiaro dopo il ServerHello** nello stesso record, letti come messaggi cifrati (RFC 8446 §5.1). Il Finished del server non sarebbe tornato. | bassa | `a03c437` |
+
+Osservazioni, non corrette: i segreti temporanei sullo stack non vengono
+cancellati (come nel resto di BearSSL); il client non chiede mai un
+KeyUpdate, nemmeno oltre il limite di dati di AES-GCM (circa 2^24 record
+con la stessa chiave); 28 dei 32 byte del client random sono casuali, come
+in BearSSL.
+
+È una rilettura fatta dallo stesso assistente che ha scritto parte del
+codice: non sostituisce una revisione indipendente. Non riletti:
+mlkem-native, le prove di tempo costante.
+
 ## Commit sul branch `audit`
 
 | Commit | Tipo | Descrizione |
