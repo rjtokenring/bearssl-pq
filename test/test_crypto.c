@@ -11295,6 +11295,55 @@ test_TLS13_key_change_boundary(void)
 }
 
 /*
+ * In TLS 1.3, alerts other than close_notify and user_canceled are fatal
+ * whatever their level (RFC 8446, section 6). The alert is sent after a
+ * HelloRetryRequest: the version is known, records are not encrypted yet.
+ */
+static void
+test_TLS13_alert_level(void)
+{
+	static const unsigned char cookie[] = { 1 };
+	static const struct {
+		unsigned char level, desc;
+		int err;
+	} tests[] = {
+		{ 1, 40, BR_ERR_RECV_FATAL_ALERT + 40 },
+		{ 2, 40, BR_ERR_RECV_FATAL_ALERT + 40 },
+		{ 1, 112, BR_ERR_RECV_FATAL_ALERT + 112 },
+		{ 1, 90, 0 }
+	};
+	size_t u;
+
+	printf("Test TLS 1.3 alert level: ");
+	fflush(stdout);
+
+	for (u = 0; u < sizeof tests / sizeof tests[0]; u ++) {
+		unsigned char rec[7] = { 21, 3, 3, 0, 2 };
+		int err;
+
+		if (mlkem_hello(0, BR_MLKEM768_DK_SIZE) == 0
+			|| cookie_hello(cookie, sizeof cookie, 0) == 0)
+		{
+			fprintf(stderr, "alert: no second ClientHello\n");
+			exit(EXIT_FAILURE);
+		}
+		rec[5] = tests[u].level;
+		rec[6] = tests[u].desc;
+		err = feed_records(&mh_cc.eng, rec, sizeof rec);
+		if (err != tests[u].err) {
+			fprintf(stderr, "alert %d, level %d: error %d\n",
+				tests[u].desc, tests[u].level, err);
+			exit(EXIT_FAILURE);
+		}
+		printf(".");
+		fflush(stdout);
+	}
+
+	printf(" done.\n");
+	fflush(stdout);
+}
+
+/*
  * ClientHello of the full client profile with its defaults: TLS 1.3 and
  * 1.2 only, TLS 1.3 suites first, an X25519 key share (no hybrid
  * without a decapsulation key buffer), RSA-PSS signatures.
@@ -12611,6 +12660,7 @@ static const struct {
 	STU(TLS13_mlkem_hello),
 	STU(TLS13_hrr_cookie),
 	STU(TLS13_key_change_boundary),
+	STU(TLS13_alert_level),
 	STU(TLS12_min_version),
 	STU(TLS_no_3DES),
 	STU(TLS_no_static_RSA),
