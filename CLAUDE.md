@@ -87,6 +87,13 @@ The history must stay clean and reviewable.
   `fuzz_client13` uses a null TLS 1.3 record protection (`fuzz/null13.c`)
   so that mutations reach the encrypted handshake messages. `make` does
   not track `CFLAGS`: after changing them, remove `build/fuzz/obj/`.
-- CI: `.github/workflows/ci.yml` (unit tests, T0 check, interop),
+- Cross-builds and footprint: `TARGET=esp32c3 test/footprint/footprint.sh`
+  (targets and tool prefixes in its header; Espressif toolchain version
+  in `ci.yml`). `test/footprint/report.sh REV` gives the table of all
+  targets with the change from REV.
+- GitHub runs scheduled workflows only from the default branch, which is
+  therefore `pq`, not `main`.
+- CI: `.github/workflows/ci.yml` (unit tests, T0 check, interop,
+  cross-builds without warnings, footprint report),
   `mqtt.yml` (Mosquitto containers, public brokers) and `fuzz.yml` (all
   harnesses, 30 s on push, 5 min nightly).

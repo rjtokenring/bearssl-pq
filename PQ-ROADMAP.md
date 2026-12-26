@@ -115,16 +115,20 @@ validation).
     one printed after the output a test script checks. On x86 they turn
     off BearSSL's unaligned accesses (`BR_LE_UNALIGNED=0`,
     `BR_BE_UNALIGNED=0`), which UBSan reports.
-- [ ] Cross-builds for the targets above: `arm-none-eabi-gcc` (Cortex-M0+,
-  M33), `xtensa-esp32-elf` / `riscv32-esp-elf`. Running on hardware:
+- [x] Cross-builds for the targets above (2026-12-26, job `footprint` of
+  `ci.yml`): the whole library with `-W -Wall -Werror`, and the minimal
+  client linked, for Cortex-M0+ and M33 (`arm-none-eabi-gcc`, Debian),
+  ESP32-C3 (`riscv32-esp-elf`), ESP32 and ESP32-S3 (`xtensa-esp-elf`;
+  Espressif toolchains, checksums pinned). Not built: ESP32-C6
+  (rv32imac), the RISC-V cores of the RP2350. Running on hardware:
   Arduino UNO Q MCU through Zephyr (`test/mcu/unoq/run.sh`) and Arduino
   Nano RP2040 Connect through Mbed OS (`test/mcu/rp2040/run.sh`).
-- [ ] Footprint report: flash and RAM of a minimal TLS client sample, per
-  target, tracked per commit. **Measure the baseline before phase 2**, so
-  that every removal is backed by numbers. Done: `test/footprint/
-  footprint.sh` (any tree, upstream included, with a cross compiler);
-  Cortex-M33 numbers in the cost section below. Missing: other targets,
-  tracking per commit.
+- [x] Footprint report: flash and static RAM of a minimal TLS client, per
+  target, on every push. `test/footprint/footprint.sh` measures any tree,
+  upstream included (`TARGET` picks the family; it fails if an allocated
+  section is left out of the count); `report.sh` makes the table of all
+  targets, with the change from the previous state of the branch, in the
+  summary of the CI job. Numbers in the cost section below.
 
 ### 2. Remove obsolete and insecure code (done 2026-12-22)
 Goal: less attack surface, less code to carry into TLS 1.3, smaller
@@ -551,7 +555,22 @@ The bearssl-pq rows were measured after phase 5, with the decapsulation
 key in a caller buffer (2026-12-18, same toolchain); the hybrid
 handshake code in T0 and C adds 0.7 KiB to every
 bearssl-pq profile. Phase 2 then removed 1.2 KiB from each of them (see
-there); the tables here are not updated for it.
+there); the table above is not updated for it, the next one is.
+
+**Code size per target** (`test/footprint/report.sh`, 2026-12-26, after
+phase 2; GCC 14.2 for Arm, Espressif GCC 14.4 for the others, `-Os`,
+BearSSL's default implementations; code + constants in KiB). "Full" is
+`br_ssl_client_init_full()`, without the hybrid. Static RAM is the same
+on every target: 38.7 KiB, 41.0 KiB with the hybrid (contexts, I/O buffer
+and, for the hybrid, the decapsulation key).
+
+| Target | TLS 1.2 | TLS 1.3 + 1.2 | + X25519MLKEM768 | full |
+|---|---|---|---|---|
+| Cortex-M0+ (RP2040) | 55.4 | 57.3 | 67.9 | 65.4 |
+| Cortex-M33 (UNO Q, RP2350, Portenta C33) | 49.5 | 51.4 | 61.6 | 59.2 |
+| ESP32-C3 (RISC-V rv32imc) | 60.8 | 63.3 | 74.9 | 73.5 |
+| ESP32 (Xtensa LX6) | 56.4 | 58.5 | 69.3 | 67.3 |
+| ESP32-S3 (Xtensa LX7) | 56.4 | 58.4 | 69.3 | 67.2 |
 
 **Against the chip and what a sketch gets.** The Zephyr loader of
 arduino:zephyr 1.1.1 takes ~262 KiB of flash and ~335 KiB of SRAM; the
