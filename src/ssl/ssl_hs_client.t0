@@ -62,8 +62,8 @@ tls13_mlkem_clear(br_ssl_client_context *ctx)
  * caller's buffer (tls13_mlkem_dk), and contains the encapsulation key
  * (FIPS 203: dk = dk_PKE || ek || H(ek) || z), written from there in
  * the key share.
- * After a HelloRetryRequest, the key share is for the requested group
- * only. Returned value is 1 on success, 0 on error.
+ * After a HelloRetryRequest for another group, the key share is for
+ * that group only. Returned value is 1 on success, 0 on error.
  */
 static int
 tls13_mlkem_keygen(br_ssl_client_context *ctx, int curve)
@@ -105,8 +105,12 @@ tls13_mlkem_keygen(br_ssl_client_context *ctx, int curve)
  * with an order of at most 32 bytes). The private key goes to
  * tls13_kx_priv, the public value to the pad, the curve to ecdhe_curve;
  * with X25519, the ML-KEM key pair of X25519MLKEM768 may be generated
- * too (tls13_mlkem_keygen()). Returned value is the public value
- * length, or 0 on error.
+ * too (tls13_mlkem_keygen()).
+ * After a HelloRetryRequest that does not ask for another group (it
+ * only has a cookie), the key shares must not change (RFC 8446, section
+ * 4.1.2): ecdhe_point_len is still set (see read-hrr-key-share), the
+ * keys are kept, and the public value is computed again, since the pad
+ * was reused. Returned value is the public value length, or 0 on error.
  */
 static size_t
 tls13_make_key_share(br_ssl_client_context *ctx, int curve)
@@ -125,6 +129,11 @@ tls13_make_key_share(br_ssl_client_context *ctx, int curve)
 	order = ctx->eng.iec->order(curve, &olen);
 	if (olen > sizeof ctx->eng.tls13_kx_priv) {
 		return 0;
+	}
+
+	if (ctx->tls13_hrr != 0 && ctx->eng.ecdhe_point_len != 0) {
+		return ctx->eng.iec->mulgen(ctx->eng.pad,
+			ctx->eng.tls13_kx_priv, olen, curve);
 	}
 
 	/*
@@ -891,7 +900,8 @@ cc: ext-ALPN-length ( -- len ) {
 	\ the extension is written) and, in middlebox compatibility mode,
 	\ a random 32-byte legacy session ID when not resuming a session.
 	tls13-enabled? if
-		\ After a HelloRetryRequest, the group it selected.
+		\ After a HelloRetryRequest, the group it selected, or
+		\ the same as before if it only has a cookie.
 		addr-tls13_hrr get8 if
 			addr-ecdhe_curve get8
 		else
@@ -1186,13 +1196,16 @@ cc: tls13-hrr-transcript ( lim suite -- lim ) {
 
 \ Read the Key Share extension of a HelloRetryRequest: the selected
 \ group, which must be supported and differ from our first key share.
+\ Clearing ecdhe_point_len makes tls13_make_key_share() generate a new
+\ key; without this extension, the first key shares are sent again.
 : read-hrr-key-share ( lim -- lim )
 	read16 2 = ifnot ERR_BAD_PARAM fail then
 	read16
 	dup addr-ecdhe_curve get8 = if ERR_BAD_PARAM fail then
 	dup 31 > if ERR_INVALID_ALGORITHM fail then
 	supported-curves over >> 1 and ifnot ERR_INVALID_ALGORITHM fail then
-	addr-ecdhe_curve set8 ;
+	addr-ecdhe_curve set8
+	0 addr-ecdhe_point_len set8 ;
 
 \ Read the Cookie extension of a HelloRetryRequest; the cookie is kept
 \ in the pad at offset 256, to be echoed in the second ClientHello.

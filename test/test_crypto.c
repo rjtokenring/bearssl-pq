@@ -10187,11 +10187,10 @@ drain_records(br_ssl_engine_context *eng)
 
 /*
  * Give an engine the bytes in rec[] (as much as it accepts), discarding
- * the records it sends before and after. Returned value is the engine
- * error after processing them (a fatal alert counts once sent).
+ * the records it sends before.
  */
-static int
-feed_records(br_ssl_engine_context *eng, const unsigned char *rec,
+static void
+push_records(br_ssl_engine_context *eng, const unsigned char *rec,
 	size_t rec_len)
 {
 	unsigned char *buf;
@@ -10211,6 +10210,18 @@ feed_records(br_ssl_engine_context *eng, const unsigned char *rec,
 		br_ssl_engine_recvrec_ack(eng, len);
 		off += len;
 	}
+}
+
+/*
+ * Same as push_records(), also discarding the records the engine sends
+ * after. Returned value is the engine error after processing them (a
+ * fatal alert counts once sent).
+ */
+static int
+feed_records(br_ssl_engine_context *eng, const unsigned char *rec,
+	size_t rec_len)
+{
+	push_records(eng, rec, rec_len);
 	drain_records(eng);
 	return br_ssl_engine_last_error(eng);
 }
@@ -11032,6 +11043,169 @@ test_TLS13_mlkem_hello(void)
 	fflush(stdout);
 
 	printf(" done.\n");
+	fflush(stdout);
+}
+
+/*
+ * Send a HelloRetryRequest with a 'cookie_len'-byte cookie, and a
+ * key_share extension that asks for 'group' unless it is 0, to the
+ * client started by mlkem_hello(); hello_rec contains its ClientHello.
+ * The second ClientHello replaces it. Returned value is the length of
+ * that record, or 0 on error.
+ */
+static size_t
+cookie_hello(const unsigned char *cookie, size_t cookie_len, unsigned group)
+{
+	static const unsigned char hrr_random[] = {
+		0xCF, 0x21, 0xAD, 0x74, 0xE5, 0x9A, 0x61, 0x11,
+		0xBE, 0x1D, 0x8C, 0x02, 0x1E, 0x65, 0xB8, 0x91,
+		0xC2, 0xA2, 0x11, 0x16, 0x7A, 0xBB, 0x8C, 0x5E,
+		0x07, 0x9E, 0x09, 0xE2, 0xC8, 0xA8, 0x33, 0x9C
+	};
+	unsigned char rec[512], *buf;
+	size_t len, off, rlen;
+
+	/* ServerHello with the random value of a HelloRetryRequest, the
+	   client's session ID, TLS_AES_128_GCM_SHA256. */
+	rec[0] = 22;
+	br_enc16be(rec + 1, 0x0303);
+	rec[5] = 2;
+	rec[6] = 0;
+	br_enc16be(rec + 9, 0x0303);
+	memcpy(rec + 11, hrr_random, 32);
+	memcpy(rec + 43, hello_rec + 43, 33);
+	br_enc16be(rec + 76, BR_TLS_AES_128_GCM_SHA256);
+	rec[78] = 0;
+	off = 81;
+	br_enc16be(rec + off, 0x002B);
+	br_enc16be(rec + off + 2, 2);
+	br_enc16be(rec + off + 4, 0x0304);
+	off += 6;
+	if (group != 0) {
+		br_enc16be(rec + off, 0x0033);
+		br_enc16be(rec + off + 2, 2);
+		br_enc16be(rec + off + 4, group);
+		off += 6;
+	}
+	br_enc16be(rec + off, 0x002C);
+	br_enc16be(rec + off + 2, cookie_len + 2);
+	br_enc16be(rec + off + 4, cookie_len);
+	memcpy(rec + off + 6, cookie, cookie_len);
+	off += 6 + cookie_len;
+	br_enc16be(rec + 79, off - 81);
+	br_enc16be(rec + 7, off - 9);
+	br_enc16be(rec + 3, off - 5);
+	push_records(&mh_cc.eng, rec, off);
+
+	/* Skip the change_cipher_spec record, if any. */
+	for (;;) {
+		buf = br_ssl_engine_sendrec_buf(&mh_cc.eng, &len);
+		if (buf == NULL || len < 5) {
+			return 0;
+		}
+		rlen = 5 + br_dec16be(buf + 3);
+		if (buf[0] == 22) {
+			break;
+		}
+		br_ssl_engine_sendrec_ack(&mh_cc.eng, rlen);
+	}
+	if (rlen > len || rlen > sizeof hello_rec) {
+		return 0;
+	}
+	memcpy(hello_rec, buf, rlen);
+	return rlen;
+}
+
+/*
+ * HelloRetryRequest with a cookie. Without a key_share extension, the
+ * second ClientHello is the first one plus the cookie (RFC 8446, section
+ * 4.1.2), key shares included. With one, the only key share is for the
+ * requested group and the decapsulation key is cleared.
+ */
+static void
+test_TLS13_hrr_cookie(void)
+{
+	static unsigned char first[sizeof hello_rec];
+	static const size_t cookie_lens[] = { 1, 32, 256 };
+	unsigned char cookie[256];
+	const unsigned char *ext;
+	size_t u, v, len1, len2, elen, off;
+
+	printf("Test TLS 1.3 HelloRetryRequest cookie: ");
+	fflush(stdout);
+	for (u = 0; u < sizeof cookie; u ++) {
+		cookie[u] = (unsigned char)(u * 7 + 1);
+	}
+
+	/* Cookie only; hybrid offered, then X25519 alone (mono buffer). */
+	for (u = 0; u < 6; u ++) {
+		size_t clen;
+		int mono;
+
+		clen = cookie_lens[u % 3];
+		mono = u >= 3;
+		len1 = mlkem_hello(mono, BR_MLKEM768_DK_SIZE);
+		mlkem_hello_check("cookie, first hello", len1, !mono);
+		memcpy(first, hello_rec, len1);
+		len2 = cookie_hello(cookie, clen, 0);
+		if (len2 != len1 + clen + 6) {
+			fprintf(stderr, "cookie only: hello length %lu, %lu\n",
+				(unsigned long)len1, (unsigned long)len2);
+			exit(EXIT_FAILURE);
+		}
+		ext = client_hello_ext(len2, 0x002C, &elen);
+		if (ext == NULL || elen != clen + 2
+			|| br_dec16be(ext) != clen)
+		{
+			fprintf(stderr, "cookie only: no cookie\n");
+			exit(EXIT_FAILURE);
+		}
+		check_equals("cookie only: value", ext + 2, cookie, clen);
+
+		/* Remove the cookie and fix the lengths: same message. */
+		off = (size_t)(ext - hello_rec) - 4;
+		memmove(hello_rec + off, hello_rec + off + clen + 6,
+			len2 - off - clen - 6);
+		br_enc16be(hello_rec + 3, br_dec16be(hello_rec + 3)
+			- clen - 6);
+		br_enc16be(hello_rec + 7, br_dec16be(hello_rec + 7)
+			- clen - 6);
+		off = 5 + 4 + 2 + 32;
+		off += 1 + hello_rec[off];
+		off += 2 + br_dec16be(hello_rec + off);
+		off += 1 + hello_rec[off];
+		br_enc16be(hello_rec + off, br_dec16be(hello_rec + off)
+			- clen - 6);
+		check_equals("cookie only: rest of the hello",
+			hello_rec, first, len1);
+		printf(".");
+		fflush(stdout);
+	}
+
+	/* Cookie and another group (P-256). */
+	len1 = mlkem_hello(0, BR_MLKEM768_DK_SIZE);
+	mlkem_hello_check("cookie and group, first hello", len1, 1);
+	len2 = cookie_hello(cookie, 32, 23);
+	ext = len2 == 0 ? NULL : client_hello_ext(len2, 0x002C, &elen);
+	if (ext == NULL || elen != 34) {
+		fprintf(stderr, "cookie and group: no cookie\n");
+		exit(EXIT_FAILURE);
+	}
+	check_equals("cookie and group: value", ext + 2, cookie, 32);
+	ext = client_hello_ext(len2, 0x0033, &elen);
+	if (ext == NULL || elen != 2 + 4 + 65 || br_dec16be(ext + 2) != 23
+		|| br_dec16be(ext + 4) != 65)
+	{
+		fprintf(stderr, "cookie and group: bad key share\n");
+		exit(EXIT_FAILURE);
+	}
+	for (v = 0; v < BR_MLKEM768_DK_SIZE; v ++) {
+		if (mh_dk[v] != 0) {
+			fprintf(stderr, "cookie and group: dk not cleared\n");
+			exit(EXIT_FAILURE);
+		}
+	}
+	printf(". done.\n");
 	fflush(stdout);
 }
 
@@ -12245,6 +12419,7 @@ static const struct {
 	STU(TLS13_engine_switch),
 	STU(TLS13_downgrade),
 	STU(TLS13_mlkem_hello),
+	STU(TLS13_hrr_cookie),
 	STU(TLS12_min_version),
 	STU(TLS_no_3DES),
 	STU(TLS_no_static_RSA),
