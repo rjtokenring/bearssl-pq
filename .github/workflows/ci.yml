@@ -4,7 +4,12 @@
 # - t0: the generated C files match the .t0 sources, and the T0 stack
 #   depths fit the contexts (tools/t0comp/regen.sh --check);
 # - interop: test/tls13/interop.sh against OpenSSL 3.5 (Debian trixie;
-#   the Ubuntu runners have OpenSSL 3.0), plain and with sanitizers.
+#   the Ubuntu runners have OpenSSL 3.0), plain and with sanitizers;
+# - footprint: the library cross-built for every target family
+#   (Cortex-M0+ and M33, ESP32-C3, ESP32, ESP32-S3) with no warning,
+#   and the flash and RAM of the minimal client, with the change from
+#   the previous state of the branch (or the pull request's base) in
+#   the job summary (test/footprint/report.sh).
 # The sanitizer builds run through test/sanrun.sh, which fails on any
 # sanitizer report. MQTT tests: mqtt.yml.
 name: CI
@@ -95,3 +100,47 @@ jobs:
         run: |
           openssl version
           BRSSL=build/brssl sh test/sanrun.sh sh test/tls13/interop.sh
+
+  footprint:
+    name: Cross-builds and footprint
+    runs-on: ubuntu-24.04
+    container: debian:trixie
+    timeout-minutes: 20
+    env:
+      ESP_TOOLS: 14.4.0_20261030
+    steps:
+      - name: Install packages
+        run: |
+          apt-get update -q
+          apt-get install -y -q --no-install-recommends gcc-arm-none-eabi \
+            libnewlib-arm-none-eabi git curl xz-utils ca-certificates
+      - name: Espressif toolchains (Xtensa, RISC-V)
+        run: |
+          mkdir -p /opt/esp
+          cd /opt/esp
+          url=https://github.com/espressif/crosstool-NG/releases/download
+          for t in xtensa-esp-elf riscv32-esp-elf; do
+            curl -sSfLO --retry 3 \
+              "$url/esp-$ESP_TOOLS/$t-$ESP_TOOLS-x86_64-linux-gnu.tar.xz"
+          done
+          sha256sum -c <<EOF
+          affc6bad2249c80bf08d524af49d81bcc0fb49f0f47fccd6c7283af6d99a7e0a *xtensa-esp-elf-$ESP_TOOLS-x86_64-linux-gnu.tar.xz
+          08ca85d4128795628317e264cb7771cb4191e04b2e374c84b196953e0b31986f *riscv32-esp-elf-$ESP_TOOLS-x86_64-linux-gnu.tar.xz
+          EOF
+          for f in *.tar.xz; do tar -xJf "$f"; rm "$f"; done
+          echo "/opt/esp/xtensa-esp-elf/bin" >> "$GITHUB_PATH"
+          echo "/opt/esp/riscv32-esp-elf/bin" >> "$GITHUB_PATH"
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+      - name: Cross-builds (no warning) and footprint
+        env:
+          BASE: ${{ github.event.pull_request.base.sha || github.event.before }}
+          WFLAGS: -W -Wall -Werror
+        run: |
+          git config --global --add safe.directory "$GITHUB_WORKSPACE"
+          arm-none-eabi-gcc --version | head -1
+          riscv32-esp-elf-gcc --version | head -1
+          xtensa-esp-elf-gcc --version | head -1
+          sh test/footprint/report.sh "$BASE" | tee footprint.md
+          cat footprint.md >> "$GITHUB_STEP_SUMMARY"
