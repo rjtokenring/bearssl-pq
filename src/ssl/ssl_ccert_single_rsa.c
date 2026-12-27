@@ -54,11 +54,23 @@ cc_choose(const br_ssl_client_certificate_class **pctx,
 	br_ssl_client_certificate_rsa_context *zc;
 	int x;
 
-	(void)cc;
 	zc = (br_ssl_client_certificate_rsa_context *)pctx;
+
+	/*
+	 * Keep the engine: RSA-PSS signatures (TLS 1.3) need its random
+	 * generator and hash implementations. TLS 1.3 requires RSA-PSS.
+	 */
+	zc->eng = (br_ssl_engine_context *)&cc->eng;
+	if (br_ssl_engine_get_version(&cc->eng) >= BR_TLS13
+		&& zc->irsapsssign == 0)
+	{
+		memset(choices, 0, sizeof *choices);
+		return;
+	}
 	x = br_ssl_choose_hash((unsigned)auth_types);
 	if (x == 0 && (auth_types & 1) == 0) {
 		memset(choices, 0, sizeof *choices);
+		return;
 	}
 	choices->auth_type = BR_AUTH_RSA;
 	choices->hash_id = x;
@@ -69,14 +81,6 @@ cc_choose(const br_ssl_client_certificate_class **pctx,
 /*
  * OID for hash functions in RSA signatures.
  */
-static const unsigned char HASH_OID_SHA1[] = {
-	0x05, 0x2B, 0x0E, 0x03, 0x02, 0x1A
-};
-
-static const unsigned char HASH_OID_SHA224[] = {
-	0x09, 0x60, 0x86, 0x48, 0x01, 0x65, 0x03, 0x04, 0x02, 0x04
-};
-
 static const unsigned char HASH_OID_SHA256[] = {
 	0x09, 0x60, 0x86, 0x48, 0x01, 0x65, 0x03, 0x04, 0x02, 0x01
 };
@@ -90,8 +94,6 @@ static const unsigned char HASH_OID_SHA512[] = {
 };
 
 static const unsigned char *HASH_OID[] = {
-	HASH_OID_SHA1,
-	HASH_OID_SHA224,
 	HASH_OID_SHA256,
 	HASH_OID_SHA384,
 	HASH_OID_SHA512
@@ -108,13 +110,25 @@ cc_do_sign(const br_ssl_client_certificate_class **pctx,
 
 	zc = (br_ssl_client_certificate_rsa_context *)pctx;
 	memcpy(hv, data, hv_len);
-	if (hash_id == 0) {
-		hash_oid = NULL;
-	} else if (hash_id >= 2 && hash_id <= 6) {
-		hash_oid = HASH_OID[hash_id - 2];
-	} else {
+	if ((hash_id & BR_SSL_HASH_PSS) != 0) {
+		const br_hash_class *hf;
+
+		if (zc->irsapsssign == 0 || zc->eng == NULL) {
+			return 0;
+		}
+		hf = br_multihash_getimpl(&zc->eng->mhash,
+			hash_id & ~BR_SSL_HASH_PSS);
+		sig_len = (zc->sk->n_bitlen + 7) >> 3;
+		if (hf == NULL || len < sig_len) {
+			return 0;
+		}
+		return zc->irsapsssign(&zc->eng->rng.vtable, hf, hf,
+			hv, hv_len, zc->sk, data) ? sig_len : 0;
+	}
+	if (hash_id < br_sha256_ID || hash_id > br_sha512_ID) {
 		return 0;
 	}
+	hash_oid = HASH_OID[hash_id - br_sha256_ID];
 	sig_len = (zc->sk->n_bitlen + 7) >> 3;
 	if (len < sig_len) {
 		return 0;
@@ -145,5 +159,24 @@ br_ssl_client_set_single_rsa(br_ssl_client_context *cc,
 	cc->client_auth.single_rsa.chain_len = chain_len;
 	cc->client_auth.single_rsa.sk = sk;
 	cc->client_auth.single_rsa.irsasign = irsasign;
+
+	/*
+	 * TLS 1.3 needs RSA-PSS. The default PKCS#1 v1.5 implementation
+	 * computes with the key values in *sk, hence the default RSA-PSS
+	 * implementation can use that key too. Another implementation may
+	 * keep the key elsewhere, e.g. in a secure element.
+	 */
+	cc->client_auth.single_rsa.irsapsssign =
+		irsasign == br_rsa_pkcs1_sign_get_default()
+		? br_rsa_pss_sign_get_default() : 0;
+	cc->client_auth.single_rsa.eng = NULL;
 	cc->client_auth_vtable = &cc->client_auth.single_rsa.vtable;
+}
+
+/* see bearssl_ssl.h */
+void
+br_ssl_client_set_single_rsa_pss(br_ssl_client_context *cc,
+	br_rsa_pss_sign irsapsssign)
+{
+	cc->client_auth.single_rsa.irsapsssign = irsapsssign;
 }

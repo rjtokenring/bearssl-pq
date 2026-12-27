@@ -33,9 +33,11 @@ br_ssl_engine_set_default_aes_gcm(br_ssl_engine_context *cc)
 	br_ghash ighash;
 #endif
 
+#if BR_ENABLE_TLS12
 	br_ssl_engine_set_gcm(cc,
 		&br_sslrec_in_gcm_vtable,
 		&br_sslrec_out_gcm_vtable);
+#endif
 #if BR_AES_X86NI
 	ictr = br_aes_x86ni_ctr_get_vtable();
 	if (ictr != NULL) {

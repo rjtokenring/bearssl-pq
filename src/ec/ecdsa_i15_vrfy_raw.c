@@ -59,15 +59,21 @@ br_ecdsa_i15_vrfy_raw(const br_ec_impl *impl,
 	 * Get the curve parameters (generator and order).
 	 */
 	switch (pk->curve) {
+#if BR_ENABLE_SECP256R1
 	case BR_EC_secp256r1:
 		cd = &br_secp256r1;
 		break;
+#endif
+#if BR_ENABLE_SECP384R1
 	case BR_EC_secp384r1:
 		cd = &br_secp384r1;
 		break;
+#endif
+#if BR_ENABLE_SECP521R1
 	case BR_EC_secp521r1:
 		cd = &br_secp521r1;
 		break;
+#endif
 	default:
 		return 0;
 	}

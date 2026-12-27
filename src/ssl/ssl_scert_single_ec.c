@@ -37,9 +37,6 @@ se_choose(const br_ssl_server_policy_class **pctx,
 	pc = (br_ssl_server_policy_ec_context *)pctx;
 	st = br_ssl_server_get_client_suites(cc, &st_num);
 	hash_id = br_ssl_choose_hash(br_ssl_server_get_client_hashes(cc) >> 8);
-	if (cc->eng.session.version < BR_TLS12) {
-		hash_id = br_sha1_ID;
-	}
 	choices->chain = pc->chain;
 	choices->chain_len = pc->chain_len;
 	for (u = 0; u < st_num; u ++) {
@@ -47,22 +44,6 @@ se_choose(const br_ssl_server_policy_class **pctx,
 
 		tt = st[u][1];
 		switch (tt >> 12) {
-		case BR_SSLKEYX_ECDH_RSA:
-			if ((pc->allowed_usages & BR_KEYTYPE_KEYX) != 0
-				&& pc->cert_issuer_key_type == BR_KEYTYPE_RSA)
-			{
-				choices->cipher_suite = st[u][0];
-				return 1;
-			}
-			break;
-		case BR_SSLKEYX_ECDH_ECDSA:
-			if ((pc->allowed_usages & BR_KEYTYPE_KEYX) != 0
-				&& pc->cert_issuer_key_type == BR_KEYTYPE_EC)
-			{
-				choices->cipher_suite = st[u][0];
-				return 1;
-			}
-			break;
 		case BR_SSLKEYX_ECDHE_ECDSA:
 			if ((pc->allowed_usages & BR_KEYTYPE_SIGN) != 0
 				&& hash_id != 0)
@@ -75,22 +56,6 @@ se_choose(const br_ssl_server_policy_class **pctx,
 		}
 	}
 	return 0;
-}
-
-static uint32_t
-se_do_keyx(const br_ssl_server_policy_class **pctx,
-	unsigned char *data, size_t *len)
-{
-	br_ssl_server_policy_ec_context *pc;
-	uint32_t r;
-	size_t xoff, xlen;
-
-	pc = (br_ssl_server_policy_ec_context *)pctx;
-	r = pc->iec->mul(data, *len, pc->sk->x, pc->sk->xlen, pc->sk->curve);
-	xoff = pc->iec->xoff(pc->sk->curve, &xlen);
-	memmove(data, data + xoff, xlen);
-	*len = xlen;
-	return r;
 }
 
 static size_t
@@ -117,7 +82,7 @@ se_do_sign(const br_ssl_server_policy_class **pctx,
 static const br_ssl_server_policy_class se_policy_vtable = {
 	sizeof(br_ssl_server_policy_ec_context),
 	se_choose,
-	se_do_keyx,
+	0, /* do_keyx: not used */
 	se_do_sign
 };
 

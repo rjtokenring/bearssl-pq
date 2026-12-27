@@ -243,7 +243,7 @@
  * Offsets and lengths:
  * --------------------
  *
- * When sending fragments with TLS-1.1+, the maximum overhead is:
+ * When sending fragments, the maximum overhead is:
  *   5 bytes for the record header
  *   16 bytes for the explicit IV
  *   48 bytes for the MAC (HMAC/SHA-384)
@@ -251,24 +251,12 @@
  * so a total of 85 extra bytes. Note that we support block cipher sizes
  * up to 16 bytes (AES) and HMAC output sizes up to 48 bytes (SHA-384).
  *
- * With TLS-1.0 and CBC mode, we apply a 1/n-1 split, for a maximum
- * overhead of:
- *   5 bytes for the first record header
- *   32 bytes for the first record payload (AES-CBC + HMAC/SHA-1)
- *   5 bytes for the second record header
- *   20 bytes for the MAC (HMAC/SHA-1)
- *   16 bytes for the padding (AES)
- *   -1 byte to account for the payload byte in the first record
- * so a total of 77 extra bytes at most, less than the 85 bytes above.
- * Note that with TLS-1.0, the MAC is HMAC with either MD5 or SHA-1, but
- * no other hash function.
- *
  * The implementation does not try to send larger records when the current
  * encryption mode has less overhead.
  *
  * Maximum input record overhead is:
  *   5 bytes for the record header
- *   16 bytes for the explicit IV (TLS-1.1+)
+ *   16 bytes for the explicit IV
  *   48 bytes for the MAC (HMAC/SHA-384)
  *   256 bytes for the padding
  * so a total of 325 extra bytes.
@@ -475,10 +463,8 @@ rng_init(br_ssl_engine_context *cc)
 	}
 
 	/*
-	 * If using TLS-1.2, then SHA-256 or SHA-384 must be present (or
-	 * both); we prefer SHA-256 which is faster for 32-bit systems.
-	 *
-	 * If using TLS-1.0 or 1.1 then SHA-1 must be present.
+	 * SHA-256 or SHA-384 must be present (or both), for the TLS 1.2
+	 * PRF; we prefer SHA-256 which is faster for 32-bit systems.
 	 *
 	 * Though HMAC_DRBG/SHA-1 is, as far as we know, as safe as
 	 * these things can be, we still prefer the SHA-2 functions over
@@ -677,6 +663,26 @@ recvrec_ack(br_ssl_engine_context *rc, size_t len)
 		 * maximum allowed plaintext length (16384 bytes).
 		 */
 		rlen = br_dec16be(rc->ibuf + 3);
+
+		/*
+		 * TLS 1.3: an unencrypted change_cipher_spec record with
+		 * the single byte 0x01 may arrive at any time during the
+		 * handshake, and must be dropped (RFC 8446, section 5).
+		 * It is not an error before the handshake completes.
+		 */
+		if (rc->tls13
+			&& rc->record_type_in == BR_SSL_CHANGE_CIPHER_SPEC)
+		{
+			if (rlen != 1 || rc->application_data != 0) {
+				br_ssl_engine_fail(rc, BR_ERR_UNEXPECTED);
+				return;
+			}
+			rc->tls13_skip_ccs = 1;
+			rc->ixa = rc->ixb = 5;
+			rc->ixc = rlen;
+			return;
+		}
+
 		if (rc->incrypt) {
 			if (!rc->in.vtable->check_length(
 				&rc->in.vtable, rlen))
@@ -718,6 +724,23 @@ recvrec_ack(br_ssl_engine_context *rc, size_t len)
 	}
 
 	/*
+	 * TLS 1.3 change_cipher_spec record being dropped: check its
+	 * single byte once received, then wait for the next record.
+	 */
+	if (rc->tls13_skip_ccs) {
+		if (rc->ixc != 0) {
+			return;
+		}
+		rc->tls13_skip_ccs = 0;
+		if (rc->ibuf[5] != 0x01) {
+			br_ssl_engine_fail(rc, BR_ERR_BAD_CCS);
+			return;
+		}
+		make_ready_in(rc);
+		return;
+	}
+
+	/*
 	 * If there is no active encryption, then the data can be read
 	 * right away. Note that we do not receive bytes from the
 	 * transport medium when we still have payload bytes to be
@@ -745,6 +768,21 @@ recvrec_ack(br_ssl_engine_context *rc, size_t len)
 	if (pbuf == 0) {
 		br_ssl_engine_fail(rc, BR_ERR_BAD_MAC);
 		return;
+	}
+
+	/*
+	 * TLS 1.3: the record engine returns the content followed by
+	 * the real record type. Only application data may be empty.
+	 */
+	if (rc->tls13) {
+		pbuf_len --;
+		rc->record_type_in = pbuf[pbuf_len];
+		if (pbuf_len == 0
+			&& rc->record_type_in != BR_SSL_APPLICATION_DATA)
+		{
+			br_ssl_engine_fail(rc, BR_ERR_BAD_LENGTH);
+			return;
+		}
 	}
 	rc->ixa = (size_t)(pbuf - rc->ibuf);
 	rc->ixb = rc->ixa + pbuf_len;
@@ -1115,6 +1153,20 @@ br_ssl_engine_flush_record(br_ssl_engine_context *cc)
 	cc->saved_hbuf_out = cc->hbuf_out = sendpld_buf(cc, &cc->hlen_out);
 }
 
+/* see inner.h */
+unsigned char *
+br_ssl_engine_idle_obuf(const br_ssl_engine_context *cc, size_t *len)
+{
+	if (cc->obuf == cc->ibuf || cc->hlen_out == 0
+		|| cc->hbuf_out != cc->saved_hbuf_out || cc->oxa != cc->oxc)
+	{
+		*len = 0;
+		return NULL;
+	}
+	*len = cc->obuf_len;
+	return cc->obuf;
+}
+
 /* see bearssl_ssl.h */
 unsigned char *
 br_ssl_engine_sendapp_buf(const br_ssl_engine_context *cc, size_t *len)
@@ -1257,7 +1309,10 @@ br_ssl_engine_renegotiate(br_ssl_engine_context *cc)
 {
 	size_t len;
 
-	if (br_ssl_engine_closed(cc) || cc->reneg == 1
+	/*
+	 * TLS 1.3 has no renegotiation.
+	 */
+	if (br_ssl_engine_closed(cc) || cc->reneg == 1 || cc->tls13
 		|| (cc->flags & BR_OPT_NO_RENEGOTIATION) != 0
 		|| br_ssl_engine_recvapp_buf(cc, &len) != NULL)
 	{
@@ -1316,6 +1371,8 @@ br_ssl_engine_hs_reset(br_ssl_engine_context *cc,
 	cc->shutdown_recv = 0;
 	cc->application_data = 0;
 	cc->alert = 0;
+	cc->tls13 = 0;
+	cc->tls13_skip_ccs = 0;
 	jump_handshake(cc, 0);
 }
 
@@ -1323,14 +1380,10 @@ br_ssl_engine_hs_reset(br_ssl_engine_context *cc,
 br_tls_prf_impl
 br_ssl_engine_get_PRF(br_ssl_engine_context *cc, int prf_id)
 {
-	if (cc->session.version >= BR_TLS12) {
-		if (prf_id == br_sha384_ID) {
-			return cc->prf_sha384;
-		} else {
-			return cc->prf_sha256;
-		}
+	if (prf_id == br_sha384_ID) {
+		return cc->prf_sha384;
 	} else {
-		return cc->prf10;
+		return cc->prf_sha256;
 	}
 }
 
@@ -1376,39 +1429,28 @@ br_ssl_engine_switch_cbc_in(br_ssl_engine_context *cc,
 	const br_block_cbcdec_class *bc_impl, size_t cipher_key_len)
 {
 	unsigned char kb[192];
-	unsigned char *cipher_key, *mac_key, *iv;
+	unsigned char *cipher_key, *mac_key;
 	const br_hash_class *imh;
-	size_t mac_key_len, mac_out_len, iv_len;
+	size_t mac_key_len, mac_out_len;
 
 	imh = br_ssl_engine_get_hash(cc, mac_id);
 	mac_out_len = (imh->desc >> BR_HASHDESC_OUT_OFF) & BR_HASHDESC_OUT_MASK;
 	mac_key_len = mac_out_len;
 
 	/*
-	 * TLS 1.1+ uses per-record explicit IV, so no IV to generate here.
+	 * Records have an explicit IV, so the key block has no IV.
 	 */
-	if (cc->session.version >= BR_TLS11) {
-		iv_len = 0;
-	} else {
-		iv_len = bc_impl->block_size;
-	}
-	compute_key_block(cc, prf_id,
-		mac_key_len + cipher_key_len + iv_len, kb);
+	compute_key_block(cc, prf_id, mac_key_len + cipher_key_len, kb);
 	if (is_client) {
 		mac_key = &kb[mac_key_len];
 		cipher_key = &kb[(mac_key_len << 1) + cipher_key_len];
-		iv = &kb[((mac_key_len + cipher_key_len) << 1) + iv_len];
 	} else {
 		mac_key = &kb[0];
 		cipher_key = &kb[mac_key_len << 1];
-		iv = &kb[(mac_key_len + cipher_key_len) << 1];
-	}
-	if (iv_len == 0) {
-		iv = NULL;
 	}
 	cc->icbc_in->init(&cc->in.cbc.vtable,
 		bc_impl, cipher_key, cipher_key_len,
-		imh, mac_key, mac_key_len, mac_out_len, iv);
+		imh, mac_key, mac_key_len, mac_out_len);
 	cc->incrypt = 1;
 }
 
@@ -1419,39 +1461,28 @@ br_ssl_engine_switch_cbc_out(br_ssl_engine_context *cc,
 	const br_block_cbcenc_class *bc_impl, size_t cipher_key_len)
 {
 	unsigned char kb[192];
-	unsigned char *cipher_key, *mac_key, *iv;
+	unsigned char *cipher_key, *mac_key;
 	const br_hash_class *imh;
-	size_t mac_key_len, mac_out_len, iv_len;
+	size_t mac_key_len, mac_out_len;
 
 	imh = br_ssl_engine_get_hash(cc, mac_id);
 	mac_out_len = (imh->desc >> BR_HASHDESC_OUT_OFF) & BR_HASHDESC_OUT_MASK;
 	mac_key_len = mac_out_len;
 
 	/*
-	 * TLS 1.1+ uses per-record explicit IV, so no IV to generate here.
+	 * Records have an explicit IV, so the key block has no IV.
 	 */
-	if (cc->session.version >= BR_TLS11) {
-		iv_len = 0;
-	} else {
-		iv_len = bc_impl->block_size;
-	}
-	compute_key_block(cc, prf_id,
-		mac_key_len + cipher_key_len + iv_len, kb);
+	compute_key_block(cc, prf_id, mac_key_len + cipher_key_len, kb);
 	if (is_client) {
 		mac_key = &kb[0];
 		cipher_key = &kb[mac_key_len << 1];
-		iv = &kb[(mac_key_len + cipher_key_len) << 1];
 	} else {
 		mac_key = &kb[mac_key_len];
 		cipher_key = &kb[(mac_key_len << 1) + cipher_key_len];
-		iv = &kb[((mac_key_len + cipher_key_len) << 1) + iv_len];
-	}
-	if (iv_len == 0) {
-		iv = NULL;
 	}
 	cc->icbc_out->init(&cc->out.cbc.vtable,
 		bc_impl, cipher_key, cipher_key_len,
-		imh, mac_key, mac_key_len, mac_out_len, iv);
+		imh, mac_key, mac_key_len, mac_out_len);
 }
 
 /* see inner.h */

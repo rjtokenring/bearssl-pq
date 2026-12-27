@@ -115,12 +115,12 @@ coresrc=" \
 	src/hash/ghash_pclmul.c \
 	src/hash/ghash_pwr8.c \
 	src/hash/md5.c \
-	src/hash/md5sha1.c \
 	src/hash/mgf1.c \
 	src/hash/multihash.c \
 	src/hash/sha1.c \
 	src/hash/sha2big.c \
 	src/hash/sha2small.c \
+	src/hash/sha3.c \
 	src/int/i15_add.c \
 	src/int/i15_bitlen.c \
 	src/int/i15_decmod.c \
@@ -179,6 +179,7 @@ coresrc=" \
 	src/int/i62_modpow2.c \
 	src/kdf/hkdf.c \
 	src/kdf/shake.c \
+	src/kem/mlkem768.c \
 	src/mac/hmac.c \
 	src/mac/hmac_ct.c \
 	src/rand/aesctr_drbg.c \
@@ -244,27 +245,26 @@ coresrc=" \
 	src/rsa/rsa_pkcs1_sig_unpad.c \
 	src/rsa/rsa_pss_sig_pad.c \
 	src/rsa/rsa_pss_sig_unpad.c \
-	src/rsa/rsa_ssl_decrypt.c \
 	src/ssl/prf.c \
-	src/ssl/prf_md5sha1.c \
 	src/ssl/prf_sha256.c \
 	src/ssl/prf_sha384.c \
 	src/ssl/ssl_ccert_single_ec.c \
 	src/ssl/ssl_ccert_single_rsa.c \
 	src/ssl/ssl_client.c \
-	src/ssl/ssl_client_default_rsapub.c \
 	src/ssl/ssl_client_full.c \
 	src/ssl/ssl_engine.c \
 	src/ssl/ssl_engine_default_aescbc.c \
 	src/ssl/ssl_engine_default_aesccm.c \
 	src/ssl/ssl_engine_default_aesgcm.c \
 	src/ssl/ssl_engine_default_chapol.c \
-	src/ssl/ssl_engine_default_descbc.c \
 	src/ssl/ssl_engine_default_ec.c \
 	src/ssl/ssl_engine_default_ecdsa.c \
 	src/ssl/ssl_engine_default_rsavrfy.c \
+	src/ssl/ssl_engine_tls13.c \
 	src/ssl/ssl_hashes.c \
 	src/ssl/ssl_hs_client.c \
+	src/ssl/ssl_hs_client_tls12.c \
+	src/ssl/ssl_hs_client_tls13.c \
 	src/ssl/ssl_hs_server.c \
 	src/ssl/ssl_io.c \
 	src/ssl/ssl_keyexport.c \
@@ -272,7 +272,9 @@ coresrc=" \
 	src/ssl/ssl_rec_cbc.c \
 	src/ssl/ssl_rec_ccm.c \
 	src/ssl/ssl_rec_chapol.c \
+	src/ssl/ssl_rec_chapol13.c \
 	src/ssl/ssl_rec_gcm.c \
+	src/ssl/ssl_rec_gcm13.c \
 	src/ssl/ssl_scert_single_ec.c \
 	src/ssl/ssl_scert_single_rsa.c \
 	src/ssl/ssl_server.c \
@@ -282,9 +284,7 @@ coresrc=" \
 	src/ssl/ssl_server_mine2g.c \
 	src/ssl/ssl_server_minf2c.c \
 	src/ssl/ssl_server_minf2g.c \
-	src/ssl/ssl_server_minr2g.c \
-	src/ssl/ssl_server_minu2g.c \
-	src/ssl/ssl_server_minv2g.c \
+	src/ssl/tls13_kdf.c \
 	src/symcipher/aes_big_cbcdec.c \
 	src/symcipher/aes_big_cbcenc.c \
 	src/symcipher/aes_big_ctr.c \
@@ -370,6 +370,11 @@ toolssrc=" \
 testcryptosrc=" \
 	test/test_crypto.c"
 
+# Generated test vectors included by test/test_crypto.c.
+testcryptodeps=" \
+	test/mlkem_vectors.h \
+	test/tls13_rfc8448.h"
+
 # Source files the the 'testspeed' command-line tool.
 testspeedsrc=" \
 	test/test_speed.c"
@@ -387,6 +392,7 @@ headerspub=" \
 	inc/bearssl_hash.h \
 	inc/bearssl_hmac.h \
 	inc/bearssl_kdf.h \
+	inc/bearssl_kem.h \
 	inc/bearssl_pem.h \
 	inc/bearssl_prf.h \
 	inc/bearssl_rand.h \
@@ -398,6 +404,13 @@ headerspub=" \
 headerspriv=" \
 	src/config.h \
 	src/inner.h"
+
+# Files included by src/kem/mlkem768.c: the mlkem-native sources
+# (imported with tools/mlkem/import.sh) and their configuration.
+mlkemdeps="src/kem/mlkem_config.h src/kem/mlkem_fips202.h $(cd .. && echo \
+	src/kem/mlkem-native/*.[ch] \
+	src/kem/mlkem-native/src/*.[ch] \
+	src/kem/mlkem-native/src/*.inc)"
 
 # Header files for the 'brssl' command-line tool.
 headerstools=" \
@@ -485,6 +498,14 @@ printf "\nHEADERSTOOLS = %s" '$(HEADERSPUB)'
 for f in $headerstools ; do
 	printf " %s" "$(escsep "$f")"
 done
+printf "\nTESTCRYPTODEPS ="
+for f in $testcryptodeps ; do
+	printf " %s" "$(escsep "$f")"
+done
+printf "\nMLKEMDEPS ="
+for f in $mlkemdeps ; do
+	printf " %s" "$(escsep "$f")"
+done
 printf "\nT0SRC ="
 for f in $t0compsrc ; do
 	printf " %s" "$(escsep "$f")"
@@ -513,7 +534,9 @@ T0: kT0
 
 kT0: \$(T0COMP) src\$Pssl\$Pssl_hs_common.t0 src\$Pssl\$Pssl_hs_client.t0 src\$Pssl\$Pssl_hs_server.t0 src\$Px509\$Pasn1.t0 src\$Px509\$Pskey_decoder.t0 src\$Px509\$Px509_decoder.t0 src\$Px509\$Px509_minimal.t0
 	\$(RUNT0COMP) -o src\$Pcodec\$Ppemdec -r br_pem_decoder src\$Pcodec\$Ppemdec.t0
-	\$(RUNT0COMP) -o src\$Pssl\$Pssl_hs_client -r br_ssl_hs_client src\$Pssl\$Pssl_hs_common.t0 src\$Pssl\$Pssl_hs_client.t0
+	\$(RUNT0COMP) -o src\$Pssl\$Pssl_hs_client -r br_ssl_hs_client -d tls12 -d tls13 -g BR_HS_CLIENT_TLS12_TLS13 src\$Pssl\$Pssl_hs_common.t0 src\$Pssl\$Pssl_hs_client.t0
+	\$(RUNT0COMP) -o src\$Pssl\$Pssl_hs_client_tls12 -r br_ssl_hs_client -d tls12 -g BR_HS_CLIENT_TLS12 src\$Pssl\$Pssl_hs_common.t0 src\$Pssl\$Pssl_hs_client.t0
+	\$(RUNT0COMP) -o src\$Pssl\$Pssl_hs_client_tls13 -r br_ssl_hs_client -d tls13 -g BR_HS_CLIENT_TLS13 src\$Pssl\$Pssl_hs_common.t0 src\$Pssl\$Pssl_hs_client.t0
 	\$(RUNT0COMP) -o src\$Pssl\$Pssl_hs_server -r br_ssl_hs_server src\$Pssl\$Pssl_hs_common.t0 src\$Pssl\$Pssl_hs_server.t0
 	\$(RUNT0COMP) -o src\$Px509\$Pskey_decoder -r br_skey_decoder src\$Px509\$Pasn1.t0 src\$Px509\$Pskey_decoder.t0
 	\$(RUNT0COMP) -o src\$Px509\$Px509_decoder -r br_x509_decoder src\$Px509\$Pasn1.t0 src\$Px509\$Px509_decoder.t0
@@ -552,7 +575,11 @@ EOF
 (for f in $coresrc ; do
 	b="$(basename "$f" .c)\$O"
 	g="$(escsep "$f")"
-	printf '\n$(OBJDIR)$P%s: %s $(HEADERSPRIV) $(OBJSETTINGS)\n\t$(CC) $(CFLAGS) $(INCFLAGS) $(CCOUT)$(OBJDIR)$P%s %s\n' "$b" "$g" "$b" "$g"
+	d=""
+	if [ "$f" = "src/kem/mlkem768.c" ] ; then
+		d=" \$(MLKEMDEPS)"
+	fi
+	printf '\n$(OBJDIR)$P%s: %s $(HEADERSPRIV)%s $(OBJSETTINGS)\n\t$(CC) $(CFLAGS) $(INCFLAGS) $(CCOUT)$(OBJDIR)$P%s %s\n' "$b" "$g" "$d" "$b" "$g"
 done
 
 for f in $toolssrc ; do
@@ -561,7 +588,13 @@ for f in $toolssrc ; do
 	printf '\n$(OBJDIR)$P%s: %s $(HEADERSTOOLS) $(OBJSETTINGS)\n\t$(CC) $(CFLAGS) $(INCFLAGS) $(CCOUT)$(OBJDIR)$P%s %s\n' "$b" "$g" "$b" "$g"
 done
 
-for f in $testcryptosrc $testspeedsrc ; do
+for f in $testcryptosrc ; do
+	b="$(basename "$f" .c)\$O"
+	g="$(escsep "$f")"
+	printf '\n$(OBJDIR)$P%s: %s $(HEADERSPRIV) $(TESTCRYPTODEPS) $(OBJSETTINGS)\n\t$(CC) $(CFLAGS) $(INCFLAGS) $(CCOUT)$(OBJDIR)$P%s %s\n' "$b" "$g" "$b" "$g"
+done
+
+for f in $testspeedsrc ; do
 	b="$(basename "$f" .c)\$O"
 	g="$(escsep "$f")"
 	printf '\n$(OBJDIR)$P%s: %s $(HEADERSPRIV) $(OBJSETTINGS)\n\t$(CC) $(CFLAGS) $(INCFLAGS) $(CCOUT)$(OBJDIR)$P%s %s\n' "$b" "$g" "$b" "$g"

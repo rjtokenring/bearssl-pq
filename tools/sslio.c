@@ -287,14 +287,6 @@ run_ssl_engine(br_ssl_engine_context *cc, unsigned long fd, unsigned flags)
 			fprintf(stderr, "   AES/CCM:       %s\n",
 				get_algo_name(cc->iaes_ctrcbc, 0));
 		}
-		if (cc->ides_cbcenc != 0) {
-			fprintf(stderr, "   DES/CBC (enc): %s\n",
-				get_algo_name(cc->ides_cbcenc, 0));
-		}
-		if (cc->ides_cbcdec != 0) {
-			fprintf(stderr, "   DES/CBC (dec): %s\n",
-				get_algo_name(cc->ides_cbcdec, 0));
-		}
 		if (cc->ighash != 0) {
 			fprintf(stderr, "   GHASH (GCM):   %s\n",
 				get_algo_name(cc->ighash, 0));
@@ -450,6 +442,9 @@ run_ssl_engine(br_ssl_engine_context *cc, unsigned long fd, unsigned flags)
 			case BR_TLS12:
 				fprintf(stderr, "TLS 1.2");
 				break;
+			case BR_TLS13:
+				fprintf(stderr, "TLS 1.3");
+				break;
 			default:
 				fprintf(stderr, "unknown (0x%04X)",
 					(unsigned)cc->session.version);
@@ -459,6 +454,19 @@ run_ssl_engine(br_ssl_engine_context *cc, unsigned long fd, unsigned flags)
 			get_suite_name_ext(
 				cc->session.cipher_suite, csn, sizeof csn);
 			fprintf(stderr, "   cipher suite:          %s\n", csn);
+			if (cc->session.version >= BR_TLS13) {
+				unsigned g;
+
+				g = br_ssl_engine_get_tls13_group(cc);
+				if (g == BR_TLS_GROUP_X25519MLKEM768) {
+					strcpy(csn, "X25519MLKEM768");
+				} else {
+					get_curve_name_ext((int)g,
+						csn, sizeof csn);
+				}
+				fprintf(stderr,
+					"   key exchange group:    %s\n", csn);
+			}
 			if (uses_ecdhe(cc->session.cipher_suite)) {
 				get_curve_name_ext(
 					br_ssl_engine_get_ecdhe_curve(cc),

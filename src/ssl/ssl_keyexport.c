@@ -29,15 +29,10 @@
  * for TLS 1.2. All other cipher suites are deemed to use SHA-256.
  */
 static const uint16_t suites_sha384[] = {
-	BR_TLS_RSA_WITH_AES_256_GCM_SHA384,
 	BR_TLS_ECDHE_ECDSA_WITH_AES_256_CBC_SHA384,
-	BR_TLS_ECDH_ECDSA_WITH_AES_256_CBC_SHA384,
 	BR_TLS_ECDHE_RSA_WITH_AES_256_CBC_SHA384,
-	BR_TLS_ECDH_RSA_WITH_AES_256_CBC_SHA384,
 	BR_TLS_ECDHE_ECDSA_WITH_AES_256_GCM_SHA384,
-	BR_TLS_ECDH_ECDSA_WITH_AES_256_GCM_SHA384,
-	BR_TLS_ECDHE_RSA_WITH_AES_256_GCM_SHA384,
-	BR_TLS_ECDH_RSA_WITH_AES_256_GCM_SHA384
+	BR_TLS_ECDHE_RSA_WITH_AES_256_GCM_SHA384
 };
 
 /* see bearssl_ssl.h */
@@ -52,7 +47,11 @@ br_ssl_key_export(br_ssl_engine_context *cc,
 	unsigned char tmp[2];
 	int prf_id;
 
-	if (cc->application_data != 1) {
+	/*
+	 * TLS 1.3 has another exporter (RFC 8446, section 7.5), not
+	 * implemented; its master secret is cleared after the handshake.
+	 */
+	if (cc->application_data != 1 || cc->tls13) {
 		return 0;
 	}
 	chunks[0].data = cc->client_random;

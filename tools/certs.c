@@ -139,25 +139,6 @@ read_trust_anchors(anchor_list *dst, const char *fname)
 	return num;
 }
 
-/* see brssl.h */
-int
-get_cert_signer_algo(br_x509_certificate *xc)
-{
-	br_x509_decoder_context dc;
-	int err;
-
-	br_x509_decoder_init(&dc, 0, 0);
-	br_x509_decoder_push(&dc, xc->data, xc->data_len);
-	err = br_x509_decoder_last_error(&dc);
-	if (err != 0) {
-		fprintf(stderr,
-			"ERROR: certificate decoding failed with error %d\n",
-			-err);
-		return 0;
-	}
-	return br_x509_decoder_get_signer_key_type(&dc);
-}
-
 static void
 xwc_start_chain(const br_x509_class **ctx, const char *server_name)
 {

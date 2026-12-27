@@ -1,0 +1,22 @@
+<!--
+  Builds the T0 compiler (T0/*.cs) with the .NET SDK, as an alternative to
+  the Mono build of mk/mkT0.sh. Used by tools/t0comp/regen.sh.
+  Targets net8.0 (LTS) and rolls forward to any newer installed runtime.
+-->
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net8.0</TargetFramework>
+    <RollForward>Major</RollForward>
+    <AssemblyName>T0Comp</AssemblyName>
+    <StartupObject>T0Comp</StartupObject>
+    <Nullable>disable</Nullable>
+    <ImplicitUsings>disable</ImplicitUsings>
+    <InvariantGlobalization>true</InvariantGlobalization>
+    <EnableDefaultCompileItems>false</EnableDefaultCompileItems>
+  </PropertyGroup>
+  <ItemGroup>
+    <Compile Include="../../T0/*.cs" />
+    <EmbeddedResource Include="../../T0/kern.t0" LogicalName="t0-kernel" />
+  </ItemGroup>
+</Project>

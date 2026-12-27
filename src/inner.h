@@ -32,6 +32,14 @@
 #include "bearssl.h"
 
 /*
+ * Variant of the client handshake code to compile (ssl_hs_client*.c, all
+ * generated from ssl_hs_client.t0), from the enabled protocol versions.
+ */
+#define BR_HS_CLIENT_TLS12_TLS13   (BR_ENABLE_TLS12 && BR_ENABLE_TLS13)
+#define BR_HS_CLIENT_TLS12         (BR_ENABLE_TLS12 && !BR_ENABLE_TLS13)
+#define BR_HS_CLIENT_TLS13         (!BR_ENABLE_TLS12 && BR_ENABLE_TLS13)
+
+/*
  * On MSVC, disable the warning about applying unary minus on an
  * unsigned type: it is standard, we do it all the time, and for
  * good reasons.
@@ -707,6 +715,13 @@ extern const uint32_t br_sha256_IV[];
 void br_md5_round(const unsigned char *buf, uint32_t *val);
 void br_sha1_round(const unsigned char *buf, uint32_t *val);
 void br_sha2small_round(const unsigned char *buf, uint32_t *val);
+
+/*
+ * Terminate the input of a Keccak sponge (SHAKE or SHA-3) and switch
+ * the context to output production. 'ds' holds the domain separation
+ * bits followed by the first padding bit: 0x1F for SHAKE, 0x06 for SHA-3.
+ */
+void br_shake_pad(br_shake_context *sc, unsigned ds);
 
 /*
  * The core function for the TLS PRF. It computes
@@ -1627,9 +1642,8 @@ size_t br_digest_size_by_ID(int digest_id);
 
 /*
  * Get the OID (encoded OBJECT IDENTIFIER value, without tag and length)
- * for a hash function. If digest_id is not a supported digest identifier
- * (in particular if it is equal to 0, i.e. br_md5sha1_ID), then NULL is
- * returned and *len is set to 0.
+ * for a hash function. If digest_id is not a supported digest identifier,
+ * then NULL is returned and *len is set to 0.
  */
 const unsigned char *br_digest_OID(int digest_id, size_t *len);
 
@@ -2044,6 +2058,16 @@ extern const br_ec_curve_def br_secp384r1;
 extern const br_ec_curve_def br_secp521r1;
 
 /*
+ * Curves supported by br_ec_all_m15 and br_ec_all_m31 (bit field, see
+ * br_ec_impl).
+ */
+#define BR_EC_ALL_CURVES \
+	(((uint32_t)!!BR_ENABLE_SECP256R1 << BR_EC_secp256r1) \
+	| ((uint32_t)!!BR_ENABLE_SECP384R1 << BR_EC_secp384r1) \
+	| ((uint32_t)!!BR_ENABLE_SECP521R1 << BR_EC_secp521r1) \
+	| ((uint32_t)!!BR_ENABLE_X25519 << BR_EC_curve25519))
+
+/*
  * For Curve25519, the advertised "order" really is 2^255-1, since the
  * point multipliction function really works over arbitrary 255-bit
  * scalars. This value is only meant as a hint for ECDH key generation;
@@ -2218,6 +2242,17 @@ int br_ssl_engine_recvrec_finished(const br_ssl_engine_context *rc);
 void br_ssl_engine_flush_record(br_ssl_engine_context *cc);
 
 /*
+ * Get the output buffer as scratch memory, when nothing in it is in
+ * use: separate from the input buffer, no record waiting to be sent, no
+ * payload gathered, and nothing written by the handshake processor in
+ * its current run. Otherwise, NULL is returned. The buffer stays idle
+ * until the handshake processor writes to it. This is meant to be
+ * called from the handshake processor only.
+ */
+unsigned char *br_ssl_engine_idle_obuf(const br_ssl_engine_context *cc,
+	size_t *len);
+
+/*
  * Test whether there is some accumulated payload to send.
  */
 static inline int
@@ -2352,6 +2387,33 @@ void br_ssl_engine_switch_ccm_out(br_ssl_engine_context *cc,
 	size_t cipher_key_len, size_t tag_len);
 
 /*
+ * TLS 1.3 key switches. 'suite' is the TLS 1.3 cipher suite
+ * (TLS_AES_128_GCM_SHA256, TLS_AES_256_GCM_SHA384 or
+ * TLS_CHACHA20_POLY1305_SHA256); 'secret' is the traffic secret (hash
+ * length of the suite). The record key and IV are derived from it, and
+ * the input (incrypt is set) or output record engine is initialised.
+ * Returned value is 1 on success, 0 if the suite or one of the needed
+ * implementations is not available.
+ *
+ * br_ssl_engine_tls13_update_secret() computes, in place, the next
+ * traffic secret for KeyUpdate ("traffic upd").
+ */
+int br_ssl_engine_tls13_switch_in(br_ssl_engine_context *cc,
+	unsigned suite, const unsigned char *secret);
+int br_ssl_engine_tls13_switch_out(br_ssl_engine_context *cc,
+	unsigned suite, const unsigned char *secret);
+int br_ssl_engine_tls13_update_secret(br_ssl_engine_context *cc,
+	unsigned suite, unsigned char *secret);
+
+/*
+ * Get the hash function of a TLS 1.3 cipher suite, from the engine
+ * multi-hasher (NULL if the suite is not a TLS 1.3 suite or the hash
+ * function is not available).
+ */
+const br_hash_class *br_ssl_engine_tls13_hash(br_ssl_engine_context *cc,
+	unsigned suite);
+
+/*
  * Calls to T0-generated code.
  */
 void br_ssl_hs_client_init_main(void *ctx);
@@ -2362,11 +2424,100 @@ void br_ssl_hs_server_run(void *ctx);
 /*
  * Get the hash function to use for signatures, given a bit mask of
  * supported hash functions. This implements a strict choice order
- * (namely SHA-256, SHA-384, SHA-512, SHA-224, SHA-1). If the mask
- * does not document support of any of these hash functions, then this
- * functions returns 0.
+ * (namely SHA-256, SHA-384, SHA-512). If the mask does not document
+ * support of any of these hash functions, then this function returns 0.
  */
 int br_ssl_choose_hash(unsigned bf);
+
+/*
+ * TLS 1.3 key schedule (RFC 8446, section 7.1).
+ *
+ * 'dig' is the hash function of the cipher suite (SHA-256 or SHA-384).
+ * Secrets have the length of the hash output. No function allocates
+ * memory; the data is streamed into HMAC directly.
+ *
+ * br_tls13_hkdf_extract()
+ *    HKDF-Extract(salt, ikm). A NULL / zero-length salt is equivalent
+ *    to a salt of hash-length zeros (RFC 5869). Output: hash length.
+ *
+ * br_tls13_expand_label()
+ *    HKDF-Expand-Label(secret, label, context, out_len). 'label' is the
+ *    label without the "tls13 " prefix (at most 249 bytes); 'context'
+ *    may be NULL when 'context_len' is 0 (at most 255 bytes).
+ *    'out_len' is at most 255 times the hash length.
+ *
+ * br_tls13_derive_secret()
+ *    Derive-Secret(secret, label, messages), with the transcript hash
+ *    of the messages already computed by the caller. Output: hash length.
+ *
+ * br_tls13_derive_secret_empty()
+ *    Derive-Secret(secret, label, "") (hash of the empty string), as
+ *    used for the "derived" steps of the key schedule.
+ *
+ * br_tls13_finished()
+ *    verify_data = HMAC(HKDF-Expand-Label(base_key, "finished", "",
+ *    hash_len), transcript_hash). Output: hash length.
+ */
+void br_tls13_hkdf_extract(const br_hash_class *dig,
+	const void *salt, size_t salt_len,
+	const void *ikm, size_t ikm_len, void *prk);
+void br_tls13_expand_label(const br_hash_class *dig, const void *secret,
+	const char *label, const void *context, size_t context_len,
+	void *out, size_t out_len);
+void br_tls13_derive_secret(const br_hash_class *dig, const void *secret,
+	const char *label, const void *transcript_hash, void *out);
+void br_tls13_derive_secret_empty(const br_hash_class *dig,
+	const void *secret, const char *label, void *out);
+void br_tls13_finished(const br_hash_class *dig, const void *base_key,
+	const void *transcript_hash, void *out);
+
+/*
+ * TLS 1.3 record helpers, shared by the record engines.
+ *
+ * br_tls13_rec_header() writes the 5-byte outer header of a protected
+ * record (also its additional data): type 23, 'version', 'len'.
+ *
+ * br_tls13_rec_nonce() computes the per-record nonce: the 12-byte
+ * static IV XORed with the big-endian sequence number.
+ *
+ * br_tls13_rec_unpad() takes a decrypted TLSInnerPlaintext and returns
+ * its length without the padding zeros, the inner content type being
+ * the last byte; it returns 0 if the record is invalid (no non-zero
+ * byte, or content longer than 2^14 bytes). Not constant-time: it
+ * leaks the padding length, as allowed by RFC 8446, section 5.4.
+ */
+static inline void
+br_tls13_rec_header(unsigned char *hdr, unsigned version, size_t len)
+{
+	hdr[0] = 23;
+	br_enc16be(hdr + 1, version);
+	br_enc16be(hdr + 3, (unsigned)len);
+}
+
+static inline void
+br_tls13_rec_nonce(unsigned char *nonce, const unsigned char *iv,
+	uint64_t seq)
+{
+	int u;
+
+	memcpy(nonce, iv, 12);
+	for (u = 0; u < 8; u ++) {
+		nonce[11 - u] ^= (unsigned char)seq;
+		seq >>= 8;
+	}
+}
+
+static inline size_t
+br_tls13_rec_unpad(const unsigned char *buf, size_t len)
+{
+	while (len > 0 && buf[len - 1] == 0) {
+		len --;
+	}
+	if (len == 0 || len > 16385) {
+		return 0;
+	}
+	return len;
+}
 
 /* ==================================================================== */
 

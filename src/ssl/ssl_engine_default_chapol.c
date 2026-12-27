@@ -35,9 +35,11 @@ br_ssl_engine_set_default_chapol(br_ssl_engine_context *cc)
 	br_chacha20_run bc;
 #endif
 
+#if BR_ENABLE_TLS12
 	br_ssl_engine_set_chapol(cc,
 		&br_sslrec_in_chapol_vtable,
 		&br_sslrec_out_chapol_vtable);
+#endif
 #if BR_SSE2
 	bc = br_chacha20_sse2_get();
 	if (bc) {

@@ -31,6 +31,7 @@
 #include "bearssl_block.h"
 #include "bearssl_hash.h"
 #include "bearssl_hmac.h"
+#include "bearssl_kem.h"
 #include "bearssl_prf.h"
 #include "bearssl_rand.h"
 #include "bearssl_x509.h"
@@ -71,6 +72,21 @@ extern "C" {
     (single buffer split into two separate input/output buffers). */
 #define BR_SSL_BUFSIZE_BIDI     (BR_SSL_BUFSIZE_INPUT + BR_SSL_BUFSIZE_OUTPUT)
 
+/**
+ * \brief Minimum output buffer size for the X25519MLKEM768 key exchange.
+ *
+ * ML-KEM works in the idle output buffer: its work buffer, with the
+ * encapsulation key at the end of the output buffer (key generation),
+ * or after the ciphertext (decapsulation).
+ */
+#define BR_SSL_TLS13_MLKEM768_OBUF_SIZE   (BR_MLKEM768_EK_SIZE \
+	+ BR_MLKEM768_TMP_WORK_BUFFER_SIZE)
+
+/**
+ * \brief TLS group identifier (NamedGroup) of X25519MLKEM768.
+ */
+#define BR_TLS_GROUP_X25519MLKEM768   0x11EC
+
 /*
  * Constants for known SSL/TLS protocol versions (SSL 3.0, TLS 1.0, TLS 1.1
  * and TLS 1.2). Note that though there is a constant for SSL 3.0, that
@@ -85,6 +101,9 @@ extern "C" {
 #define BR_TLS11   0x0302
 /** \brief Protocol version: TLS 1.2. */
 #define BR_TLS12   0x0303
+
+/** \brief Protocol version: TLS 1.3 */
+#define BR_TLS13   0x0304
 
 /*
  * Error constants. They are used to report the reason why a context has
@@ -206,6 +225,12 @@ extern "C" {
 /** \brief SSL status: client did not send a certificate upon request,
     or the client certificate could not be validated. */
 #define BR_ERR_NO_CLIENT_AUTH         29
+
+/** \brief SSL status: the client offered TLS 1.3, the server selected
+    an older version but signalled in its random that it supports
+    TLS 1.3 (RFC 8446 downgrade protection): the offer was tampered
+    with. */
+#define BR_ERR_DOWNGRADE              30
 
 /** \brief SSL status: I/O error or premature close on underlying
     transport stream. This error code is set only by the simplified
@@ -361,8 +386,8 @@ extern const br_sslrec_out_class br_sslrec_out_clear_vtable;
  * This class type extends the decryption engine class with an
  * initialisation method that receives the parameters needed
  * for CBC processing: block cipher implementation, block cipher key,
- * HMAC parameters (hash function, key, MAC length), and IV. If the
- * IV is `NULL`, then a per-record IV will be used (TLS 1.1+).
+ * HMAC parameters (hash function, key, MAC length). Each record has an
+ * explicit IV.
  */
 typedef struct br_sslrec_in_cbc_class_ br_sslrec_in_cbc_class;
 struct br_sslrec_in_cbc_class_ {
@@ -377,21 +402,20 @@ struct br_sslrec_in_cbc_class_ {
 	 * This method sets the vtable field in the context.
 	 *
 	 * \param ctx           context to initialise.
-	 * \param bc_impl       block cipher implementation (CBC decryption).
+	 * \param bc_impl       AES implementation (CBC decryption); the context
+	 *                      has no room for the keys of other ciphers.
 	 * \param bc_key        block cipher key.
 	 * \param bc_key_len    block cipher key length (in bytes).
 	 * \param dig_impl      hash function for HMAC.
 	 * \param mac_key       HMAC key.
 	 * \param mac_key_len   HMAC key length (in bytes).
 	 * \param mac_out_len   HMAC output length (in bytes).
-	 * \param iv            initial IV (or `NULL`).
 	 */
 	void (*init)(const br_sslrec_in_cbc_class **ctx,
 		const br_block_cbcdec_class *bc_impl,
 		const void *bc_key, size_t bc_key_len,
 		const br_hash_class *dig_impl,
-		const void *mac_key, size_t mac_key_len, size_t mac_out_len,
-		const void *iv);
+		const void *mac_key, size_t mac_key_len, size_t mac_out_len);
 };
 
 /**
@@ -400,8 +424,8 @@ struct br_sslrec_in_cbc_class_ {
  * This class type extends the encryption engine class with an
  * initialisation method that receives the parameters needed
  * for CBC processing: block cipher implementation, block cipher key,
- * HMAC parameters (hash function, key, MAC length), and IV. If the
- * IV is `NULL`, then a per-record IV will be used (TLS 1.1+).
+ * HMAC parameters (hash function, key, MAC length). Each record has an
+ * explicit IV.
  */
 typedef struct br_sslrec_out_cbc_class_ br_sslrec_out_cbc_class;
 struct br_sslrec_out_cbc_class_ {
@@ -416,21 +440,20 @@ struct br_sslrec_out_cbc_class_ {
 	 * This method sets the vtable field in the context.
 	 *
 	 * \param ctx           context to initialise.
-	 * \param bc_impl       block cipher implementation (CBC encryption).
+	 * \param bc_impl       AES implementation (CBC encryption); the context
+	 *                      has no room for the keys of other ciphers.
 	 * \param bc_key        block cipher key.
 	 * \param bc_key_len    block cipher key length (in bytes).
 	 * \param dig_impl      hash function for HMAC.
 	 * \param mac_key       HMAC key.
 	 * \param mac_key_len   HMAC key length (in bytes).
 	 * \param mac_out_len   HMAC output length (in bytes).
-	 * \param iv            initial IV (or `NULL`).
 	 */
 	void (*init)(const br_sslrec_out_cbc_class **ctx,
 		const br_block_cbcenc_class *bc_impl,
 		const void *bc_key, size_t bc_key_len,
 		const br_hash_class *dig_impl,
-		const void *mac_key, size_t mac_key_len, size_t mac_out_len,
-		const void *iv);
+		const void *mac_key, size_t mac_key_len, size_t mac_out_len);
 };
 
 /**
@@ -448,12 +471,10 @@ typedef struct {
 	union {
 		const br_block_cbcdec_class *vtable;
 		br_aes_gen_cbcdec_keys aes;
-		br_des_gen_cbcdec_keys des;
 	} bc;
 	br_hmac_key_context mac;
 	size_t mac_len;
 	unsigned char iv[16];
-	int explicit_IV;
 #endif
 } br_sslrec_in_cbc_context;
 
@@ -477,12 +498,10 @@ typedef struct {
 	union {
 		const br_block_cbcenc_class *vtable;
 		br_aes_gen_cbcenc_keys aes;
-		br_des_gen_cbcenc_keys des;
 	} bc;
 	br_hmac_key_context mac;
 	size_t mac_len;
 	unsigned char iv[16];
-	int explicit_IV;
 #endif
 } br_sslrec_out_cbc_context;
 
@@ -804,6 +823,79 @@ extern const br_sslrec_out_ccm_class br_sslrec_out_ccm_vtable;
 
 /* ===================================================================== */
 
+/*
+ * TLS 1.3 record protection (RFC 8446, section 5.2).
+ *
+ * The TLS 1.3 record engines reuse the class types of the matching
+ * TLS 1.2 engines, with these differences:
+ *
+ *  - the `iv` parameter of `init()` is the full 12-byte static IV
+ *    (`client/server_write_iv`); the per-record nonce is that IV XORed
+ *    with the 64-bit sequence number;
+ *
+ *  - the additional data is the 5-byte outer record header
+ *    (opaque_type = 23, legacy_record_version, length);
+ *
+ *  - on encryption, `record_type` is the real content type: it is
+ *    appended to the plaintext (no padding is added) and the outer
+ *    record type is application_data (23). `max_plaintext()` reserves
+ *    the byte for it;
+ *
+ *  - on decryption, the outer record type must be 23. The returned
+ *    plaintext has the padding zeros removed and **keeps the inner
+ *    content type as its last byte**: the caller pops it. A record with
+ *    no non-zero byte, or whose content exceeds 2^14 bytes, is rejected.
+ */
+
+/**
+ * \brief Context structure for processing TLS 1.3 records with GCM.
+ *
+ * The first field points to the vtable. The other fields are opaque
+ * and shall not be accessed directly.
+ */
+typedef struct {
+	/** \brief Pointer to vtable. */
+	union {
+		const void *gen;
+		const br_sslrec_in_gcm_class *in;
+		const br_sslrec_out_gcm_class *out;
+	} vtable;
+#ifndef BR_DOXYGEN_IGNORE
+	uint64_t seq;
+	union {
+		const br_block_ctr_class *vtable;
+		br_aes_gen_ctr_keys aes;
+	} bc;
+	br_ghash gh;
+	unsigned char iv[12];
+	unsigned char h[16];
+#endif
+} br_sslrec_gcm13_context;
+
+/**
+ * \brief Static, constant vtable for TLS 1.3 record decryption with GCM.
+ */
+extern const br_sslrec_in_gcm_class br_sslrec_in_gcm13_vtable;
+
+/**
+ * \brief Static, constant vtable for TLS 1.3 record encryption with GCM.
+ */
+extern const br_sslrec_out_gcm_class br_sslrec_out_gcm13_vtable;
+
+/**
+ * \brief Static, constant vtable for TLS 1.3 record decryption with
+ * ChaCha20+Poly1305 (context: `br_sslrec_chapol_context`).
+ */
+extern const br_sslrec_in_chapol_class br_sslrec_in_chapol13_vtable;
+
+/**
+ * \brief Static, constant vtable for TLS 1.3 record encryption with
+ * ChaCha20+Poly1305 (context: `br_sslrec_chapol_context`).
+ */
+extern const br_sslrec_out_chapol_class br_sslrec_out_chapol13_vtable;
+
+/* ===================================================================== */
+
 /**
  * \brief Type for session parameters, to be saved for session resumption.
  */
@@ -875,6 +967,22 @@ typedef struct {
 	unsigned char incrypt;
 
 	/*
+	 * TLS 1.3 record mode: 'tls13' is set by the handshake code when
+	 * TLS 1.3 is negotiated. Then decrypted records carry their real
+	 * type as last byte, and an unencrypted change_cipher_spec record
+	 * is dropped until the handshake completes ('tls13_skip_ccs' is
+	 * set while such a record is being received).
+	 */
+	unsigned char tls13;
+	unsigned char tls13_skip_ccs;
+
+	/*
+	 * TLS 1.3: key exchange group (TLS NamedGroup value), set when
+	 * the ServerHello key share is accepted; 0 otherwise.
+	 */
+	uint16_t tls13_group;
+
+	/*
 	 * Shutdown flag: when set to non-zero, incoming record bytes
 	 * will not be accepted anymore. This is used after a close_notify
 	 * has been received: afterwards, the engine no longer claims that
@@ -918,6 +1026,7 @@ typedef struct {
 		br_sslrec_gcm_context gcm;
 		br_sslrec_chapol_context chapol;
 		br_sslrec_ccm_context ccm;
+		br_sslrec_gcm13_context gcm13;
 	} in;
 	union {
 		const br_sslrec_out_class *vtable;
@@ -926,6 +1035,7 @@ typedef struct {
 		br_sslrec_gcm_context gcm;
 		br_sslrec_chapol_context chapol;
 		br_sslrec_ccm_context ccm;
+		br_sslrec_gcm13_context gcm13;
 	} out;
 
 	/*
@@ -973,6 +1083,15 @@ typedef struct {
 	unsigned char client_random[32];
 	unsigned char server_random[32];
 	br_ssl_session_parameters session;
+
+	/*
+	 * TLS 1.3: current client and server traffic secrets (handshake,
+	 * then application; kept for KeyUpdate), and the private key of
+	 * the key share sent in the ClientHello.
+	 */
+	unsigned char tls13_c_secret[48];
+	unsigned char tls13_s_secret[48];
+	unsigned char tls13_kx_priv[66];
 
 	/*
 	 * ECDHE elements: curve and point from the peer. The server also
@@ -1092,15 +1211,12 @@ typedef struct {
 	 * functions. For the raw hash functions, implementations are
 	 * referenced from the multihasher (mhash field).
 	 */
-	br_tls_prf_impl prf10;
 	br_tls_prf_impl prf_sha256;
 	br_tls_prf_impl prf_sha384;
 	const br_block_cbcenc_class *iaes_cbcenc;
 	const br_block_cbcdec_class *iaes_cbcdec;
 	const br_block_ctr_class *iaes_ctr;
 	const br_block_ctrcbc_class *iaes_ctrcbc;
-	const br_block_cbcenc_class *ides_cbcenc;
-	const br_block_cbcdec_class *ides_cbcdec;
 	br_ghash ighash;
 	br_chacha20_run ichacha;
 	br_poly1305_run ipoly;
@@ -1112,9 +1228,15 @@ typedef struct {
 	const br_sslrec_out_chapol_class *ichapol_out;
 	const br_sslrec_in_ccm_class *iccm_in;
 	const br_sslrec_out_ccm_class *iccm_out;
+	const br_sslrec_in_gcm_class *igcm13_in;
+	const br_sslrec_out_gcm_class *igcm13_out;
+	const br_sslrec_in_chapol_class *ichapol13_in;
+	const br_sslrec_out_chapol_class *ichapol13_out;
 	const br_ec_impl *iec;
 	br_rsa_pkcs1_vrfy irsavrfy;
 	br_ecdsa_vrfy iecdsa;
+	br_rsa_pss_vrfy irsapssvrfy;
+	const br_mlkem768_impl *imlkem;
 #endif
 } br_ssl_engine_context;
 
@@ -1203,9 +1325,6 @@ br_ssl_engine_remove_flags(br_ssl_engine_context *cc, uint32_t flags)
  *   - If the client's certificate can be validated and its public key is
  *     supported, then a wrong signature value terminates the connection
  *     regardless of that flag.
- *
- *   - If using full-static ECDH, then a failure to validate the client's
- *     certificate prevents the handshake from succeeding.
  */
 #define BR_OPT_TOLERATE_NO_CLIENT_AUTH         ((uint32_t)1 << 2)
 
@@ -1238,9 +1357,10 @@ br_ssl_engine_remove_flags(br_ssl_engine_context *cc, uint32_t flags)
 /**
  * \brief Set the minimum and maximum supported protocol versions.
  *
- * The two provided versions MUST be supported by the implementation
- * (i.e. TLS 1.0, 1.1 and 1.2), and `version_max` MUST NOT be lower
- * than `version_min`.
+ * The implementation supports TLS 1.2 and TLS 1.3 (the latter only on
+ * the client side); `version_max` MUST NOT be lower than `version_min`.
+ * TLS 1.0 and 1.1 are not supported (RFC 8996): a lower version is
+ * taken as TLS 1.2.
  *
  * \param cc            SSL engine context.
  * \param version_min   minimum supported TLS version.
@@ -1250,8 +1370,10 @@ static inline void
 br_ssl_engine_set_versions(br_ssl_engine_context *cc,
 	unsigned version_min, unsigned version_max)
 {
-	cc->version_min = (uint16_t)version_min;
-	cc->version_max = (uint16_t)version_max;
+	cc->version_min = (uint16_t)(version_min < BR_TLS12
+		? BR_TLS12 : version_min);
+	cc->version_max = (uint16_t)(version_max < BR_TLS12
+		? BR_TLS12 : version_max);
 }
 
 /**
@@ -1353,9 +1475,14 @@ br_ssl_engine_get_selected_protocol(br_ssl_engine_context *ctx)
  * \brief Set a hash function implementation (by ID).
  *
  * Hash functions set with this call will be used for SSL/TLS specific
- * usages, not X.509 certificate validation. Only "standard" hash functions
- * may be set (MD5, SHA-1, SHA-224, SHA-256, SHA-384, SHA-512). If `impl`
- * is `NULL`, then the hash function support is removed, not added.
+ * usages, not X.509 certificate validation. Only SHA-1, SHA-224, SHA-256,
+ * SHA-384 and SHA-512 may be set; other identifiers are ignored. If
+ * `impl` is `NULL`, then the hash function support is removed, not
+ * added.
+ *
+ * Signatures use only SHA-256, SHA-384 and SHA-512. SHA-1 is needed for
+ * the cipher suites with HMAC/SHA-1 (names ending in `_CBC_SHA`);
+ * SHA-224 has no use.
  *
  * \param ctx    SSL engine context.
  * \param id     hash function identifier.
@@ -1382,21 +1509,6 @@ static inline const br_hash_class *
 br_ssl_engine_get_hash(br_ssl_engine_context *ctx, int id)
 {
 	return br_multihash_getimpl(&ctx->mhash, id);
-}
-
-/**
- * \brief Set the PRF implementation (for TLS 1.0 and 1.1).
- *
- * This function sets (or removes, if `impl` is `NULL`) the implementation
- * for the PRF used in TLS 1.0 and 1.1.
- *
- * \param cc     SSL engine context.
- * \param impl   PRF implementation (or `NULL`).
- */
-static inline void
-br_ssl_engine_set_prf10(br_ssl_engine_context *cc, br_tls_prf_impl impl)
-{
-	cc->prf10 = impl;
 }
 
 /**
@@ -1481,34 +1593,6 @@ br_ssl_engine_set_aes_ctr(br_ssl_engine_context *cc,
  * \param cc   SSL engine context.
  */
 void br_ssl_engine_set_default_aes_gcm(br_ssl_engine_context *cc);
-
-/**
- * \brief Set the DES/CBC implementations.
- *
- * \param cc         SSL engine context.
- * \param impl_enc   DES/CBC encryption implementation (or `NULL`).
- * \param impl_dec   DES/CBC decryption implementation (or `NULL`).
- */
-static inline void
-br_ssl_engine_set_des_cbc(br_ssl_engine_context *cc,
-	const br_block_cbcenc_class *impl_enc,
-	const br_block_cbcdec_class *impl_dec)
-{
-	cc->ides_cbcenc = impl_enc;
-	cc->ides_cbcdec = impl_dec;
-}
-
-/**
- * \brief Set the "default" DES/CBC implementations.
- *
- * This function configures in the engine the DES implementations that
- * should provide best runtime performance on the local system, while
- * still being safe (in particular, constant-time). It also sets the
- * handlers for CBC records.
- *
- * \param cc   SSL engine context.
- */
-void br_ssl_engine_set_default_des_cbc(br_ssl_engine_context *cc);
 
 /**
  * \brief Set the GHASH implementation (used in GCM mode).
@@ -1651,6 +1735,57 @@ br_ssl_engine_set_chapol(br_ssl_engine_context *cc,
 }
 
 /**
+ * \brief Set the RSA-PSS signature verification implementation.
+ *
+ * When set, the client advertises the `rsa_pss_rsae_*` signature
+ * schemes and accepts them for server signatures: CertificateVerify in
+ * TLS 1.3 (where they are mandatory for RSA keys), ServerKeyExchange in
+ * TLS 1.2.
+ *
+ * \param cc     SSL engine context.
+ * \param impl   RSA-PSS verification implementation (or `0`).
+ */
+static inline void
+br_ssl_engine_set_rsapssvrfy(br_ssl_engine_context *cc, br_rsa_pss_vrfy impl)
+{
+	cc->irsapssvrfy = impl;
+}
+
+/**
+ * \brief Set the TLS 1.3 record encryption and decryption engines for
+ * GCM.
+ *
+ * \param cc         SSL engine context.
+ * \param impl_in    record GCM decryption implementation (or `NULL`).
+ * \param impl_out   record GCM encryption implementation (or `NULL`).
+ */
+static inline void
+br_ssl_engine_set_gcm13(br_ssl_engine_context *cc,
+	const br_sslrec_in_gcm_class *impl_in,
+	const br_sslrec_out_gcm_class *impl_out)
+{
+	cc->igcm13_in = impl_in;
+	cc->igcm13_out = impl_out;
+}
+
+/**
+ * \brief Set the TLS 1.3 record encryption and decryption engines for
+ * ChaCha20+Poly1305.
+ *
+ * \param cc         SSL engine context.
+ * \param impl_in    record ChaCha20 decryption implementation (or `NULL`).
+ * \param impl_out   record ChaCha20 encryption implementation (or `NULL`).
+ */
+static inline void
+br_ssl_engine_set_chapol13(br_ssl_engine_context *cc,
+	const br_sslrec_in_chapol_class *impl_in,
+	const br_sslrec_out_chapol_class *impl_out)
+{
+	cc->ichapol13_in = impl_in;
+	cc->ichapol13_out = impl_out;
+}
+
+/**
  * \brief Set the EC implementation.
  *
  * The elliptic curve implementation will be used for ECDH and ECDHE
@@ -1686,6 +1821,21 @@ static inline const br_ec_impl *
 br_ssl_engine_get_ec(br_ssl_engine_context *cc)
 {
 	return cc->iec;
+}
+
+/**
+ * \brief Get the ML-KEM-768 implementation configured in the provided
+ * engine.
+ *
+ * A client sets it with `br_ssl_client_set_mlkem768()`.
+ *
+ * \param cc   SSL engine context.
+ * \return  the ML-KEM-768 implementation (or `NULL`).
+ */
+static inline const br_mlkem768_impl *
+br_ssl_engine_get_mlkem768(br_ssl_engine_context *cc)
+{
+	return cc->imlkem;
 }
 
 /**
@@ -1734,8 +1884,8 @@ br_ssl_engine_get_rsavrfy(br_ssl_engine_context *cc)
  * On the client, this is used to verify the server's signature on its
  * ServerKeyExchange message (for ECDHE_ECDSA cipher suites). On the server,
  * this is used to verify the client's CertificateVerify message (if a
- * client certificate is requested, that certificate contains an EC key,
- * and full-static ECDH is not used).
+ * client certificate is requested and that certificate contains an EC
+ * key).
  *
  * The ECDSA implementation will use the EC core implementation configured
  * in the engine context.
@@ -1944,12 +2094,10 @@ br_ssl_engine_set_session_parameters(br_ssl_engine_context *cc,
 /**
  * \brief Get identifier for the curve used for key exchange.
  *
- * If the cipher suite uses ECDHE, then this function returns the
- * identifier for the curve used for transient parameters. This is
- * defined during the course of the handshake, when the ServerKeyExchange
- * is sent (on the server) or received (on the client). If the
- * cipher suite does not use ECDHE (e.g. static ECDH, or RSA key
- * exchange), then this value is indeterminate.
+ * This function returns the identifier for the curve used for transient
+ * parameters. This is defined during the course of the handshake, when
+ * the ServerKeyExchange is sent (on the server) or received (on the
+ * client).
  *
  * @param cc   SSL engine context.
  * @return  the ECDHE curve identifier.
@@ -1958,6 +2106,24 @@ static inline int
 br_ssl_engine_get_ecdhe_curve(br_ssl_engine_context *cc)
 {
 	return cc->ecdhe_curve;
+}
+
+/**
+ * \brief Get the key exchange group of a TLS 1.3 handshake.
+ *
+ * After a TLS 1.3 handshake, this returns the group of the key
+ * exchange as a TLS NamedGroup value: `BR_TLS_GROUP_X25519MLKEM768`
+ * for the hybrid key exchange, otherwise the curve identifier (BearSSL
+ * curve identifiers are the TLS values, e.g. `BR_EC_curve25519`).
+ * It returns 0 if the handshake is not TLS 1.3, or not done yet.
+ *
+ * @param cc   SSL engine context.
+ * @return  the TLS 1.3 key exchange group, or 0.
+ */
+static inline unsigned
+br_ssl_engine_get_tls13_group(const br_ssl_engine_context *cc)
+{
+	return cc->tls13_group;
 }
 
 /**
@@ -2241,7 +2407,8 @@ int br_ssl_engine_renegotiate(br_ssl_engine_context *cc);
  * secret of a connected SSL engine. If the provided context is not
  * currently in "application data" state (initial handshake is not
  * finished, another handshake is ongoing, or the connection failed or
- * was closed), then this function returns 0. Otherwise, a secret key of
+ * was closed), or if it uses TLS 1.3 (whose exporter is not implemented),
+ * then this function returns 0. Otherwise, a secret key of
  * length `len` bytes is computed and written in the buffer pointed to
  * by `dst`, and 1 is returned.
  *
@@ -2281,8 +2448,8 @@ typedef struct {
 	/**
 	 * \brief Authentication type.
 	 *
-	 * This is either `BR_AUTH_RSA` (RSA signature), `BR_AUTH_ECDSA`
-	 * (ECDSA signature), or `BR_AUTH_ECDH` (static ECDH key exchange).
+	 * This is either `BR_AUTH_RSA` (RSA signature) or `BR_AUTH_ECDSA`
+	 * (ECDSA signature).
 	 */
 	int auth_type;
 
@@ -2291,14 +2458,8 @@ typedef struct {
 	 *
 	 * This is the symbolic identifier for the hash function that
 	 * will be used to produce the hash of handshake messages, to
-	 * be signed into the CertificateVerify. For full static ECDH
-	 * (client and server certificates are both EC in the same
-	 * curve, and static ECDH is used), this value is set to -1.
-	 *
-	 * Take care that with TLS 1.0 and 1.1, that value MUST match
-	 * the protocol requirements: value must be 0 (MD5+SHA-1) for
-	 * a RSA signature, or 2 (SHA-1) for an ECDSA signature. Only
-	 * TLS 1.2 allows for other hash functions.
+	 * be signed into the CertificateVerify. It is SHA-256, SHA-384
+	 * or SHA-512 (4 to 6): the engine rejects other values.
 	 */
 	int hash_id;
 
@@ -2327,8 +2488,6 @@ typedef struct {
  * Note: the constants below for signatures match the TLS constants.
  */
 
-/** \brief Client authentication type: static ECDH. */
-#define BR_AUTH_ECDH    0
 /** \brief Client authentication type: RSA signature. */
 #define BR_AUTH_RSA     1
 /** \brief Client authentication type: ECDSA signature. */
@@ -2342,13 +2501,13 @@ typedef struct {
  * the list of trust anchor DN from the server, and supported types
  * of certificates and signatures, and returns the chain to use. It
  * is also invoked to perform the corresponding private key operation
- * (a signature, or an ECDH computation).
+ * (a signature).
  *
  * The SSL client engine will first push the trust anchor DN with
  * `start_name_list()`, `start_name()`, `append_name()`, `end_name()`
  * and `end_name_list()`. Then it will call `choose()`, to select the
  * actual chain (and signature/hash algorithms). Finally, it will call
- * either `do_sign()` or `do_keyx()`, depending on the algorithm choices.
+ * `do_sign()`.
  */
 typedef struct br_ssl_client_certificate_class_ br_ssl_client_certificate_class;
 struct br_ssl_client_certificate_class_ {
@@ -2432,23 +2591,11 @@ struct br_ssl_client_certificate_class_ {
 	 *   - If ECDSA signatures with hash function x are supported,
 	 *     then bit 8+x is set.
 	 *
-	 *   - If static ECDH is supported, with a RSA-signed certificate,
-	 *     then bit 16 is set.
-	 *
-	 *   - If static ECDH is supported, with an ECDSA-signed certificate,
-	 *     then bit 17 is set.
-	 *
-	 * Notes:
-	 *
-	 *   - When using TLS 1.0 or 1.1, the hash function for RSA
-	 *     signatures is always the special MD5+SHA-1 (id 0), and the
-	 *     hash function for ECDSA signatures is always SHA-1 (id 2).
-	 *
-	 *   - When using TLS 1.2, the list of hash functions is trimmed
-	 *     down to include only hash functions that the client context
-	 *     can support. The actual server list can be obtained with
-	 *     `br_ssl_client_get_server_hashes()`; that list may be used
-	 *     to select the certificate chain to send to the server.
+	 * Note: with TLS 1.2, the list of hash functions is trimmed
+	 * down to include only hash functions that the client context
+	 * can support. The actual server list can be obtained with
+	 * `br_ssl_client_get_server_hashes()`; that list may be used
+	 * to select the certificate chain to send to the server.
 	 *
 	 * \param pctx         certificate handler context.
 	 * \param cc           SSL client context.
@@ -2460,46 +2607,11 @@ struct br_ssl_client_certificate_class_ {
 		br_ssl_client_certificate *choices);
 
 	/**
-	 * \brief Perform key exchange (client part).
+	 * \brief Perform key exchange (client part): not used.
 	 *
-	 * This callback is invoked in case of a full static ECDH key
-	 * exchange:
-	 *
-	 *   - the cipher suite uses `ECDH_RSA` or `ECDH_ECDSA`;
-	 *
-	 *   - the server requests a client certificate;
-	 *
-	 *   - the client has, and sends, a client certificate that
-	 *     uses an EC key in the same curve as the server's key,
-	 *     and chooses static ECDH (the `hash_id` field in the choice
-	 *     structure was set to -1).
-	 *
-	 * In that situation, this callback is invoked to compute the
-	 * client-side ECDH: the provided `data` (of length `*len` bytes)
-	 * is the server's public key point (as decoded from its
-	 * certificate), and the client shall multiply that point with
-	 * its own private key, and write back the X coordinate of the
-	 * resulting point in the same buffer, starting at offset 0.
-	 * The `*len` value shall be modified to designate the actual
-	 * length of the X coordinate.
-	 *
-	 * The callback must uphold the following:
-	 *
-	 *   - If the input array does not have the proper length for
-	 *     an encoded curve point, then an error (0) shall be reported.
-	 *
-	 *   - If the input array has the proper length, then processing
-	 *     MUST be constant-time, even if the data is not a valid
-	 *     encoded point.
-	 *
-	 *   - This callback MUST check that the input point is valid.
-	 *
-	 * Returned value is 1 on success, 0 on error.
-	 *
-	 * \param pctx   certificate handler context.
-	 * \param data   server public key point.
-	 * \param len    public key point length / X coordinate length.
-	 * \return  1 on success, 0 on error.
+	 * No supported cipher suite uses the client key for key
+	 * exchange: the engine never invokes this callback, which may
+	 * be `NULL`.
 	 */
 	uint32_t (*do_keyx)(const br_ssl_client_certificate_class **pctx,
 		unsigned char *data, size_t *len);
@@ -2507,8 +2619,8 @@ struct br_ssl_client_certificate_class_ {
 	/**
 	 * \brief Perform a signature (client authentication).
 	 *
-	 * This callback is invoked when a client certificate was sent,
-	 * and static ECDH is not used. It shall compute a signature,
+	 * This callback is invoked when a client certificate was sent.
+	 * It shall compute a signature,
 	 * using the client's private key, over the provided hash value
 	 * (which is the hash of all previous handshake messages).
 	 *
@@ -2522,10 +2634,16 @@ struct br_ssl_client_certificate_class_ {
 	 * exceed `len` bytes, and abstain from writing the signature if
 	 * it does not fit.
 	 *
-	 * For RSA signatures, the `hash_id` may be 0, in which case
-	 * this is the special header-less signature specified in TLS 1.0
-	 * and 1.1, with a 36-byte hash value. Otherwise, normal PKCS#1
-	 * v1.5 signatures shall be computed.
+	 * For RSA signatures with TLS 1.2, normal PKCS#1 v1.5 signatures
+	 * shall be computed.
+	 *
+	 * With TLS 1.3, RSA signatures are RSA-PSS: `hash_id` then has
+	 * the `BR_SSL_HASH_PSS` flag set, and the signature shall be
+	 * RSA-PSS with MGF1 on the same hash function and a salt as long
+	 * as the hash value. An implementation that cannot do it returns
+	 * 0. With TLS 1.3, `choose()` must also pick, for ECDSA, the hash
+	 * function that matches the key curve (SHA-256 for P-256, SHA-384
+	 * for P-384, SHA-512 for P-521).
 	 *
 	 * For ECDSA signatures, the signature value shall use the ASN.1
 	 * based encoding.
@@ -2561,16 +2679,21 @@ typedef struct {
 	const br_rsa_private_key *sk;
 	br_rsa_pkcs1_sign irsasign;
 #endif
+	br_rsa_pss_sign irsapsssign;
+	br_ssl_engine_context *eng;
 } br_ssl_client_certificate_rsa_context;
+
+/**
+ * \brief Flag on the `hash_id` passed to `do_sign()`: RSA-PSS signature
+ * (TLS 1.3).
+ */
+#define BR_SSL_HASH_PSS   0x10
 
 /**
  * \brief A single-chain EC client certificate handler.
  *
- * This handler uses a single certificate chain, with a RSA
+ * This handler uses a single certificate chain, with an ECDSA
  * signature. The list of trust anchor DN is ignored.
- *
- * This handler may support both static ECDH, and ECDSA signatures
- * (either usage may be selectively disabled).
  *
  * Apart from the first field (vtable pointer), its contents are
  * opaque and shall not be accessed directly.
@@ -2614,15 +2737,36 @@ struct br_ssl_client_context_ {
 	uint16_t min_clienthello_len;
 
 	/*
+	 * TLS 1.3 HelloRetryRequest state: 0 = none, 1 = the ServerHello
+	 * being read is a HelloRetryRequest, 2 = the second ClientHello
+	 * was sent. The cookie (if any) is kept in the pad, at offset 256.
+	 */
+	unsigned char tls13_hrr;
+	uint16_t tls13_cookie_len;
+
+	/*
+	 * Non-zero if the current handshake offers TLS 1.3: the maximum
+	 * version is TLS 1.3 and the handshake is not a renegotiation
+	 * (a renegotiated connection stays TLS 1.2).
+	 */
+	unsigned char tls13_offer;
+
+	/*
+	 * TLS 1.3 hybrid key exchange X25519MLKEM768: bit 0 = advertised
+	 * in supported_groups, bit 1 = key share sent (the decapsulation
+	 * key is in tls13_mlkem_dk), bit 2 = selected by the server (the
+	 * ciphertext is at the start of the output buffer). The buffer
+	 * for the decapsulation key (BR_MLKEM768_DK_SIZE bytes) belongs to
+	 * the caller.
+	 */
+	unsigned char tls13_kem;
+	unsigned char *tls13_mlkem_dk;
+
+	/*
 	 * Bit field for algoithms (hash + signature) supported by the
 	 * server when requesting a client certificate.
 	 */
 	uint32_t hashes;
-
-	/*
-	 * Server's public key curve.
-	 */
-	int server_curve;
 
 	/*
 	 * Context for certificate handler.
@@ -2635,8 +2779,7 @@ struct br_ssl_client_context_ {
 	unsigned char auth_type;
 
 	/*
-	 * Hash function to use for the client signature. This is 0xFF
-	 * if static ECDH is used.
+	 * Hash function to use for the client signature.
 	 */
 	unsigned char hash_id;
 
@@ -2649,13 +2792,58 @@ struct br_ssl_client_context_ {
 		br_ssl_client_certificate_rsa_context single_rsa;
 		br_ssl_client_certificate_ec_context single_ec;
 	} client_auth;
-
-	/*
-	 * Implementations.
-	 */
-	br_rsa_public irsapub;
 #endif
 };
+
+/**
+ * \brief Enable the X25519MLKEM768 hybrid key exchange (TLS 1.3).
+ *
+ * With an ML-KEM-768 implementation and a buffer for the decapsulation
+ * key, a TLS 1.3 client offers the hybrid key exchange X25519MLKEM768
+ * (RFC 10024) in its first ClientHello, next to a plain X25519 key
+ * share with the same X25519 key. It also needs:
+ *
+ *  - X25519 in the EC implementation;
+ *
+ *  - separate input and output buffers, with an output buffer of at
+ *    least `BR_SSL_TLS13_MLKEM768_OBUF_SIZE` bytes (the default
+ *    `BR_SSL_BUFSIZE_OUTPUT` is enough). ML-KEM works in the output
+ *    buffer while it is idle: when the ClientHello is written, and when
+ *    the ServerHello is read. With a shared (mono) buffer, a smaller
+ *    output buffer, or data still to be sent when the ClientHello is
+ *    written, the client offers X25519 only. The ClientHello must be
+ *    sent before the ServerHello is processed.
+ *
+ * The buffer `dk_buffer` receives the ML-KEM decapsulation key, a
+ * secret, from the ClientHello to the ServerHello; it is cleared then,
+ * whatever the server selects, and the engine does not use it outside
+ * of that span. A handshake that fails before the ServerHello leaves
+ * the key in the buffer, until the caller clears it or the next
+ * handshake starts. A renegotiation (TLS 1.2 only) does not use the
+ * buffer. The buffer needs no alignment, must not overlap the I/O
+ * buffers, and must stay valid while the context is in use.
+ *
+ * A `NULL` implementation or buffer, or a buffer shorter than
+ * `BR_MLKEM768_DK_SIZE` bytes, disables the hybrid key exchange.
+ *
+ * \param cc          client context.
+ * \param imlkem      ML-KEM-768 implementation (or `NULL`).
+ * \param dk_buffer   buffer for the decapsulation key (or `NULL`).
+ * \param dk_len      buffer length (in bytes).
+ */
+static inline void
+br_ssl_client_set_mlkem768(br_ssl_client_context *cc,
+	const br_mlkem768_impl *imlkem, void *dk_buffer, size_t dk_len)
+{
+	if (imlkem == NULL || dk_buffer == NULL
+		|| dk_len < BR_MLKEM768_DK_SIZE)
+	{
+		imlkem = NULL;
+		dk_buffer = NULL;
+	}
+	cc->eng.imlkem = imlkem;
+	cc->tls13_mlkem_dk = (unsigned char *)dk_buffer;
+}
 
 /**
  * \brief Get the hash functions and signature algorithms supported by
@@ -2664,8 +2852,8 @@ struct br_ssl_client_context_ {
  * This value is a bit field:
  *
  *   - If RSA (PKCS#1 v1.5) is supported with hash function of ID `x`,
- *     then bit `x` is set (hash function ID is 0 for the special MD5+SHA-1,
- *     or 2 to 6 for the SHA family).
+ *     then bit `x` is set (hash function ID 4 to 6, for SHA-256,
+ *     SHA-384 and SHA-512; MD5, SHA-1 and SHA-224 are not reported).
  *
  *   - If ECDSA is supported with hash function of ID `x`, then bit `8+x`
  *     is set.
@@ -2693,27 +2881,12 @@ br_ssl_client_get_server_hashes(const br_ssl_client_context *cc)
 	return cc->hashes;
 }
 
-/**
- * \brief Get the server key curve.
- *
- * This function returns the ID for the curve used by the server's public
- * key. This is set when the server's certificate chain is processed;
- * this value is 0 if the server's key is not an EC key.
- *
- * \return  the server's public key curve ID, or 0.
- */
-static inline int
-br_ssl_client_get_server_curve(const br_ssl_client_context *cc)
-{
-	return cc->server_curve;
-}
-
 /*
  * Each br_ssl_client_init_xxx() function sets the list of supported
  * cipher suites and used implementations, as specified by the profile
  * name 'xxx'. Defined profile names are:
  *
- *    full    all supported versions and suites; constant-time implementations
+ *    full    TLS 1.2 and 1.3, all supported suites; constant-time implementations
  *    TODO: add other profiles
  */
 
@@ -2721,10 +2894,15 @@ br_ssl_client_get_server_curve(const br_ssl_client_context *cc)
  * \brief SSL client profile: full.
  *
  * This function initialises the provided SSL client context with
- * all supported algorithms and cipher suites. It also initialises
+ * all supported algorithms and cipher suites, for TLS 1.2 and TLS 1.3
+ * (TLS 1.0 and 1.1 are not offered, see RFC 8996). It also initialises
  * a companion X.509 validation engine with all supported algorithms,
  * and the provided trust anchors; the X.509 engine will be used by
  * the client context to validate the server's certificate.
+ *
+ * The X25519MLKEM768 hybrid key exchange is not enabled: it needs a
+ * buffer for the ML-KEM decapsulation key, given with
+ * `br_ssl_client_set_mlkem768()`.
  *
  * \param cc                  client context to initialise.
  * \param xc                  X.509 validation context to initialise.
@@ -2761,32 +2939,6 @@ br_ssl_client_set_client_certificate(br_ssl_client_context *cc,
 {
 	cc->client_auth_vtable = pctx;
 }
-
-/**
- * \brief Set the RSA public-key operations implementation.
- *
- * This will be used to encrypt the pre-master secret with the server's
- * RSA public key (RSA-encryption cipher suites only).
- *
- * \param cc        client context.
- * \param irsapub   RSA public-key encryption implementation.
- */
-static inline void
-br_ssl_client_set_rsapub(br_ssl_client_context *cc, br_rsa_public irsapub)
-{
-	cc->irsapub = irsapub;
-}
-
-/**
- * \brief Set the "default" RSA implementation for public-key operations.
- *
- * This sets the RSA implementation in the client context (for encrypting
- * the pre-master secret, in `TLS_RSA_*` cipher suites) to the fastest
- * available on the current platform.
- *
- * \param cc   client context.
- */
-void br_ssl_client_set_default_rsapub(br_ssl_client_context *cc);
 
 /**
  * \brief Set the minimum ClientHello length (RFC 7685 padding).
@@ -2873,6 +3025,12 @@ br_ssl_client_forget_session(br_ssl_client_context *cc)
  * for the duration of the connection, since they might be invoked
  * again upon renegotiations.
  *
+ * With TLS 1.3, RSA signatures are RSA-PSS. If `irsasign` is the default
+ * implementation (`br_rsa_pkcs1_sign_get_default()`), then the default
+ * RSA-PSS implementation is set too. With another implementation, no
+ * certificate is sent with TLS 1.3, unless an RSA-PSS implementation is
+ * set with `br_ssl_client_set_single_rsa_pss()`.
+ *
  * \param cc          SSL client context.
  * \param chain       client certificate chain (SSL order: EE comes first).
  * \param chain_len   client chain length (number of certificates).
@@ -2882,6 +3040,22 @@ br_ssl_client_forget_session(br_ssl_client_context *cc)
 void br_ssl_client_set_single_rsa(br_ssl_client_context *cc,
 	const br_x509_certificate *chain, size_t chain_len,
 	const br_rsa_private_key *sk, br_rsa_pkcs1_sign irsasign);
+
+/**
+ * \brief Set the RSA-PSS signature implementation for the single RSA
+ * client certificate.
+ *
+ * This is used for client authentication with TLS 1.3, where RSA
+ * signatures are RSA-PSS. Call it after `br_ssl_client_set_single_rsa()`,
+ * which sets the default implementation or none. The salt comes from the
+ * engine random generator.
+ *
+ * \param cc            client context.
+ * \param irsapsssign   RSA-PSS signature implementation, or 0 for no
+ *                      client certificate with TLS 1.3.
+ */
+void br_ssl_client_set_single_rsa_pss(br_ssl_client_context *cc,
+	br_rsa_pss_sign irsapsssign);
 
 /*
  * \brief Set the client certificate chain and key (single EC case).
@@ -2897,26 +3071,18 @@ void br_ssl_client_set_single_rsa(br_ssl_client_context *cc,
  * for the duration of the connection, since they might be invoked
  * again upon renegotiations.
  *
- * The `allowed_usages` is a combination of usages, namely
- * `BR_KEYTYPE_KEYX` and/or `BR_KEYTYPE_SIGN`. The `BR_KEYTYPE_KEYX`
- * value allows full static ECDH, while the `BR_KEYTYPE_SIGN` value
- * allows ECDSA signatures. If ECDSA signatures are used, then an ECDSA
- * signature implementation must be provided; otherwise, the `iecdsa`
- * parameter may be 0.
- *
- * The `cert_issuer_key_type` value is either `BR_KEYTYPE_RSA` or
- * `BR_KEYTYPE_EC`; it is the type of the public key used the the CA
- * that issued (signed) the client certificate. That value is used with
- * full static ECDH: support of the certificate by the server depends
- * on how the certificate was signed. (Note: when using TLS 1.2, this
- * parameter is ignored; but its value matters for TLS 1.0 and 1.1.)
+ * The private key is used only for ECDSA signatures: `allowed_usages`
+ * must include `BR_KEYTYPE_SIGN` (otherwise no certificate is sent).
+ * `BR_KEYTYPE_KEYX` is accepted but has no effect, and
+ * `cert_issuer_key_type` is not used: there is no static ECDH key
+ * exchange.
  *
  * \param cc                     server context.
  * \param chain                  server certificate chain to send.
  * \param chain_len              chain length (number of certificates).
  * \param sk                     server private key (EC).
  * \param allowed_usages         allowed private key usages.
- * \param cert_issuer_key_type   issuing CA's key type.
+ * \param cert_issuer_key_type   issuing CA's key type (not used).
  * \param iec                    EC core implementation.
  * \param iecdsa                 ECDSA signature implementation ("asn1" format).
  */
@@ -2939,17 +3105,13 @@ void br_ssl_client_set_single_ec(br_ssl_client_context *cc,
  *
  *     | val | symbolic constant        | suite type  | details                                          |
  *     | :-- | :----------------------- | :---------- | :----------------------------------------------- |
- *     |  0  | `BR_SSLKEYX_RSA`         | RSA         | RSA key exchange, key is RSA (encryption)        |
  *     |  1  | `BR_SSLKEYX_ECDHE_RSA`   | ECDHE_RSA   | ECDHE key exchange, key is RSA (signature)       |
  *     |  2  | `BR_SSLKEYX_ECDHE_ECDSA` | ECDHE_ECDSA | ECDHE key exchange, key is EC (signature)        |
- *     |  3  | `BR_SSLKEYX_ECDH_RSA`    | ECDH_RSA    | Key is EC (key exchange), cert signed with RSA   |
- *     |  4  | `BR_SSLKEYX_ECDH_ECDSA`  | ECDH_ECDSA  | Key is EC (key exchange), cert signed with ECDSA |
  *
  *   - Bits 8 to 11: symmetric encryption algorithm
  *
  *     | val | symbolic constant      | symmetric encryption | key strength (bits) |
  *     | :-- | :--------------------- | :------------------- | :------------------ |
- *     |  0  | `BR_SSLENC_3DES_CBC`   | 3DES/CBC             | 168                 |
  *     |  1  | `BR_SSLENC_AES128_CBC` | AES-128/CBC          | 128                 |
  *     |  2  | `BR_SSLENC_AES256_CBC` | AES-256/CBC          | 256                 |
  *     |  3  | `BR_SSLENC_AES128_GCM` | AES-128/GCM          | 128                 |
@@ -2972,10 +3134,10 @@ void br_ssl_client_set_single_ec(br_ssl_client_context *cc,
  *     |  4  | `BR_SSLPRF_SHA256` | SHA-256       | Value matches `br_sha256_ID`         |
  *     |  5  | `BR_SSLPRF_SHA384` | SHA-384       | Value matches `br_sha384_ID`         |
  *
- * For instance, cipher suite `TLS_RSA_WITH_AES_128_GCM_SHA256` has
- * standard identifier 0x009C, and is translated to 0x0304, for, in
- * that order: RSA key exchange (0), AES-128/GCM (3), AEAD integrity (0),
- * SHA-256 in the TLS PRF (4).
+ * For instance, cipher suite `TLS_ECDHE_RSA_WITH_AES_128_GCM_SHA256` has
+ * standard identifier 0xC02F, and is translated to 0x1304, for, in
+ * that order: ECDHE key exchange with a RSA signature (1), AES-128/GCM
+ * (3), AEAD integrity (0), SHA-256 in the TLS PRF (4).
  */
 typedef uint16_t br_suite_translated[2];
 
@@ -2984,13 +3146,9 @@ typedef uint16_t br_suite_translated[2];
  * Constants are already documented in the br_suite_translated type.
  */
 
-#define BR_SSLKEYX_RSA           0
 #define BR_SSLKEYX_ECDHE_RSA     1
 #define BR_SSLKEYX_ECDHE_ECDSA   2
-#define BR_SSLKEYX_ECDH_RSA      3
-#define BR_SSLKEYX_ECDH_ECDSA    4
 
-#define BR_SSLENC_3DES_CBC       0
 #define BR_SSLENC_AES128_CBC     1
 #define BR_SSLENC_AES256_CBC     2
 #define BR_SSLENC_AES128_GCM     3
@@ -3025,15 +3183,13 @@ typedef struct {
 	/**
 	 * \brief Hash function or algorithm for signing the ServerKeyExchange.
 	 *
-	 * This parameter is ignored for `TLS_RSA_*` and `TLS_ECDH_*`
-	 * cipher suites; it is used only for `TLS_ECDHE_*` suites, in
-	 * which the server _signs_ the ephemeral EC Diffie-Hellman
+	 * The server _signs_ the ephemeral EC Diffie-Hellman
 	 * parameters sent to the client.
 	 *
 	 * This identifier must be one of the following values:
 	 *
 	 *   - `0xFF00 + id`, where `id` is a hash function identifier
-	 *     (0 for MD5+SHA-1, or 2 to 6 for one of the SHA functions);
+	 *     (2 to 6, for one of the SHA functions);
 	 *
 	 *   - a full 16-bit identifier, lower than `0xFF00`.
 	 *
@@ -3053,15 +3209,8 @@ typedef struct {
 	 * RSA PKCS#1 v1.5 signature (the `01`) with SHA-256 as hash
 	 * function (the `04`).
 	 *
-	 * Take care that with TLS 1.0 and 1.1, the hash function is
-	 * constrainted by the protocol: RSA signature must use
-	 * MD5+SHA-1 (so use `0xFF00`), while ECDSA must use SHA-1
-	 * (`0xFF02`). Since TLS 1.0 and 1.1 don't include a
-	 * SignatureAndHashAlgorithm field in their ServerKeyExchange
-	 * messages, any value below `0xFF00` will be usable to send the
-	 * raw ServerKeyExchange data to the `do_sign()` callback, but
-	 * that callback must still follow the protocol requirements
-	 * when generating the signature.
+	 * With both options, the SSL engine refuses MD5, SHA-1 and
+	 * SHA-224 (hash function identifiers 1 to 3).
 	 */
 	unsigned algo_id;
 
@@ -3090,8 +3239,7 @@ typedef struct {
  * its permanent private key.
  *
  * The SSL server engine will invoke first `choose()`, once the
- * ClientHello message has been received, then either `do_keyx()`
- * `do_sign()`, depending on the cipher suite.
+ * ClientHello message has been received, then `do_sign()`.
  */
 typedef struct br_ssl_server_policy_class_ br_ssl_server_policy_class;
 struct br_ssl_server_policy_class_ {
@@ -3136,55 +3284,11 @@ struct br_ssl_server_policy_class_ {
 		br_ssl_server_choices *choices);
 
 	/**
-	 * \brief Perform key exchange (server part).
+	 * \brief Perform key exchange (server part): not used.
 	 *
-	 * This callback is invoked to perform the server-side cryptographic
-	 * operation for a key exchange that is not ECDHE. This callback
-	 * uses the private key.
-	 *
-	 * **For RSA key exchange**, the provided `data` (of length `*len`
-	 * bytes) shall be decrypted with the server's private key, and
-	 * the 48-byte premaster secret copied back to the first 48 bytes
-	 * of `data`.
-	 *
-	 *   - The caller makes sure that `*len` is at least 59 bytes.
-	 *
-	 *   - This callback MUST check that the provided length matches
-	 *     that of the key modulus; it shall report an error otherwise.
-	 *
-	 *   - If the length matches that of the RSA key modulus, then
-	 *     processing MUST be constant-time, even if decryption fails,
-	 *     or the padding is incorrect, or the plaintext message length
-	 *     is not exactly 48 bytes.
-	 *
-	 *   - This callback needs not check the two first bytes of the
-	 *     obtained pre-master secret (the caller will do that).
-	 *
-	 *   - If an error is reported (0), then what the callback put
-	 *     in the first 48 bytes of `data` is unimportant (the caller
-	 *     will use random bytes instead).
-	 *
-	 * **For ECDH key exchange**, the provided `data` (of length `*len`
-	 * bytes) is the elliptic curve point from the client. The
-	 * callback shall multiply it with its private key, and store
-	 * the resulting X coordinate in `data`, starting at offset 0,
-	 * and set `*len` to the length of the X coordinate.
-	 *
-	 *   - If the input array does not have the proper length for
-	 *     an encoded curve point, then an error (0) shall be reported.
-	 *
-	 *   - If the input array has the proper length, then processing
-	 *     MUST be constant-time, even if the data is not a valid
-	 *     encoded point.
-	 *
-	 *   - This callback MUST check that the input point is valid.
-	 *
-	 * Returned value is 1 on success, 0 on error.
-	 *
-	 * \param pctx   policy context.
-	 * \param data   key exchange data from the client.
-	 * \param len    key exchange data length (in bytes).
-	 * \return  1 on success, 0 on error.
+	 * No supported cipher suite uses the server key for key
+	 * exchange: the engine never invokes this callback, which may
+	 * be `NULL`.
 	 */
 	uint32_t (*do_keyx)(const br_ssl_server_policy_class **pctx,
 		unsigned char *data, size_t *len);
@@ -3210,8 +3314,7 @@ struct br_ssl_server_policy_class_ {
 	 *   - `0xFF00 + id` for a hash function identifier `id`. In
 	 *     that case, the `data` buffer contains a hash value
 	 *     already computed over the data that is to be signed,
-	 *     of length `hv_len`. The `id` may be 0 to designate the
-	 *     special MD5+SHA-1 concatenation (old-style RSA signing).
+	 *     of length `hv_len`.
 	 *
 	 *   - Another value, lower than `0xFF00`. The `data` buffer
 	 *     then contains the raw, non-hashed data to be signed
@@ -3260,12 +3363,7 @@ typedef struct {
  * \brief A single-chain EC policy handler.
  *
  * This policy context uses a single certificate chain, and an EC
- * private key. The context can be restricted to only signatures or
- * only key exchange.
- *
- * Due to how TLS is defined, this context must be made aware whether
- * the server certificate was itself signed with RSA or ECDSA. The code
- * does not try to decode the certificate to obtain that information.
+ * private key (for signatures).
  *
  * Apart from the first field (vtable pointer), its contents are
  * opaque and shall not be accessed directly.
@@ -3498,18 +3596,13 @@ struct br_ssl_server_context_ {
  * Naming scheme for "minimal" profiles: min123
  *
  * -- character 1: key exchange
- *      r = RSA
  *      e = ECDHE_RSA
  *      f = ECDHE_ECDSA
- *      u = ECDH_RSA
- *      v = ECDH_ECDSA
  * -- character 2: version / PRF
- *      0 = TLS 1.0 / 1.1 with MD5+SHA-1
  *      2 = TLS 1.2 with SHA-256
  *      3 = TLS 1.2 with SHA-384
  * -- character 3: encryption
  *      a = AES/CBC
- *      d = 3DES/CBC
  *      g = AES/GCM
  *      c = ChaCha20+Poly1305
  */
@@ -3519,7 +3612,7 @@ struct br_ssl_server_context_ {
  *
  * This function initialises the provided SSL server context with
  * all supported algorithms and cipher suites that rely on a RSA
- * key pair.
+ * key pair. The protocol version is TLS 1.2.
  *
  * \param cc          server context to initialise.
  * \param chain       server certificate chain.
@@ -3535,17 +3628,15 @@ void br_ssl_server_init_full_rsa(br_ssl_server_context *cc,
  *
  * This function initialises the provided SSL server context with
  * all supported algorithms and cipher suites that rely on an EC
- * key pair.
+ * key pair. The protocol version is TLS 1.2.
  *
- * The key type of the CA that issued the server's certificate must
- * be provided, since it matters for ECDH cipher suites (ECDH_RSA
- * suites require a RSA-powered CA). The key type is either
- * `BR_KEYTYPE_RSA` or `BR_KEYTYPE_EC`.
+ * `cert_issuer_key_type` is not used: there is no static ECDH key
+ * exchange.
  *
  * \param cc                     server context to initialise.
  * \param chain                  server certificate chain.
  * \param chain_len              chain length (number of certificates).
- * \param cert_issuer_key_type   certificate issuer's key type.
+ * \param cert_issuer_key_type   certificate issuer's key type (not used).
  * \param sk                     EC private key.
  */
 void br_ssl_server_init_full_ec(br_ssl_server_context *cc,
@@ -3553,28 +3644,11 @@ void br_ssl_server_init_full_ec(br_ssl_server_context *cc,
 	unsigned cert_issuer_key_type, const br_ec_private_key *sk);
 
 /**
- * \brief SSL server profile: minr2g.
- *
- * This profile uses only TLS_RSA_WITH_AES_128_GCM_SHA256. Server key is
- * RSA, and RSA key exchange is used (not forward secure, but uses little
- * CPU in the client).
- *
- * \param cc          server context to initialise.
- * \param chain       server certificate chain.
- * \param chain_len   certificate chain length (number of certificate).
- * \param sk          RSA private key.
- */
-void br_ssl_server_init_minr2g(br_ssl_server_context *cc,
-	const br_x509_certificate *chain, size_t chain_len,
-	const br_rsa_private_key *sk);
-
-/**
  * \brief SSL server profile: mine2g.
  *
  * This profile uses only TLS_ECDHE_RSA_WITH_AES_128_GCM_SHA256. Server key
  * is RSA, and ECDHE key exchange is used. This suite provides forward
- * security, with a higher CPU expense on the client, and a somewhat
- * larger code footprint (compared to "minr2g").
+ * security.
  *
  * \param cc          server context to initialise.
  * \param chain       server certificate chain.
@@ -3590,9 +3664,7 @@ void br_ssl_server_init_mine2g(br_ssl_server_context *cc,
  *
  * This profile uses only TLS_ECDHE_ECDSA_WITH_AES_128_GCM_SHA256.
  * Server key is EC, and ECDHE key exchange is used. This suite provides
- * forward security, with a higher CPU expense on the client and server
- * (by a factor of about 3 to 4), and a somewhat larger code footprint
- * (compared to "minu2g" and "minv2g").
+ * forward security.
  *
  * \param cc          server context to initialise.
  * \param chain       server certificate chain.
@@ -3600,46 +3672,6 @@ void br_ssl_server_init_mine2g(br_ssl_server_context *cc,
  * \param sk          EC private key.
  */
 void br_ssl_server_init_minf2g(br_ssl_server_context *cc,
-	const br_x509_certificate *chain, size_t chain_len,
-	const br_ec_private_key *sk);
-
-/**
- * \brief SSL server profile: minu2g.
- *
- * This profile uses only TLS_ECDH_RSA_WITH_AES_128_GCM_SHA256.
- * Server key is EC, and ECDH key exchange is used; the issuing CA used
- * a RSA key.
- *
- * The "minu2g" and "minv2g" profiles do not provide forward secrecy,
- * but are the lightest on the server (for CPU usage), and are rather
- * inexpensive on the client as well.
- *
- * \param cc          server context to initialise.
- * \param chain       server certificate chain.
- * \param chain_len   certificate chain length (number of certificate).
- * \param sk          EC private key.
- */
-void br_ssl_server_init_minu2g(br_ssl_server_context *cc,
-	const br_x509_certificate *chain, size_t chain_len,
-	const br_ec_private_key *sk);
-
-/**
- * \brief SSL server profile: minv2g.
- *
- * This profile uses only TLS_ECDH_ECDSA_WITH_AES_128_GCM_SHA256.
- * Server key is EC, and ECDH key exchange is used; the issuing CA used
- * an EC key.
- *
- * The "minu2g" and "minv2g" profiles do not provide forward secrecy,
- * but are the lightest on the server (for CPU usage), and are rather
- * inexpensive on the client as well.
- *
- * \param cc          server context to initialise.
- * \param chain       server certificate chain.
- * \param chain_len   certificate chain length (number of certificate).
- * \param sk          EC private key.
- */
-void br_ssl_server_init_minv2g(br_ssl_server_context *cc,
 	const br_x509_certificate *chain, size_t chain_len,
 	const br_ec_private_key *sk);
 
@@ -3711,8 +3743,8 @@ br_ssl_server_get_client_suites(const br_ssl_server_context *cc, size_t *num)
  * This value is a bit field:
  *
  *   - If RSA (PKCS#1 v1.5) is supported with hash function of ID `x`,
- *     then bit `x` is set (hash function ID is 0 for the special MD5+SHA-1,
- *     or 2 to 6 for the SHA family).
+ *     then bit `x` is set (hash function ID 4 to 6, for SHA-256,
+ *     SHA-384 and SHA-512; MD5, SHA-1 and SHA-224 are not reported).
  *
  *   - If ECDSA is supported with hash function of ID `x`, then bit `8+x`
  *     is set.
@@ -3787,17 +3819,17 @@ br_ssl_server_set_policy(br_ssl_server_context *cc,
  *
  * This function uses a policy context included in the server context.
  * It configures use of a single server certificate chain with a RSA
- * private key. The `allowed_usages` is a combination of usages, namely
- * `BR_KEYTYPE_KEYX` and/or `BR_KEYTYPE_SIGN`; this enables or disables
- * the corresponding cipher suites (i.e. `TLS_RSA_*` use the RSA key for
- * key exchange, while `TLS_ECDHE_RSA_*` use the RSA key for signatures).
+ * private key. The `allowed_usages` must include `BR_KEYTYPE_SIGN`: the
+ * supported cipher suites (`TLS_ECDHE_RSA_*`) use the RSA key for
+ * signatures only. `BR_KEYTYPE_KEYX` has no effect, and `irsacore` is
+ * not used (it can be 0): there is no RSA key exchange.
  *
  * \param cc               server context.
  * \param chain            server certificate chain to send to the client.
  * \param chain_len        chain length (number of certificates).
  * \param sk               server private key (RSA).
  * \param allowed_usages   allowed private key usages.
- * \param irsacore         RSA core implementation.
+ * \param irsacore         RSA core implementation (not used).
  * \param irsasign         RSA signature implementation (PKCS#1 v1.5).
  */
 void br_ssl_server_set_single_rsa(br_ssl_server_context *cc,
@@ -3810,22 +3842,18 @@ void br_ssl_server_set_single_rsa(br_ssl_server_context *cc,
  *
  * This function uses a policy context included in the server context.
  * It configures use of a single server certificate chain with an EC
- * private key. The `allowed_usages` is a combination of usages, namely
- * `BR_KEYTYPE_KEYX` and/or `BR_KEYTYPE_SIGN`; this enables or disables
- * the corresponding cipher suites (i.e. `TLS_ECDH_*` use the EC key for
- * key exchange, while `TLS_ECDHE_ECDSA_*` use the EC key for signatures).
- *
- * In order to support `TLS_ECDH_*` cipher suites (non-ephemeral ECDH),
- * the algorithm type of the key used by the issuing CA to sign the
- * server's certificate must be provided, as `cert_issuer_key_type`
- * parameter (this value is either `BR_KEYTYPE_RSA` or `BR_KEYTYPE_EC`).
+ * private key. The `allowed_usages` must include `BR_KEYTYPE_SIGN`: the
+ * supported cipher suites (`TLS_ECDHE_ECDSA_*`) use the EC key for
+ * signatures only. `BR_KEYTYPE_KEYX` has no effect, and
+ * `cert_issuer_key_type` is not used: there is no static ECDH key
+ * exchange.
  *
  * \param cc                     server context.
  * \param chain                  server certificate chain to send.
  * \param chain_len              chain length (number of certificates).
  * \param sk                     server private key (EC).
  * \param allowed_usages         allowed private key usages.
- * \param cert_issuer_key_type   issuing CA's key type.
+ * \param cert_issuer_key_type   issuing CA's key type (not used).
  * \param iec                    EC core implementation.
  * \param iecdsa                 ECDSA signature implementation ("asn1" format).
  */
@@ -4054,6 +4082,48 @@ int br_sslio_read(br_sslio_context *cc, void *dst, size_t len);
 int br_sslio_read_all(br_sslio_context *cc, void *dst, size_t len);
 
 /**
+ * \brief Get the number of application data bytes that can be read
+ * immediately.
+ *
+ * This call does not wait for application data. It sends the pending
+ * record data, if any; then, if no application data is available, it
+ * calls `low_read()` once. With a `low_read()` that returns 0 when the
+ * transport has no data, the call returns at once (0 is allowed here:
+ * `low_read()` is not invoked again). With a `low_read()` that blocks,
+ * this call blocks too.
+ *
+ * A record may need several calls to be received: 0 means that there is
+ * no data yet, not that the peer sent nothing. When the returned value is
+ * not zero, `br_sslio_read()` returns without waiting. With a shared
+ * input/output buffer, data written but not flushed prevents reception:
+ * call `br_sslio_flush()` first.
+ *
+ * On error or SSL closure, this function returns -1.
+ *
+ * \param cc    SSL wrapper context.
+ * \return  number of bytes available (possibly 0), or -1 on error.
+ */
+int br_sslio_read_available(br_sslio_context *cc);
+
+/**
+ * \brief Read application data without consuming it.
+ *
+ * The bytes copied into `dst` are returned again by the next call to
+ * `br_sslio_peek()` or `br_sslio_read()`. This call does not wait for
+ * application data: it follows the same rules as
+ * `br_sslio_read_available()`, and returns 0 if there is no data yet (or
+ * if `len` is zero).
+ *
+ * On error or SSL closure, this function returns -1.
+ *
+ * \param cc    SSL wrapper context.
+ * \param dst   destination buffer for application data.
+ * \param len   maximum number of bytes to obtain.
+ * \return  number of bytes obtained (possibly 0), or -1 on error.
+ */
+int br_sslio_peek(br_sslio_context *cc, void *dst, size_t len);
+
+/**
  * \brief Write some application data unto a SSL connection.
  *
  * If `len` is zero, then this function returns 0 immediately. In
@@ -4261,6 +4331,11 @@ int br_sslio_close(br_sslio_context *cc);
 
 /* From RFC 7507 */
 #define BR_TLS_FALLBACK_SCSV                         0x5600
+
+/* From RFC 8446 (TLS 1.3) */
+#define BR_TLS_AES_128_GCM_SHA256                    0x1301
+#define BR_TLS_AES_256_GCM_SHA384                    0x1302
+#define BR_TLS_CHACHA20_POLY1305_SHA256              0x1303
 
 /*
  * Symbolic constants for alerts.

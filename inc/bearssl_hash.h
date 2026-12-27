@@ -164,13 +164,6 @@ extern "C" {
  * | SHA-256   | sha256  |     32        |     32       |
  * | SHA-384   | sha384  |     48        |     64       |
  * | SHA-512   | sha512  |     64        |     64       |
- * | MD5+SHA-1 | md5sha1 |     36        |     36       |
- *
- * (MD5+SHA-1 is the concatenation of MD5 and SHA-1 computed over the
- * same input; in the implementation, the internal data buffer is
- * shared, thus making it more memory-efficient than separate MD5 and
- * SHA-1. It can be useful in implementing SSL 3.0, TLS 1.0 and TLS
- * 1.1.)
  *
  *
  * ## Multi-Hasher
@@ -183,8 +176,8 @@ extern "C" {
  * hash of an object will be used, but the exact hash function is not
  * known yet (typically, streamed processing on X.509 certificates).
  *
- * Only the standard hash functions (MD5, SHA-1, SHA-224, SHA-256, SHA-384
- * and SHA-512) are supported by the multi-hasher.
+ * Only the SHA-1 and SHA-2 hash functions (SHA-1, SHA-224, SHA-256,
+ * SHA-384 and SHA-512) are supported by the multi-hasher.
  *
  *
  * ## GHASH
@@ -961,113 +954,6 @@ void br_sha512_set_state(br_sha512_context *ctx,
 #define br_sha512_set_state   br_sha384_set_state
 #endif
 
-/*
- * "md5sha1" is a special hash function that computes both MD5 and SHA-1
- * on the same input, and produces a 36-byte output (MD5 and SHA-1
- * concatenation, in that order). State size is also 36 bytes.
- */
-
-/**
- * \brief Symbolic identifier for MD5+SHA-1.
- *
- * MD5+SHA-1 is the concatenation of MD5 and SHA-1, computed over the
- * same input. It is not one of the functions identified in TLS, so
- * we give it a symbolic identifier of value 0.
- */
-#define br_md5sha1_ID     0
-
-/**
- * \brief MD5+SHA-1 output size (in bytes).
- */
-#define br_md5sha1_SIZE   36
-
-/**
- * \brief Constant vtable for MD5+SHA-1.
- */
-extern const br_hash_class br_md5sha1_vtable;
-
-/**
- * \brief MD5+SHA-1 context.
- *
- * First field is a pointer to the vtable; it is set by the initialisation
- * function. Other fields are not supposed to be accessed by user code.
- */
-typedef struct {
-	/**
-	 * \brief Pointer to vtable for this context.
-	 */
-	const br_hash_class *vtable;
-#ifndef BR_DOXYGEN_IGNORE
-	unsigned char buf[64];
-	uint64_t count;
-	uint32_t val_md5[4];
-	uint32_t val_sha1[5];
-#endif
-} br_md5sha1_context;
-
-/**
- * \brief MD5+SHA-1 context initialisation.
- *
- * This function initialises or resets a context for a new SHA-512
- * computation. It also sets the vtable pointer.
- *
- * \param ctx   pointer to the context structure.
- */
-void br_md5sha1_init(br_md5sha1_context *ctx);
-
-/**
- * \brief Inject some data bytes in a running MD5+SHA-1 computation.
- *
- * The provided context is updated with some data bytes. If the number
- * of bytes (`len`) is zero, then the data pointer (`data`) is ignored
- * and may be `NULL`, and this function does nothing.
- *
- * \param ctx    pointer to the context structure.
- * \param data   pointer to the injected data.
- * \param len    injected data length (in bytes).
- */
-void br_md5sha1_update(br_md5sha1_context *ctx, const void *data, size_t len);
-
-/**
- * \brief Compute MD5+SHA-1 output.
- *
- * The MD5+SHA-1 output for the concatenation of all bytes injected in the
- * provided context since the last initialisation or reset call, is
- * computed and written in the buffer pointed to by `out`. The context
- * itself is not modified, so extra bytes may be injected afterwards
- * to continue that computation.
- *
- * \param ctx   pointer to the context structure.
- * \param out   destination buffer for the hash output.
- */
-void br_md5sha1_out(const br_md5sha1_context *ctx, void *out);
-
-/**
- * \brief Save MD5+SHA-1 running state.
- *
- * The running state for MD5+SHA-1 (output of the last internal block
- * processing) is written in the buffer pointed to by `out`. The
- * number of bytes injected since the last initialisation or reset
- * call is returned. The context is not modified.
- *
- * \param ctx   pointer to the context structure.
- * \param out   destination buffer for the running state.
- * \return  the injected total byte length.
- */
-uint64_t br_md5sha1_state(const br_md5sha1_context *ctx, void *out);
-
-/**
- * \brief Restore MD5+SHA-1 running state.
- *
- * The running state for MD5+SHA-1 is set to the provided values.
- *
- * \param ctx     pointer to the context structure.
- * \param stb     source buffer for the running state.
- * \param count   the injected total byte length.
- */
-void br_md5sha1_set_state(br_md5sha1_context *ctx,
-	const void *stb, uint64_t count);
-
 /**
  * \brief Aggregate context for configurable hash function support.
  *
@@ -1082,13 +968,12 @@ typedef union {
 	br_sha256_context sha256;
 	br_sha384_context sha384;
 	br_sha512_context sha512;
-	br_md5sha1_context md5sha1;
 } br_hash_compat_context;
 
 /*
  * The multi-hasher is a construct that handles hashing of the same input
  * data with several hash functions, with a single shared input buffer.
- * It can handle MD5, SHA-1, SHA-224, SHA-256, SHA-384 and SHA-512
+ * It can handle SHA-1, SHA-224, SHA-256, SHA-384 and SHA-512
  * simultaneously, though which functions are activated depends on
  * the set implementation pointers.
  */
@@ -1096,9 +981,9 @@ typedef union {
 /**
  * \brief Multi-hasher context structure.
  *
- * The multi-hasher runs up to six hash functions in the standard TLS list
- * (MD5, SHA-1, SHA-224, SHA-256, SHA-384 and SHA-512) in parallel, over
- * the same input.
+ * The multi-hasher runs up to five hash functions in the standard TLS list
+ * (SHA-1, SHA-224, SHA-256, SHA-384 and SHA-512) in parallel, over the
+ * same input.
  *
  * The multi-hasher does _not_ follow the OOP structure with a vtable.
  * Instead, it is configured with the vtables of the hash functions it
@@ -1108,9 +993,9 @@ typedef struct {
 #ifndef BR_DOXYGEN_IGNORE
 	unsigned char buf[128];
 	uint64_t count;
-	uint32_t val_32[25];
+	uint32_t val_32[21];
 	uint64_t val_64[16];
-	const br_hash_class *impl[6];
+	const br_hash_class *impl[5];
 #endif
 } br_multihash_context;
 
@@ -1130,9 +1015,10 @@ void br_multihash_zero(br_multihash_context *ctx);
  * Implementations shall be set _after_ clearing the context (with
  * `br_multihash_zero()`) but _before_ initialising the computation
  * (with `br_multihash_init()`). The hash function implementation
- * MUST be one of the standard hash functions (MD5, SHA-1, SHA-224,
- * SHA-256, SHA-384 or SHA-512); it may also be `NULL` to remove
- * an implementation from the multi-hasher.
+ * MUST be one of SHA-1, SHA-224, SHA-256, SHA-384 or SHA-512, set
+ * with its own identifier; it may also be `NULL` to remove an
+ * implementation from the multi-hasher. Other identifiers (e.g. MD5)
+ * are ignored.
  *
  * \param ctx    the multi-hasher context.
  * \param id     the hash function symbolic identifier.
@@ -1143,10 +1029,12 @@ br_multihash_setimpl(br_multihash_context *ctx,
 	int id, const br_hash_class *impl)
 {
 	/*
-	 * This code relies on hash functions ID being values 1 to 6,
-	 * in the MD5 to SHA-512 order.
+	 * This code relies on hash functions ID being values 2 to 6,
+	 * in the SHA-1 to SHA-512 order.
 	 */
-	ctx->impl[id - 1] = impl;
+	if (id >= br_sha1_ID && id <= br_sha512_ID) {
+		ctx->impl[id - br_sha1_ID] = impl;
+	}
 }
 
 /**
@@ -1154,7 +1042,8 @@ br_multihash_setimpl(br_multihash_context *ctx,
  *
  * This function returns the currently configured vtable for a given
  * hash function (by symbolic ID). If no such function was configured in
- * the provided multi-hasher context, then this function returns `NULL`.
+ * the provided multi-hasher context, or the identifier is not one of
+ * SHA-1 to SHA-512, then this function returns `NULL`.
  *
  * \param ctx    the multi-hasher context.
  * \param id     the hash function symbolic identifier.
@@ -1163,7 +1052,10 @@ br_multihash_setimpl(br_multihash_context *ctx,
 static inline const br_hash_class *
 br_multihash_getimpl(const br_multihash_context *ctx, int id)
 {
-	return ctx->impl[id - 1];
+	if (id < br_sha1_ID || id > br_sha512_ID) {
+		return NULL;
+	}
+	return ctx->impl[id - br_sha1_ID];
 }
 
 /**

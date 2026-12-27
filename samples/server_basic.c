@@ -50,18 +50,12 @@
  * Other macros, which can be defined (with a non-zero value):
  *
  *   SERVER_PROFILE_MIN_FS
- *      Select a "minimal" profile with forward security (ECDHE cipher
- *      suite).
- *
- *   SERVER_PROFILE_MIN_NOFS
- *      Select a "minimal" profile without forward security (RSA or ECDH
- *      cipher suite, but not ECDHE).
+ *      Select a "minimal" profile (a single ECDHE cipher suite).
  *
  *   SERVER_CHACHA20
  *      If SERVER_PROFILE_MIN_FS is selected, then this macro selects
  *      a cipher suite with ChaCha20+Poly1305; otherwise, AES/GCM is
- *      used. This macro has no effect otherwise, since there is no
- *      non-forward secure cipher suite that uses ChaCha20+Poly1305.
+ *      used. This macro has no effect otherwise.
  */
 
 #if !(SERVER_RSA || SERVER_EC || SERVER_MIXED)
@@ -325,16 +319,13 @@ main(int argc, char *argv[])
 
 		/*
 		 * Initialise the context with the cipher suites and
-		 * algorithms. This depends on the server key type
-		 * (and, for EC keys, the signature algorithm used by
-		 * the CA to sign the server's certificate).
+		 * algorithms. This depends on the server key type.
 		 *
 		 * Depending on the defined macros, we may select one of
 		 * the "minimal" profiles. Key exchange algorithm depends
 		 * on the key type:
-		 *   RSA key: RSA or ECDHE_RSA
-		 *   EC key, cert signed with ECDSA: ECDH_ECDSA or ECDHE_ECDSA
-		 *   EC key, cert signed with RSA: ECDH_RSA or ECDHE_ECDSA
+		 *   RSA key: ECDHE_RSA
+		 *   EC key: ECDHE_ECDSA
 		 */
 #if SERVER_RSA
 #if SERVER_PROFILE_MIN_FS
@@ -343,8 +334,6 @@ main(int argc, char *argv[])
 #else
 		br_ssl_server_init_mine2g(&sc, CHAIN, CHAIN_LEN, &SKEY);
 #endif
-#elif SERVER_PROFILE_MIN_NOFS
-		br_ssl_server_init_minr2g(&sc, CHAIN, CHAIN_LEN, &SKEY);
 #else
 		br_ssl_server_init_full_rsa(&sc, CHAIN, CHAIN_LEN, &SKEY);
 #endif
@@ -355,8 +344,6 @@ main(int argc, char *argv[])
 #else
 		br_ssl_server_init_minf2g(&sc, CHAIN, CHAIN_LEN, &SKEY);
 #endif
-#elif SERVER_PROFILE_MIN_NOFS
-		br_ssl_server_init_minv2g(&sc, CHAIN, CHAIN_LEN, &SKEY);
 #else
 		br_ssl_server_init_full_ec(&sc, CHAIN, CHAIN_LEN,
 			BR_KEYTYPE_EC, &SKEY);
@@ -368,8 +355,6 @@ main(int argc, char *argv[])
 #else
 		br_ssl_server_init_minf2g(&sc, CHAIN, CHAIN_LEN, &SKEY);
 #endif
-#elif SERVER_PROFILE_MIN_NOFS
-		br_ssl_server_init_minu2g(&sc, CHAIN, CHAIN_LEN, &SKEY);
 #else
 		br_ssl_server_init_full_ec(&sc, CHAIN, CHAIN_LEN,
 			BR_KEYTYPE_RSA, &SKEY);

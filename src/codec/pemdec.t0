@@ -138,14 +138,19 @@ cc: read8-native ( -- x ) {
 \ count. Reading stops when end-of-line is reached. Returned value
 \ is the count of bytes written to the buffer, or 0 if the buffer size
 \ was exceeded. All bytes are normalised to uppercase (ASCII only).
+\ CR bytes are skipped (they are not written and do not count).
 : read-bytes ( addr len -- len )
 	dup { orig-len }
 	swap
 	begin
 		over ifnot 2drop skip-newline 0 ret then
 		read8 dup `\n = if 2drop orig-len swap - ret then
-		dup `\r = if drop else norm-upper over set8 then
-		1+ swap 1- swap
+		dup `\r = if
+			drop
+		else
+			norm-upper over set8
+			1+ swap 1- swap
+		then
 	again ;
 
 \ Remove trailing dashes from the name buffer.

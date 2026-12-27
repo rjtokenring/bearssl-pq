@@ -291,8 +291,7 @@ typedef struct {
  * This value is combined (with bitwise OR) with the algorithm
  * (`BR_KEYTYPE_RSA` or `BR_KEYTYPE_EC`) when informing the X.509
  * validation engine that it should find a public key of that type,
- * fit for key exchanges (e.g. `TLS_RSA_*` and `TLS_ECDH_*` cipher
- * suites).
+ * fit for key exchanges. No supported cipher suite needs it.
  */
 #define BR_KEYTYPE_KEYX   0x10
 
@@ -816,15 +815,17 @@ void br_x509_minimal_init(br_x509_minimal_context *ctx,
  * Hash functions are used with signature verification algorithms.
  * Once initialised (with `br_x509_minimal_init()`), the context must
  * be configured with the hash functions it shall support for that
- * purpose. The hash function identifier MUST be one of the standard
- * hash function identifiers (1 to 6, for MD5, SHA-1, SHA-224, SHA-256,
- * SHA-384 and SHA-512).
+ * purpose. The hash function identifier should be one of the standard
+ * hash function identifiers 4 to 6, for SHA-256, SHA-384 and SHA-512.
+ * Certificate signatures that use MD5, SHA-1 or SHA-224 are always
+ * rejected (`BR_ERR_X509_UNSUPPORTED`), even if the hash function is
+ * set here.
  *
  * If `impl` is `NULL`, this _removes_ support for the designated
  * hash function.
  *
  * \param ctx    validation context.
- * \param id     hash function identifier (from 1 to 6).
+ * \param id     hash function identifier (from 4 to 6).
  * \param impl   hash function implementation (or `NULL`).
  */
 static inline void
@@ -882,8 +883,8 @@ br_x509_minimal_set_ecdsa(br_x509_minimal_context *ctx,
  * \brief Initialise a "minimal" X.509 engine with default algorithms.
  *
  * This function performs the same job as `br_x509_minimal_init()`, but
- * also sets implementations for RSA, ECDSA, and the standard hash
- * functions.
+ * also sets implementations for RSA, ECDSA, and the hash functions
+ * SHA-256, SHA-384 and SHA-512.
  *
  * \param ctx                 context to initialise.
  * \param trust_anchors       trust anchors.

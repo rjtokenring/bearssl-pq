@@ -244,4 +244,116 @@
 #define BR_BE_UNALIGNED   1
  */
 
+/*
+ * ALGORITHM SELECTION
+ *
+ * The flags below select the protocol versions and the algorithms that
+ * the library includes, to reduce the code size. All of them are enabled
+ * by default. A flag defined to 0 removes the feature:
+ *
+ *  - br_ssl_client_init_full() does not configure it, so that the
+ *    linker can drop its code;
+ *  - the default elliptic curve implementations (br_ec_all_m15,
+ *    br_ec_all_m31) and ECDSA do not support the curves disabled here.
+ *
+ * Code that the application references by itself, e.g. with
+ * br_ssl_engine_set_default_aes_cbc() in its own client profile, is
+ * still linked. Server profiles (br_ssl_server_init_*()) are not
+ * modified, except for the elliptic curves; the server needs TLS 1.2.
+ *
+ * Flags are set either on the compiler command line (when compiling the
+ * library: -DBR_ENABLE_AES_CBC=0), or in a file "bearssl_config.h",
+ * included from here if it is in the include path. The public headers
+ * and the size of the contexts do not depend on them: the application
+ * needs not be compiled with the same flags.
+ *
+ *   BR_ENABLE_TLS12              TLS 1.2
+ *   BR_ENABLE_TLS13              TLS 1.3
+ *   BR_ENABLE_RSA                RSA signatures (certificates, server key)
+ *   BR_ENABLE_ECDSA              ECDSA signatures (same)
+ *   BR_ENABLE_SECP256R1          P-256 (key exchange, ECDSA)
+ *   BR_ENABLE_SECP384R1          P-384 (same)
+ *   BR_ENABLE_SECP521R1          P-521 (same)
+ *   BR_ENABLE_X25519             X25519 (key exchange)
+ *   BR_ENABLE_AES_GCM            AES-GCM cipher suites
+ *   BR_ENABLE_CHACHA20_POLY1305  ChaCha20-Poly1305 cipher suites
+ *   BR_ENABLE_AES_CCM            AES-CCM cipher suites (TLS 1.2)
+ *   BR_ENABLE_AES_CBC            AES-CBC cipher suites (TLS 1.2), with
+ *                                HMAC/SHA-1
+ *   BR_ENABLE_SHA384             SHA-384 (signatures, cipher suites)
+ *   BR_ENABLE_SHA512             SHA-512 (signatures)
+ *
+ * SHA-256 is always included. The certificates count too: a server with
+ * a P-256 key may have a chain signed with P-384 or RSA by its CA.
+ */
+#ifdef __has_include
+#if __has_include("bearssl_config.h")
+#include "bearssl_config.h"
+#endif
+#endif
+
+#ifndef BR_ENABLE_TLS12
+#define BR_ENABLE_TLS12   1
+#endif
+#ifndef BR_ENABLE_TLS13
+#define BR_ENABLE_TLS13   1
+#endif
+#ifndef BR_ENABLE_RSA
+#define BR_ENABLE_RSA   1
+#endif
+#ifndef BR_ENABLE_ECDSA
+#define BR_ENABLE_ECDSA   1
+#endif
+#ifndef BR_ENABLE_SECP256R1
+#define BR_ENABLE_SECP256R1   1
+#endif
+#ifndef BR_ENABLE_SECP384R1
+#define BR_ENABLE_SECP384R1   1
+#endif
+#ifndef BR_ENABLE_SECP521R1
+#define BR_ENABLE_SECP521R1   1
+#endif
+#ifndef BR_ENABLE_X25519
+#define BR_ENABLE_X25519   1
+#endif
+#ifndef BR_ENABLE_AES_GCM
+#define BR_ENABLE_AES_GCM   1
+#endif
+#ifndef BR_ENABLE_CHACHA20_POLY1305
+#define BR_ENABLE_CHACHA20_POLY1305   1
+#endif
+#ifndef BR_ENABLE_AES_CCM
+#define BR_ENABLE_AES_CCM   1
+#endif
+#ifndef BR_ENABLE_AES_CBC
+#define BR_ENABLE_AES_CBC   1
+#endif
+#ifndef BR_ENABLE_SHA384
+#define BR_ENABLE_SHA384   1
+#endif
+#ifndef BR_ENABLE_SHA512
+#define BR_ENABLE_SHA512   1
+#endif
+
+#if !BR_ENABLE_TLS12 && !BR_ENABLE_TLS13
+#error "BR_ENABLE_TLS12 or BR_ENABLE_TLS13 is needed"
+#endif
+#if !BR_ENABLE_RSA && !BR_ENABLE_ECDSA
+#error "BR_ENABLE_RSA or BR_ENABLE_ECDSA is needed"
+#endif
+#if BR_ENABLE_ECDSA && !BR_ENABLE_SECP256R1 \
+	&& !BR_ENABLE_SECP384R1 && !BR_ENABLE_SECP521R1
+#error "BR_ENABLE_ECDSA needs one of the BR_ENABLE_SECP* curves"
+#endif
+#if !BR_ENABLE_SECP256R1 && !BR_ENABLE_X25519 \
+	&& (BR_ENABLE_TLS13 || (!BR_ENABLE_SECP384R1 && !BR_ENABLE_SECP521R1))
+#error "BR_ENABLE_SECP256R1 or BR_ENABLE_X25519 is needed (key exchange)"
+#endif
+#if !BR_ENABLE_AES_GCM && !BR_ENABLE_CHACHA20_POLY1305 \
+	&& (BR_ENABLE_TLS13 || (!BR_ENABLE_AES_CBC \
+	&& !(BR_ENABLE_AES_CCM && BR_ENABLE_ECDSA)))
+#error "BR_ENABLE_AES_GCM or BR_ENABLE_CHACHA20_POLY1305 is needed (cipher \
+suites; for TLS 1.2, BR_ENABLE_AES_CBC, or BR_ENABLE_AES_CCM with ECDSA)"
+#endif
+
 #endif

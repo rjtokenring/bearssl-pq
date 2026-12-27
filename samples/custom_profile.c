@@ -66,30 +66,7 @@ example_client_profile(br_ssl_client_context *cc
 		BR_TLS_ECDHE_ECDSA_WITH_AES_128_CBC_SHA,
 		BR_TLS_ECDHE_RSA_WITH_AES_128_CBC_SHA,
 		BR_TLS_ECDHE_ECDSA_WITH_AES_256_CBC_SHA,
-		BR_TLS_ECDHE_RSA_WITH_AES_256_CBC_SHA,
-		BR_TLS_ECDH_ECDSA_WITH_AES_128_GCM_SHA256,
-		BR_TLS_ECDH_RSA_WITH_AES_128_GCM_SHA256,
-		BR_TLS_ECDH_ECDSA_WITH_AES_256_GCM_SHA384,
-		BR_TLS_ECDH_RSA_WITH_AES_256_GCM_SHA384,
-		BR_TLS_ECDH_ECDSA_WITH_AES_128_CBC_SHA256,
-		BR_TLS_ECDH_RSA_WITH_AES_128_CBC_SHA256,
-		BR_TLS_ECDH_ECDSA_WITH_AES_256_CBC_SHA384,
-		BR_TLS_ECDH_RSA_WITH_AES_256_CBC_SHA384,
-		BR_TLS_ECDH_ECDSA_WITH_AES_128_CBC_SHA,
-		BR_TLS_ECDH_RSA_WITH_AES_128_CBC_SHA,
-		BR_TLS_ECDH_ECDSA_WITH_AES_256_CBC_SHA,
-		BR_TLS_ECDH_RSA_WITH_AES_256_CBC_SHA,
-		BR_TLS_RSA_WITH_AES_128_GCM_SHA256,
-		BR_TLS_RSA_WITH_AES_256_GCM_SHA384,
-		BR_TLS_RSA_WITH_AES_128_CBC_SHA256,
-		BR_TLS_RSA_WITH_AES_256_CBC_SHA256,
-		BR_TLS_RSA_WITH_AES_128_CBC_SHA,
-		BR_TLS_RSA_WITH_AES_256_CBC_SHA,
-		BR_TLS_ECDHE_ECDSA_WITH_3DES_EDE_CBC_SHA,
-		BR_TLS_ECDHE_RSA_WITH_3DES_EDE_CBC_SHA,
-		BR_TLS_ECDH_ECDSA_WITH_3DES_EDE_CBC_SHA,
-		BR_TLS_ECDH_RSA_WITH_3DES_EDE_CBC_SHA,
-		BR_TLS_RSA_WITH_3DES_EDE_CBC_SHA
+		BR_TLS_ECDHE_RSA_WITH_AES_256_CBC_SHA
 	};
 
 	/*
@@ -101,33 +78,30 @@ example_client_profile(br_ssl_client_context *cc
 	/*
 	 * Define minimum and maximum protocol versions. Supported
 	 * versions are:
-	 *    BR_TLS10    TLS 1.0
-	 *    BR_TLS11    TLS 1.1
 	 *    BR_TLS12    TLS 1.2
+	 *    BR_TLS13    TLS 1.3 (see ssl_client_full.c for what it needs)
+	 * TLS 1.0 and 1.1 are not supported.
 	 */
-	br_ssl_engine_set_versions(&cc->eng, BR_TLS10, BR_TLS12);
+	br_ssl_engine_set_versions(&cc->eng, BR_TLS12, BR_TLS12);
 
 	/*
 	 * Set the PRF implementation(s).
-	 * For TLS 1.0 and 1.1, the "prf10" is needed.
 	 * For TLS 1.2, this depends on the cipher suite:
 	 *  -- cipher suites with a name ending in "SHA384" need "prf_sha384";
 	 *  -- all others need "prf_sha256".
 	 *
-	 * Note that a cipher suite like TLS_RSA_WITH_AES_128_CBC_SHA will
+	 * Note that a cipher suite like TLS_ECDHE_RSA_WITH_AES_128_CBC_SHA will
 	 * use SHA-1 for the per-record MAC (that's what the final "SHA"
 	 * means), but still SHA-256 for the PRF when selected along with
 	 * the TLS-1.2 protocol version.
 	 */
-	br_ssl_engine_set_prf10(&cc->eng, &br_tls10_prf);
 	br_ssl_engine_set_prf_sha256(&cc->eng, &br_tls12_sha256_prf);
 	br_ssl_engine_set_prf_sha384(&cc->eng, &br_tls12_sha384_prf);
 
 	/*
 	 * Set hash functions for the engine. Required hash functions
-	 * depend on the protocol and cipher suite:
+	 * depend on the cipher suite:
 	 *
-	 * -- TLS 1.0 and 1.1 require both MD5 and SHA-1.
 	 * -- With TLS 1.2, cipher suites with a name ending in "SHA384"
 	 *    require SHA-384.
 	 * -- With TLS 1.2, cipher suites with a name ending in "SHA256"
@@ -138,20 +112,15 @@ example_client_profile(br_ssl_client_context *cc
 	 * Moreover, these hash functions are also used to compute
 	 * hashes supporting signatures on the server side (for ECDHE_*
 	 * cipher suites), and on the client side (for client
-	 * certificates, except in the case of full static ECDH). In TLS
-	 * 1.0 and 1.1, SHA-1 (and also MD5) will be used, but with TLS
-	 * 1.2 these hash functions are negotiated between client and
-	 * server; SHA-256 and/or SHA-384 should be sufficient in
-	 * practice.
+	 * certificates). These hash functions are negotiated between
+	 * client and server;
+	 * SHA-256 and/or SHA-384 should be sufficient in practice. SHA-1
+	 * and SHA-224 are never used in signatures.
 	 *
-	 * Note that with current implementations, SHA-224 and SHA-256
-	 * share the same file, so if you use one, you may have the other
-	 * one with no additional overhead. Similarly, SHA-384 and SHA-512
+	 * Note that with current implementations, SHA-384 and SHA-512
 	 * share the same implementation code.
 	 */
-	br_ssl_engine_set_hash(&cc->eng, br_md5_ID, &br_md5_vtable);
 	br_ssl_engine_set_hash(&cc->eng, br_sha1_ID, &br_sha1_vtable);
-	br_ssl_engine_set_hash(&cc->eng, br_sha224_ID, &br_sha224_vtable);
 	br_ssl_engine_set_hash(&cc->eng, br_sha256_ID, &br_sha256_vtable);
 	br_ssl_engine_set_hash(&cc->eng, br_sha384_ID, &br_sha384_vtable);
 	br_ssl_engine_set_hash(&cc->eng, br_sha512_ID, &br_sha512_vtable);
@@ -168,18 +137,14 @@ example_client_profile(br_ssl_client_context *cc
 	/*
 	 * Public-key algorithm implementations.
 	 *
-	 * -- RSA public core ("rsapub") is needed for "RSA" key exchange
-	 *    (cipher suites whose name starts with TLS_RSA).
-	 *
 	 * -- RSA signature verification ("rsavrfy") is needed for
-	 *    "ECDHE_RSA" cipher suites (not ECDH_RSA).
+	 *    "ECDHE_RSA" cipher suites.
 	 *
-	 * -- Elliptic curve implementation ("ec") is needed for cipher
-	 *    suites that use elliptic curves (both "ECDH" and "ECDHE"
-	 *    cipher suites).
+	 * -- Elliptic curve implementation ("ec") is needed for all
+	 *    cipher suites (ECDHE key exchange).
 	 *
 	 * -- ECDSA signature verification is needed for "ECDHE_ECDSA"
-	 *    cipher suites (but not for ECDHE_RSA, ECDH_ECDSA or ECDH_RSA).
+	 *    cipher suites (but not for ECDHE_RSA).
 	 *
 	 * Normally, you use the "default" implementations, obtained
 	 * through relevant function calls. These functions return
@@ -227,11 +192,9 @@ example_client_profile(br_ssl_client_context *cc
 	 * implementations directly will result in smaller code, but
 	 * support for fewer curves and possibly lower performance.
 	 */
-	br_ssl_client_set_default_rsapub(cc);
 	br_ssl_engine_set_default_rsavrfy(&cc->eng);
 	br_ssl_engine_set_default_ecdsa(&cc->eng);
 	/* Alternate: set implementations explicitly.
-	br_ssl_client_set_rsapub(cc, &br_rsa_i31_public);
 	br_ssl_client_set_rsavrfy(cc, &br_rsa_i31_pkcs1_vrfy);
 	br_ssl_engine_set_ec(&cc->eng, &br_ec_all_m31);
 	br_ssl_engine_set_ecdsa(&cc->eng, &br_ecdsa_i31_vrfy_asn1);
@@ -239,8 +202,8 @@ example_client_profile(br_ssl_client_context *cc
 
 	/*
 	 * Record handler:
-	 * -- Cipher suites in AES_128_CBC, AES_256_CBC and 3DES_EDE_CBC
-	 *    need the CBC record handler ("set_cbc").
+	 * -- Cipher suites in AES_128_CBC and AES_256_CBC need the CBC
+	 *    record handler ("set_cbc").
 	 * -- Cipher suites in AES_128_GCM and AES_256_GCM need the GCM
 	 *    record handler ("set_gcm").
 	 * -- Cipher suites in CHACHA20_POLY1305 need the ChaCha20+Poly1305
@@ -260,18 +223,8 @@ example_client_profile(br_ssl_client_context *cc
 	 * Symmetric encryption:
 	 * -- AES_128_CBC and AES_256_CBC require an "aes_cbc" implementation
 	 *    (actually two implementations, for encryption and decryption).
-	 * -- 3DES_EDE_CBC requires a "des_cbc" implementation
-	 *    (actually two implementations, for encryption and decryption).
 	 * -- AES_128_GCM and AES_256_GCM require an "aes_ctr" imeplementation
 	 *    and also a GHASH implementation.
-	 *
-	 * Two 3DES implementations are provided:
-	 *
-	 *    des_tab     Classical table-based implementation; it is
-	 *                not constant-time.
-	 *
-	 *    dest_ct     Constant-time DES/3DES implementation. It is
-	 *                slower than des_tab.
 	 *
 	 * Four AES implementations are provided:
 	 *
@@ -338,14 +291,6 @@ example_client_profile(br_ssl_client_context *cc
 		&br_aes_big_cbcdec_vtable);
 	br_ssl_engine_set_aes_ctr(&cc->eng,
 		&br_aes_big_ctr_vtable);
-	*/
-	br_ssl_engine_set_des_cbc(&cc->eng,
-		&br_des_ct_cbcenc_vtable,
-		&br_des_ct_cbcdec_vtable);
-	/* Alternate: des_tab
-	br_ssl_engine_set_des_cbc(&cc->eng,
-		&br_des_tab_cbcenc_vtable,
-		&br_des_tab_cbcdec_vtable);
 	*/
 
 	/*
@@ -430,11 +375,9 @@ example_client_profile(br_ssl_client_context *cc
 	 * function was included for the SSL engine, you may as well
 	 * add it here.
 	 *
-	 * Note: the engine explicitly rejects signatures that use MD5.
-	 * Thus, there is no need for MD5 here.
+	 * Note: the engine explicitly rejects signatures that use MD5,
+	 * SHA-1 or SHA-224. Thus, there is no need for them here.
 	 */
-	br_ssl_engine_set_hash(xc, br_sha1_ID, &br_sha1_vtable);
-	br_ssl_engine_set_hash(xc, br_sha224_ID, &br_sha224_vtable);
 	br_ssl_engine_set_hash(xc, br_sha256_ID, &br_sha256_vtable);
 	br_ssl_engine_set_hash(xc, br_sha384_ID, &br_sha384_vtable);
 	br_ssl_engine_set_hash(xc, br_sha512_ID, &br_sha512_vtable);
@@ -464,21 +407,12 @@ example_server_profile(br_ssl_server_context *cc,
 		BR_TLS_ECDHE_RSA_WITH_AES_128_CBC_SHA256,
 		BR_TLS_ECDHE_RSA_WITH_AES_256_CBC_SHA384,
 		BR_TLS_ECDHE_RSA_WITH_AES_128_CBC_SHA,
-		BR_TLS_ECDHE_RSA_WITH_AES_256_CBC_SHA,
-		BR_TLS_RSA_WITH_AES_128_GCM_SHA256,
-		BR_TLS_RSA_WITH_AES_256_GCM_SHA384,
-		BR_TLS_RSA_WITH_AES_128_CBC_SHA256,
-		BR_TLS_RSA_WITH_AES_256_CBC_SHA256,
-		BR_TLS_RSA_WITH_AES_128_CBC_SHA,
-		BR_TLS_RSA_WITH_AES_256_CBC_SHA,
-		BR_TLS_ECDHE_RSA_WITH_3DES_EDE_CBC_SHA,
-		BR_TLS_RSA_WITH_3DES_EDE_CBC_SHA
+		BR_TLS_ECDHE_RSA_WITH_AES_256_CBC_SHA
 	};
 
 	br_ssl_server_zero(cc);
-	br_ssl_engine_set_versions(&cc->eng, BR_TLS10, BR_TLS12);
+	br_ssl_engine_set_versions(&cc->eng, BR_TLS12, BR_TLS12);
 
-	br_ssl_engine_set_prf10(&cc->eng, &br_tls10_prf);
 	br_ssl_engine_set_prf_sha256(&cc->eng, &br_tls12_sha256_prf);
 	br_ssl_engine_set_prf_sha384(&cc->eng, &br_tls12_sha384_prf);
 
@@ -486,14 +420,11 @@ example_server_profile(br_ssl_server_context *cc,
 	 * Apart from the requirements listed in the client side, these
 	 * hash functions are also used by the server to compute its
 	 * signature on ECDHE parameters. Which functions are needed
-	 * depends on what the client may support; furthermore, the
-	 * client may fail to send the relevant extension, in which
-	 * case the server will default to whatever it can (as per the
-	 * standard, it should be SHA-1 in that case).
+	 * depends on what the client may support. If the client does not
+	 * send the relevant extension, then the handshake fails (as per
+	 * the standard, the default is SHA-1, which is not used).
 	 */
-	br_ssl_engine_set_hash(&cc->eng, br_md5_ID, &br_md5_vtable);
 	br_ssl_engine_set_hash(&cc->eng, br_sha1_ID, &br_sha1_vtable);
-	br_ssl_engine_set_hash(&cc->eng, br_sha224_ID, &br_sha224_vtable);
 	br_ssl_engine_set_hash(&cc->eng, br_sha256_ID, &br_sha256_vtable);
 	br_ssl_engine_set_hash(&cc->eng, br_sha384_ID, &br_sha384_vtable);
 	br_ssl_engine_set_hash(&cc->eng, br_sha512_ID, &br_sha512_vtable);
@@ -502,48 +433,29 @@ example_server_profile(br_ssl_server_context *cc,
 		(sizeof suites) / (sizeof suites[0]));
 
 	/*
-	 * Elliptic curve implementation is used for ECDHE suites (but
-	 * not for ECDH).
+	 * Elliptic curve implementation is used for ECDHE.
 	 */
 	br_ssl_engine_set_ec(&cc->eng, &br_ec_prime_i31);
 
 	/*
 	 * Set the "server policy": handler for the certificate chain
-	 * and private key operations. Here, we indicate that the RSA
-	 * private key is fit for both signing and decrypting, and we
-	 * provide the two relevant implementations.
-
-	 * BR_KEYTYPE_KEYX allows TLS_RSA_*, BR_KEYTYPE_SIGN allows
-	 * TLS_ECDHE_RSA_*.
+	 * and private key operations. The RSA private key is used only
+	 * for signing (BR_KEYTYPE_SIGN allows TLS_ECDHE_RSA_*), hence no
+	 * RSA core implementation.
 	 */
 	br_ssl_server_set_single_rsa(cc, chain, chain_len, sk,
-		BR_KEYTYPE_KEYX | BR_KEYTYPE_SIGN,
-		br_rsa_i31_private, br_rsa_i31_pkcs1_sign);
+		BR_KEYTYPE_SIGN, 0, br_rsa_i31_pkcs1_sign);
 	/*
 	 * If the server used an EC private key, this call would look
 	 * like this:
 
 	br_ssl_server_set_single_ec(cc, chain, chain_len, sk,
-		BR_KEYTYPE_KEYX | BR_KEYTYPE_SIGN,
-		cert_issuer_key_type,
+		BR_KEYTYPE_SIGN, 0,
 		&br_ec_prime_i31, br_ecdsa_i31_sign_asn1);
 
-	 * Note the tricky points:
-	 *
-	 * -- "ECDH" cipher suites use only the EC code (&br_ec_prime_i31);
-	 *    the ECDHE_ECDSA cipher suites need both the EC code and
-	 *    the ECDSA signature implementation.
-	 *
-	 * -- For "ECDH" (not "ECDHE") cipher suites, the engine must
-	 *    know the key type (RSA or EC) for the intermediate CA that
-	 *    issued the server's certificate; this is an artefact of
-	 *    how the protocol is defined. BearSSL won't try to decode
-	 *    the server's certificate to obtain that information (it
-	 *    could do that, the code is there, but it would increase the
-	 *    footprint). So this must be provided by the caller.
-	 *
-	 * -- BR_KEYTYPE_KEYX allows ECDH, BR_KEYTYPE_SIGN allows
-	 *    ECDHE_ECDSA.
+	 * The EC private key is used only for signing (BR_KEYTYPE_SIGN
+	 * allows TLS_ECDHE_ECDSA_*); the key type of the issuing CA is
+	 * not used.
 	 */
 
 	br_ssl_engine_set_cbc(&cc->eng,
@@ -578,14 +490,6 @@ example_server_profile(br_ssl_server_context *cc,
 		&br_aes_big_cbcdec_vtable);
 	br_ssl_engine_set_aes_ctr(&cc->eng,
 		&br_aes_big_ctr_vtable);
-	*/
-	br_ssl_engine_set_des_cbc(&cc->eng,
-		&br_des_ct_cbcenc_vtable,
-		&br_des_ct_cbcdec_vtable);
-	/* Alternate: des_tab
-	br_ssl_engine_set_des_cbc(&cc->eng,
-		&br_des_tab_cbcenc_vtable,
-		&br_des_tab_cbcdec_vtable);
 	*/
 
 	br_ssl_engine_set_ghash(&cc->eng,

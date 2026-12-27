@@ -43,6 +43,8 @@ public class T0Comp {
 			List<string> r = new List<string>();
 			string outBase = null;
 			List<string> entryPoints = new List<string>();
+			List<string> symbols = new List<string>();
+			string guard = null;
 			string coreRun = null;
 			bool flow = true;
 			int dsLim = 32;
@@ -121,6 +123,28 @@ public class T0Comp {
 						}
 					}
 					break;
+				case "d":
+				case "define":
+					if (pval == null) {
+						if (pval2 == null) {
+							Usage();
+						}
+						i ++;
+						pval = pval2;
+					}
+					symbols.Add(pval);
+					break;
+				case "g":
+				case "guard":
+					if (pval == null) {
+						if (pval2 == null) {
+							Usage();
+						}
+						i ++;
+						pval = pval2;
+					}
+					guard = pval;
+					break;
 				case "nf":
 				case "noflow":
 					flow = false;
@@ -144,6 +168,8 @@ public class T0Comp {
 			}
 			T0Comp tc = new T0Comp();
 			tc.enableFlowAnalysis = flow;
+			tc.symbols.UnionWith(symbols);
+			tc.guard = guard;
 			tc.dsLimit = dsLim;
 			tc.rsLimit = rsLim;
 			using (TextReader tr = new StreamReader(
@@ -179,6 +205,12 @@ public class T0Comp {
 "   -m name[,name...]");
 		Console.WriteLine(
 "              define entry point(s)");
+		Console.WriteLine(
+"   -d name    define symbol 'name' (for '[ifdef]' and '[ifndef]')");
+		Console.WriteLine(
+"   -g macro   compile the output only if the C macro 'macro', from");
+		Console.WriteLine(
+"              \"inner.h\", is not zero");
 		Console.WriteLine(
 "   -nf        disable flow analysis");
 		Environment.Exit(1);
@@ -267,6 +299,16 @@ public class T0Comp {
 	 * Counter for blocks of constant data.
 	 */
 	long currentBlobID;
+
+	/*
+	 * Symbols for conditional compilation (command-line option '-d').
+	 */
+	HashSet<string> symbols = new HashSet<string>(StringComparer.Ordinal);
+
+	/*
+	 * C macro that guards the whole output, or null.
+	 */
+	string guard;
 
 	/*
 	 * Flow analysis enable flag.
@@ -776,6 +818,32 @@ public class T0Comp {
 			cpu.Pop().Execute(this, cpu);
 		});
 
+		/*
+		 * [ifdef] and [ifndef]:
+		 * Conditional compilation, as in standard Forth, inside
+		 * definitions or around them: parses a symbol name, and
+		 * keeps the source up to the matching '[else]' or '[then]'
+		 * only if the symbol is defined (or not defined) with the
+		 * '-d' command-line option. Conditions can be nested.
+		 */
+		AddNative("[ifdef]", true, cpu => {
+			if (!symbols.Contains(ParseSymbol())) {
+				SkipConditional(true);
+			}
+		});
+		AddNative("[ifndef]", true, cpu => {
+			if (symbols.Contains(ParseSymbol())) {
+				SkipConditional(true);
+			}
+		});
+		AddNative("[else]", true, cpu => {
+			CheckConditional();
+			SkipConditional(false);
+		});
+		AddNative("[then]", true, cpu => {
+			CheckConditional();
+			conditionalDepth --;
+		});
 		AddNative("[", true, cpu => {
 			CheckCompiling();
 			compiling = false;
@@ -1113,6 +1181,77 @@ public class T0Comp {
 		}
 	}
 
+	/*
+	 * Number of '[ifdef]' and '[ifndef]' not closed yet by a '[then]'.
+	 */
+	int conditionalDepth;
+
+	string ParseSymbol()
+	{
+		string t = Next();
+		if (t == null) {
+			throw new Exception("EOF reached (missing symbol)");
+		}
+		conditionalDepth ++;
+		return t;
+	}
+
+	void CheckConditional()
+	{
+		if (conditionalDepth == 0) {
+			throw new Exception("No matching '[ifdef]'");
+		}
+	}
+
+	/*
+	 * Skip source text up to the matching '[then]' or, if 'stopAtElse'
+	 * is true, '[else]'. Comments are skipped as such; C code is not
+	 * (a word defined with 'cc:' that is not used is not part of the
+	 * output anyway).
+	 */
+	void SkipConditional(bool stopAtElse)
+	{
+		int depth = 0;
+		for (;;) {
+			string t = Next();
+			if (t == null) {
+				throw new Exception("EOF reached (missing '[then]')");
+			}
+			int end = -1;
+			switch (t) {
+			case "\\":
+				end = '\n';
+				break;
+			case "(":
+				end = ')';
+				break;
+			case "cc:":
+				throw new Exception("'cc:' in a skipped block");
+			case "[ifdef]":
+			case "[ifndef]":
+				depth ++;
+				break;
+			case "[else]":
+				if (depth == 0 && stopAtElse) {
+					return;
+				}
+				break;
+			case "[then]":
+				if (depth -- == 0) {
+					conditionalDepth --;
+					return;
+				}
+				break;
+			}
+			while (end >= 0) {
+				int c = NextChar();
+				if (c < 0 || c == end) {
+					break;
+				}
+			}
+		}
+	}
+
 	string ParseCCode()
 	{
 		SType stackEffect;
@@ -1424,6 +1563,9 @@ public class T0Comp {
 			if (compiling) {
 				throw new Exception("EOF while compiling");
 			}
+			if (conditionalDepth != 0) {
+				throw new Exception("EOF reached (missing '[then]')");
+			}
 			quitRunLoop = true;
 			return;
 		}
@@ -1686,8 +1828,13 @@ public class T0Comp {
 
 			tw.WriteLine("{0}",
 @"/* Automatically generated code; do not modify directly. */
-
-#include <stddef.h>
+");
+			if (guard != null) {
+				tw.WriteLine("#include \"inner.h\"\n\n#if {0}\n",
+					guard);
+			}
+			tw.WriteLine("{0}",
+@"#include <stddef.h>
 #include <stdint.h>
 
 typedef struct {
@@ -1980,6 +2127,9 @@ t0_exit:
 			foreach (string pp in extraCodeDefer) {
 				tw.WriteLine();
 				tw.WriteLine("{0}", pp);
+			}
+			if (guard != null) {
+				tw.WriteLine("\n#endif");
 			}
 		}
 

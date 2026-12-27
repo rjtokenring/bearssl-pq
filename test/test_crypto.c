@@ -22,6 +22,7 @@
  * SOFTWARE.
  */
 
+#include <stdarg.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -269,50 +270,6 @@ test_SHA512(void)
 	fflush(stdout);
 }
 
-static void
-test_MD5_SHA1(void)
-{
-	unsigned char buf[500], out[36], outM[16], outS[20];
-	unsigned char seed[1];
-	br_hmac_drbg_context rc;
-	br_md5_context mc;
-	br_sha1_context sc;
-	br_md5sha1_context cc;
-	size_t u;
-
-	printf("Test MD5+SHA-1: ");
-	fflush(stdout);
-
-	seed[0] = 0;
-	br_hmac_drbg_init(&rc, &br_sha256_vtable, seed, sizeof seed);
-	for (u = 0; u < sizeof buf; u ++) {
-		size_t v;
-
-		br_hmac_drbg_generate(&rc, buf, u);
-		br_md5_init(&mc);
-		br_md5_update(&mc, buf, u);
-		br_md5_out(&mc, outM);
-		br_sha1_init(&sc);
-		br_sha1_update(&sc, buf, u);
-		br_sha1_out(&sc, outS);
-		br_md5sha1_init(&cc);
-		br_md5sha1_update(&cc, buf, u);
-		br_md5sha1_out(&cc, out);
-		check_equals("MD5+SHA-1 [1]", out, outM, 16);
-		check_equals("MD5+SHA-1 [2]", out + 16, outS, 20);
-		br_md5sha1_init(&cc);
-		for (v = 0; v < u; v ++) {
-			br_md5sha1_update(&cc, buf + v, 1);
-		}
-		br_md5sha1_out(&cc, out);
-		check_equals("MD5+SHA-1 [3]", out, outM, 16);
-		check_equals("MD5+SHA-1 [4]", out + 16, outS, 20);
-	}
-
-	printf("done.\n");
-	fflush(stdout);
-}
-
 /*
  * Compute a hash function, on some data, by ID. Returned value is
  * hash output length.
@@ -398,7 +355,7 @@ test_multihash_inner(br_multihash_context *mc)
 
 		br_multihash_init(mc);
 		br_multihash_update(mc, buf, len);
-		for (i = 1; i <= 6; i ++) {
+		for (i = 0; i <= 7; i ++) {
 			unsigned char tmp[64], tmp2[64];
 			size_t olen, olen2;
 
@@ -420,7 +377,7 @@ test_multihash_inner(br_multihash_context *mc)
 		br_multihash_init(mc);
 		for (u = 0; u < len; u ++) {
 			br_multihash_update(mc, buf + u, 1);
-			for (i = 1; i <= 6; i ++) {
+			for (i = 0; i <= 7; i ++) {
 				unsigned char tmp[64], tmp2[64];
 				size_t olen, olen2;
 
@@ -443,74 +400,64 @@ test_multihash_inner(br_multihash_context *mc)
 	return tcount;
 }
 
+/*
+ * Run test_multihash_inner() and check the number of hash outputs
+ * (258 per configured function).
+ */
+static void
+multihash_check(br_multihash_context *mc, int expected)
+{
+	if (test_multihash_inner(mc) != expected) {
+		fprintf(stderr, "Failed test count\n");
+		exit(EXIT_FAILURE);
+	}
+	printf(".");
+	fflush(stdout);
+}
+
+/*
+ * The multi-hasher runs SHA-1 to SHA-512, alone or together. Other
+ * identifiers (MD5, and 0 or 7 which are no hash function) are
+ * ignored by br_multihash_setimpl(), and br_multihash_getimpl() and
+ * br_multihash_out() return nothing for them.
+ */
 static void
 test_multihash(void)
 {
+	static const br_hash_class *const impl[] = {
+		&br_sha1_vtable, &br_sha224_vtable, &br_sha256_vtable,
+		&br_sha384_vtable, &br_sha512_vtable
+	};
 	br_multihash_context mc;
+	int id;
 
 	printf("Test MultiHash: ");
 	fflush(stdout);
 
 	br_multihash_zero(&mc);
 	br_multihash_setimpl(&mc, br_md5_ID, &br_md5_vtable);
-	if (test_multihash_inner(&mc) != 258) {
-		fprintf(stderr, "Failed test count\n");
+	br_multihash_setimpl(&mc, 0, &br_sha1_vtable);
+	br_multihash_setimpl(&mc, 7, &br_sha1_vtable);
+	for (id = 0; id <= 7; id ++) {
+		if (br_multihash_getimpl(&mc, id) != NULL) {
+			fprintf(stderr, "Hash %d configured\n", id);
+			exit(EXIT_FAILURE);
+		}
 	}
-	printf(".");
-	fflush(stdout);
+	multihash_check(&mc, 0);
 
-	br_multihash_zero(&mc);
-	br_multihash_setimpl(&mc, br_sha1_ID, &br_sha1_vtable);
-	if (test_multihash_inner(&mc) != 258) {
-		fprintf(stderr, "Failed test count\n");
+	for (id = br_sha1_ID; id <= br_sha512_ID; id ++) {
+		br_multihash_zero(&mc);
+		br_multihash_setimpl(&mc, id, impl[id - br_sha1_ID]);
+		multihash_check(&mc, 258);
 	}
-	printf(".");
-	fflush(stdout);
-
-	br_multihash_zero(&mc);
-	br_multihash_setimpl(&mc, br_sha224_ID, &br_sha224_vtable);
-	if (test_multihash_inner(&mc) != 258) {
-		fprintf(stderr, "Failed test count\n");
-	}
-	printf(".");
-	fflush(stdout);
-
-	br_multihash_zero(&mc);
-	br_multihash_setimpl(&mc, br_sha256_ID, &br_sha256_vtable);
-	if (test_multihash_inner(&mc) != 258) {
-		fprintf(stderr, "Failed test count\n");
-	}
-	printf(".");
-	fflush(stdout);
-
-	br_multihash_zero(&mc);
-	br_multihash_setimpl(&mc, br_sha384_ID, &br_sha384_vtable);
-	if (test_multihash_inner(&mc) != 258) {
-		fprintf(stderr, "Failed test count\n");
-	}
-	printf(".");
-	fflush(stdout);
-
-	br_multihash_zero(&mc);
-	br_multihash_setimpl(&mc, br_sha512_ID, &br_sha512_vtable);
-	if (test_multihash_inner(&mc) != 258) {
-		fprintf(stderr, "Failed test count\n");
-	}
-	printf(".");
-	fflush(stdout);
 
 	br_multihash_zero(&mc);
 	br_multihash_setimpl(&mc, br_md5_ID, &br_md5_vtable);
-	br_multihash_setimpl(&mc, br_sha1_ID, &br_sha1_vtable);
-	br_multihash_setimpl(&mc, br_sha224_ID, &br_sha224_vtable);
-	br_multihash_setimpl(&mc, br_sha256_ID, &br_sha256_vtable);
-	br_multihash_setimpl(&mc, br_sha384_ID, &br_sha384_vtable);
-	br_multihash_setimpl(&mc, br_sha512_ID, &br_sha512_vtable);
-	if (test_multihash_inner(&mc) != 258 * 6) {
-		fprintf(stderr, "Failed test count\n");
+	for (id = br_sha1_ID; id <= br_sha512_ID; id ++) {
+		br_multihash_setimpl(&mc, id, impl[id - br_sha1_ID]);
 	}
-	printf(".");
-	fflush(stdout);
+	multihash_check(&mc, 258 * 5);
 
 	printf("done.\n");
 	fflush(stdout);
@@ -1582,6 +1529,152 @@ test_SHAKE(void)
 	fflush(stdout);
 }
 
+/*
+ * SHA-3 test vectors: the message of length 'len' is the byte sequence
+ * (j * 0x2F + 0x11) mod 256, for j = 0 to len-1. Lengths cover the
+ * empty message and each side of one and two blocks (the rate is 144,
+ * 136, 104 and 72 bytes for SHA3-224, -256, -384 and -512). Reference
+ * values computed with Python's hashlib.
+ */
+struct sha3_kat {
+	size_t len;
+	const char *ref;
+};
+
+static const struct sha3_kat KAT_SHA3_224[] = {
+	{ 0, "6b4e03423667dbb73b6e15454f0eb1abd4597f9a1b078e3f5b5a6bc7" },
+	{ 1, "3dfe6ff99b7cefc1756c533af4ddc0426ce1279b5bc79931174ca15f" },
+	{ 143, "76741e7752b4143c71f4a7373f06da6b7fa620d383946f4e7a274716" },
+	{ 144, "50bcb30a9009b949fcec08e2817ec3a48c5105aae769894670932963" },
+	{ 145, "ae8316b1f57263ab1929a5064b3659700a09fc6d34bf6776588b8b85" },
+	{ 287, "9271c698afaaa16649fa94d396fe0af6040dea880c712d3edec377bb" },
+	{ 288, "2723fee27d09d91ed75ba94b7f84e929f3281c9f7ce2eb945cd3d865" },
+	{ 289, "392265a6a9835f401ef56cbd60ebd97ee624d06380e2df441c027c38" },
+	{ 300, "9aa7e386864202677a52c76c5911588565da467145d2ce43702b522c" },
+	{ 0, NULL }
+};
+
+static const struct sha3_kat KAT_SHA3_256[] = {
+	{ 0, "a7ffc6f8bf1ed76651c14756a061d662f580ff4de43b49fa82d80a4b80f8434a" },
+	{ 1, "8d5cc459ce36eda1a075fb2a80696f455c96693ca7e619d1ebaa384c56ce4436" },
+	{ 135, "dccfad067b3d792213a73e1fc4a409ed8853c81f824f098d814b814b5b38f37b" },
+	{ 136, "1d7a92a74b3d6f160054413e9aabff8d24297131b7d1c1540865f76701f6c9d8" },
+	{ 137, "d9df76b97c63b57ce912764c011f3279d650ef63a579a3d11cb07ccf32ec36f1" },
+	{ 271, "07bf1ce7d874c83bafe81ea4cdcf376560e3108e9f019cf5d92a2f74b6eeed1d" },
+	{ 272, "183dd74f8a422f3db94851bed60bf302b16ee1b9a37ffd2daa2ddf2ec655269a" },
+	{ 273, "d0e733c1efe25920c63df870c6ea65e2f7223ad436aca410031e55009eb80636" },
+	{ 300, "5f81ffa8e68440dee3aa6c99aa5b6a03586882ba1e9e737cc49da7849d4ddbcb" },
+	{ 0, NULL }
+};
+
+static const struct sha3_kat KAT_SHA3_384[] = {
+	{ 0, "0c63a75b845e4f7d01107d852e4c2485c51a50aaaa94fc61995e71bbee983a2ac3713831264adb47fb6bd1e058d5f004" },
+	{ 1, "d2c9ab5282eedfde289f49e3af745509ec742cffa9ffe7069512acc3aae82889185ed4f7513686e8fb199cb7151d5e75" },
+	{ 103, "0409b02b6d95681692817eb1cc17bfb3f212b080a1d25ec6f3824b397f8f33920a87f5205c79637f1c88d7b6281cbd6b" },
+	{ 104, "826bb8b19b19056b3eb67ec7e404db9494ed298e8159daaab5b0a7b945ad72ee685bc28b2fc503a389e1a591a31f4d74" },
+	{ 105, "91fab590fb8396d184ad7a87e2a7e9a8feeb4a50944df0d7f9bd07a57f95c190480a8aabe4188e7c9d4f0d008eabcdef" },
+	{ 207, "a5fd0184a496899aa77bdd3593704a17b4dfc60b6fdcd065b59e947b1ec39532f04f32f779331feb5cf205d66d417f87" },
+	{ 208, "56eff441ec43192a962f5158aa9a7f97d5c3011e0e5a7cac646363ee56a3d147a2e2c2a3bcd56812dcd9efd163fbac19" },
+	{ 209, "b7d45bbe6ecffc2c7f8b5234206aa5f2472c126e86dbb87504b999fcce973bd7322d5597aa3ef00af2b7791a69779346" },
+	{ 300, "6c74dd2ffe4def61d253e0c1c766f3364910525adc4d94c085271d73bcd9485dcf7d2dfb249178aabcaf372f9841c229" },
+	{ 0, NULL }
+};
+
+static const struct sha3_kat KAT_SHA3_512[] = {
+	{ 0, "a69f73cca23a9ac5c8b567dc185a756e97c982164fe25859e0d1dcc1475c80a615b2123af1f5f94c11e3e9402c3ac558f500199d95b6d3e301758586281dcd26" },
+	{ 1, "c53ccfbba4f3c48a789117ce0971b52bd971661350e1a68c28abe7ab10572e2c48a5767431bb94b174aea1c735dd2da74690da9de5dbb6bfa32d83516e6a9314" },
+	{ 71, "3e4bd5175157f305029759368172ce594fdb8bcc99356323b8b88ebc4f4d5337a65fe603f5b718649cd6dbdc6249b1ecf9331c762d0df2ebb9a228bc389f9553" },
+	{ 72, "4c5c5d149d8b3880066b4fbfeec4f9d93de02c07faf9e6eaee039e1a5e0601376eea2184b435c541becc3cceed6db3d40fedba5acf171304893bb6b0f48f1a3e" },
+	{ 73, "e664ab503bfb57fabafda08e0ed941cb3e2b2833d736c5492a31128f7dc330fc20491265f35fb7fe115994a2bfa241a36397140b90616bab66e3208a0c244eac" },
+	{ 143, "08c0ed32096f47de5c0e32dbcbbf448f872529cbfb904f3b793cc108a7fddc9aa14d55c4a4bfe7a439fea6790f8ccbe0fa9e217b7dd71f3c51a0197ef8630f69" },
+	{ 144, "0508c1c90ad1a90f3693397f87530c6f76f151927851f90e736ac16c556516a3c6a8d9b1b73f64b86a7f7cf15ac797aa136b0708e0ac0998d2d86e4a4952abab" },
+	{ 145, "da8349a6efcc5acd1da4beee7d906e50222423ed0794865b4a76879f6f46a60d945c1afb71eab957fc1dcff6ebfa669b07bb4391896440b65ada02e7222cc62f" },
+	{ 300, "d5711c605f45bf7296dc20a6885ee39efab7eed0b203587cc6712163d23a7a1d429d0dc59a6662ada725b22d5e8eb777925258cc6cf0a11486b84a39c985b611" },
+	{ 0, NULL }
+};
+
+static void
+test_SHA3_KAT(int size, const struct sha3_kat *kat)
+{
+	size_t u;
+
+	for (u = 0; kat[u].ref != NULL; u ++) {
+		unsigned char msg[300], out[64], ref[64];
+		size_t len, ref_len, v;
+		br_sha3_context cc;
+
+		len = kat[u].len;
+		for (v = 0; v < len; v ++) {
+			msg[v] = (unsigned char)(v * 0x2F + 0x11);
+		}
+		ref_len = hextobin(ref, kat[u].ref);
+		if (ref_len != (size_t)size >> 3) {
+			fprintf(stderr, "SHA3 KAT: bad reference length\n");
+			exit(EXIT_FAILURE);
+		}
+
+		br_sha3_init(&cc, size);
+		br_sha3_update(&cc, msg, len);
+		br_sha3_out(&cc, out);
+		check_equals("SHA3 KAT 1", out, ref, ref_len);
+
+		br_sha3_init(&cc, size);
+		for (v = 0; v < len; v ++) {
+			br_sha3_update(&cc, msg + v, 1);
+		}
+		br_sha3_out(&cc, out);
+		check_equals("SHA3 KAT 2", out, ref, ref_len);
+
+		printf(".");
+		fflush(stdout);
+	}
+}
+
+static void
+test_SHA3_abc(int size, const char *sref)
+{
+	unsigned char out[64], ref[64];
+	size_t ref_len;
+	br_sha3_context cc;
+
+	ref_len = hextobin(ref, sref);
+	br_sha3_init(&cc, size);
+	br_sha3_update(&cc, "abc", 3);
+	br_sha3_out(&cc, out);
+	check_equals("SHA3 abc", out, ref, ref_len);
+	printf(".");
+	fflush(stdout);
+}
+
+static void
+test_SHA3(void)
+{
+	printf("Test SHA3: ");
+	fflush(stdout);
+
+	/* Hash of "abc", from the NIST CSRC FIPS 202 example files. */
+	test_SHA3_abc(224,
+		"e642824c3f8cf24ad09234ee7d3c766fc9a3a5168d0c94ad73b46fdf");
+	test_SHA3_abc(256,
+		"3a985da74fe225b2045c172d6bd390bd855f086e3e9d525b46bfe24511431532");
+	test_SHA3_abc(384,
+		"ec01498288516fc926459f58e2c6ad8df9b473cb0fc08c25"
+		"96da7cf0e49be4b298d88cea927ac7f539f1edf228376d25");
+	test_SHA3_abc(512,
+		"b751850b1a57168a5693cd924b6b096e08f621827444f70d884f5d0240d2712e"
+		"10e116e9192af3c91a7ec57647e3934057340b4cf408d5a56592f8274eec53f0");
+
+	printf(" ");
+	fflush(stdout);
+	test_SHA3_KAT(224, KAT_SHA3_224);
+	test_SHA3_KAT(256, KAT_SHA3_256);
+	test_SHA3_KAT(384, KAT_SHA3_384);
+	test_SHA3_KAT(512, KAT_SHA3_512);
+
+	printf(" done.\n");
+	fflush(stdout);
+}
+
 static void
 test_HMAC_DRBG(void)
 {
@@ -1707,18 +1800,6 @@ test_PRF(void)
 {
 	printf("Test TLS PRF: ");
 	fflush(stdout);
-
-	/*
-	 * Test vector taken from an email that was on:
-	 * http://www.imc.org/ietf-tls/mail-archive/msg01589.html
-	 * but no longer exists there; a version archived in 2008
-	 * can be found on http://www.archive.org/
-	 */
-	do_KAT_PRF(&br_tls10_prf,
-		"abababababababababababababababababababababababababababababababababababababababababababababababab",
-		"PRF Testvector",
-		"cdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcd",
-		"d3d4d1e349b5d515044666d51de32bab258cb521b6b053463e354832fd976754443bcf9a296519bc289abcbc1187e4ebd31e602353776c408aafb74cbc85eff69255f9788faa184cbb957a9819d84a5d7eb006eb459d3ae8de9810454b8b2d8f1afbc655a8c9a013");
 
 	/*
 	 * Test vectors are taken from:
@@ -9336,6 +9417,210 @@ test_modpow_i62(void)
 	fflush(stdout);
 }
 
+/*
+ * X25519 low-order points in TLS 1.2 ECDHE. RFC 8422 (section 5.11)
+ * requires that an all-zero X25519 shared secret be rejected. We run
+ * in-memory handshakes where one side uses a rogue EC implementation
+ * that sends the all-zero point as its public key and itself derives
+ * an all-zero premaster secret: the honest side must not complete the
+ * handshake.
+ */
+
+static const unsigned char *
+rogue_x25519_generator(int curve, size_t *len)
+{
+	return br_ec_c25519_m15.generator(curve, len);
+}
+
+static const unsigned char *
+rogue_x25519_order(int curve, size_t *len)
+{
+	return br_ec_c25519_m15.order(curve, len);
+}
+
+static size_t
+rogue_x25519_xoff(int curve, size_t *len)
+{
+	return br_ec_c25519_m15.xoff(curve, len);
+}
+
+static uint32_t
+rogue_x25519_mul(unsigned char *G, size_t Glen,
+	const unsigned char *x, size_t xlen, int curve)
+{
+	(void)x;
+	(void)xlen;
+	(void)curve;
+	memset(G, 0, Glen);
+	return 1;
+}
+
+static size_t
+rogue_x25519_mulgen(unsigned char *R,
+	const unsigned char *x, size_t xlen, int curve)
+{
+	(void)x;
+	(void)xlen;
+	(void)curve;
+	memset(R, 0, 32);
+	return 32;
+}
+
+static uint32_t
+rogue_x25519_muladd(unsigned char *A, const unsigned char *B, size_t len,
+	const unsigned char *x, size_t xlen,
+	const unsigned char *y, size_t ylen, int curve)
+{
+	(void)A; (void)B; (void)len; (void)x; (void)xlen;
+	(void)y; (void)ylen; (void)curve;
+	return 0;
+}
+
+static const br_ec_impl rogue_x25519 = {
+	(uint32_t)1 << BR_EC_curve25519,
+	&rogue_x25519_generator,
+	&rogue_x25519_order,
+	&rogue_x25519_xoff,
+	&rogue_x25519_mul,
+	&rogue_x25519_mulgen,
+	&rogue_x25519_muladd
+};
+
+static br_ssl_client_context x25519_cc;
+static br_x509_knownkey_context x25519_kc;
+static br_x509_minimal_context x25519_xc;
+static br_ssl_server_context x25519_sc;
+static unsigned char x25519_cbuf[BR_SSL_BUFSIZE_BIDI];
+static unsigned char x25519_sbuf[BR_SSL_BUFSIZE_BIDI];
+
+/*
+ * Run a handshake between the client and server; the side designated
+ * by 'rogue' (0 = none, 1 = client, 2 = server) uses the rogue EC
+ * implementation. Returned value is 1 if the handshake completed on
+ * both sides.
+ */
+static int
+x25519_handshake(int rogue)
+{
+	static const uint16_t suites[] = {
+		BR_TLS_ECDHE_RSA_WITH_AES_128_GCM_SHA256
+	};
+	static const unsigned char dummy_cert[] = { 0x30, 0x00 };
+	static const br_x509_certificate chain = {
+		(unsigned char *)dummy_cert, sizeof dummy_cert
+	};
+	br_ssl_engine_context *ce, *se;
+	int i;
+
+	br_ssl_client_init_full(&x25519_cc, &x25519_xc, NULL, 0);
+	br_x509_knownkey_init_rsa(&x25519_kc, &RSA_PK, BR_KEYTYPE_SIGN);
+	ce = &x25519_cc.eng;
+	br_ssl_engine_set_x509(ce, &x25519_kc.vtable);
+	br_ssl_engine_set_suites(ce, suites, 1);
+	br_ssl_engine_set_versions(ce, BR_TLS12, BR_TLS12);
+	br_ssl_engine_set_buffer(ce, x25519_cbuf, sizeof x25519_cbuf, 1);
+
+	br_ssl_server_init_full_rsa(&x25519_sc, &chain, 1, &RSA_SK);
+	se = &x25519_sc.eng;
+	br_ssl_engine_set_suites(se, suites, 1);
+	br_ssl_engine_set_buffer(se, x25519_sbuf, sizeof x25519_sbuf, 1);
+
+	/* Both sides offer only X25519. */
+	br_ssl_engine_set_ec(ce, rogue == 1 ? &rogue_x25519 : &br_ec_c25519_m15);
+	br_ssl_engine_set_ec(se, rogue == 2 ? &rogue_x25519 : &br_ec_c25519_m15);
+
+	if (!br_ssl_client_reset(&x25519_cc, "localhost", 0)
+		|| !br_ssl_server_reset(&x25519_sc))
+	{
+		fprintf(stderr, "engine reset failed\n");
+		exit(EXIT_FAILURE);
+	}
+
+	for (i = 0; i < 1000; i ++) {
+		unsigned char *s, *d;
+		size_t slen, dlen;
+		int progress;
+
+		progress = 0;
+		s = br_ssl_engine_sendrec_buf(ce, &slen);
+		d = br_ssl_engine_recvrec_buf(se, &dlen);
+		if (s != NULL && d != NULL) {
+			if (dlen > slen) {
+				dlen = slen;
+			}
+			memcpy(d, s, dlen);
+			br_ssl_engine_sendrec_ack(ce, dlen);
+			br_ssl_engine_recvrec_ack(se, dlen);
+			progress = 1;
+		}
+		s = br_ssl_engine_sendrec_buf(se, &slen);
+		d = br_ssl_engine_recvrec_buf(ce, &dlen);
+		if (s != NULL && d != NULL) {
+			if (dlen > slen) {
+				dlen = slen;
+			}
+			memcpy(d, s, dlen);
+			br_ssl_engine_sendrec_ack(se, dlen);
+			br_ssl_engine_recvrec_ack(ce, dlen);
+			progress = 1;
+		}
+		if ((br_ssl_engine_current_state(ce) & BR_SSL_SENDAPP)
+			&& (br_ssl_engine_current_state(se) & BR_SSL_SENDAPP))
+		{
+			if (ce->ecdhe_curve != BR_EC_curve25519) {
+				fprintf(stderr, "X25519 not negotiated\n");
+				exit(EXIT_FAILURE);
+			}
+			return 1;
+		}
+		if (!progress) {
+			break;
+		}
+	}
+	return 0;
+}
+
+static void
+test_SSL_X25519_zero(void)
+{
+	printf("Test SSL X25519 zero: ");
+	fflush(stdout);
+
+	if (!x25519_handshake(0)) {
+		fprintf(stderr, "honest handshake failed (client err=%d,"
+			" server err=%d)\n",
+			br_ssl_engine_last_error(&x25519_cc.eng),
+			br_ssl_engine_last_error(&x25519_sc.eng));
+		exit(EXIT_FAILURE);
+	}
+	printf(".");
+	fflush(stdout);
+
+	if (x25519_handshake(1)) {
+		fprintf(stderr, "server accepted an all-zero X25519 secret\n");
+		exit(EXIT_FAILURE);
+	}
+	printf(".");
+	fflush(stdout);
+
+	if (x25519_handshake(2)) {
+		fprintf(stderr, "client accepted an all-zero X25519 secret\n");
+		exit(EXIT_FAILURE);
+	}
+	if (br_ssl_engine_last_error(&x25519_cc.eng)
+		!= BR_ERR_INVALID_ALGORITHM)
+	{
+		fprintf(stderr, "unexpected client error: %d\n",
+			br_ssl_engine_last_error(&x25519_cc.eng));
+		exit(EXIT_FAILURE);
+	}
+	printf(".");
+	fflush(stdout);
+
+	printf(" done.\n");
+	fflush(stdout);
+}
+
 static int
 eq_name(const char *s1, const char *s2)
 {
@@ -9375,6 +9660,3035 @@ eq_name(const char *s1, const char *s2)
 	}
 }
 
+/*
+ * TLS 1.3 test vectors: the complete trace of RFC 8448, section 3
+ * (Simple 1-RTT Handshake, TLS_AES_128_GCM_SHA256, x25519).
+ */
+#include "tls13_rfc8448.h"
+
+#define TR(m)   rfc8448_ ## m, sizeof rfc8448_ ## m
+
+/*
+ * Hash of the concatenation of 'n' handshake messages.
+ */
+static void
+tls13_transcript(unsigned char *out, int n, ...)
+{
+	br_sha256_context sc;
+	va_list ap;
+	int i;
+
+	br_sha256_init(&sc);
+	va_start(ap, n);
+	for (i = 0; i < n; i ++) {
+		const void *m;
+		size_t len;
+
+		m = va_arg(ap, const void *);
+		len = va_arg(ap, size_t);
+		br_sha256_update(&sc, m, len);
+	}
+	va_end(ap);
+	br_sha256_out(&sc, out);
+}
+
+/*
+ * TLS 1.3 key schedule: every secret, traffic key, IV and Finished value
+ * of RFC 8448, recomputed from the X25519 key pair and the handshake
+ * messages.
+ */
+static void
+test_TLS13_keysched(void)
+{
+	const br_hash_class *dig;
+	const br_ec_impl *iec;
+	unsigned char shared[32], priv[32], th[32], tmp[32], v[32];
+	unsigned char early[32], hs[32], master[32];
+	unsigned char c_hs[32], s_hs[32], c_ap[32], s_ap[32];
+	unsigned char zeros[32];
+	unsigned char key[16], iv[12];
+	size_t u;
+
+	printf("Test TLS 1.3 key schedule: ");
+	fflush(stdout);
+
+	dig = &br_sha256_vtable;
+	memset(zeros, 0, sizeof zeros);
+
+	/*
+	 * (EC)DHE shared secret. BearSSL takes the X25519 multiplier in
+	 * big-endian order, while RFC 7748 (and RFC 8448) encode the
+	 * private key in little-endian order: reverse it.
+	 */
+	iec = br_ec_get_default();
+	for (u = 0; u < 32; u ++) {
+		priv[u] = rfc8448_client_x25519_priv[31 - u];
+	}
+	memcpy(shared, rfc8448_server_x25519_pub, 32);
+	if (iec->mul(shared, 32, priv, 32, BR_EC_curve25519) != 1) {
+		fprintf(stderr, "X25519 failed\n");
+		exit(EXIT_FAILURE);
+	}
+	check_equals("TLS13 x25519", shared, rfc8448_ecdhe_shared, 32);
+
+	/* Early secret (no PSK) and "derived". */
+	br_tls13_hkdf_extract(dig, NULL, 0, zeros, 32, early);
+	check_equals("TLS13 early secret", early, rfc8448_early_secret, 32);
+	br_tls13_derive_secret_empty(dig, early, "derived", tmp);
+	check_equals("TLS13 derived (hs)", tmp,
+		rfc8448_derived_for_handshake, 32);
+
+	/* Handshake secret and handshake traffic secrets. */
+	br_tls13_hkdf_extract(dig, tmp, 32, shared, 32, hs);
+	check_equals("TLS13 handshake secret", hs,
+		rfc8448_handshake_secret, 32);
+	tls13_transcript(th, 2, TR(msg_client_hello), TR(msg_server_hello));
+	br_tls13_derive_secret(dig, hs, "c hs traffic", th, c_hs);
+	check_equals("TLS13 c hs traffic", c_hs, rfc8448_c_hs_traffic, 32);
+	br_tls13_derive_secret(dig, hs, "s hs traffic", th, s_hs);
+	check_equals("TLS13 s hs traffic", s_hs, rfc8448_s_hs_traffic, 32);
+
+	/* Master secret. */
+	br_tls13_derive_secret_empty(dig, hs, "derived", tmp);
+	check_equals("TLS13 derived (master)", tmp,
+		rfc8448_derived_for_master, 32);
+	br_tls13_hkdf_extract(dig, tmp, 32, zeros, 32, master);
+	check_equals("TLS13 master secret", master,
+		rfc8448_master_secret, 32);
+
+	/* Handshake traffic keys. */
+	br_tls13_expand_label(dig, s_hs, "key", NULL, 0, key, sizeof key);
+	check_equals("TLS13 s hs key", key, rfc8448_s_hs_key, 16);
+	br_tls13_expand_label(dig, s_hs, "iv", NULL, 0, iv, sizeof iv);
+	check_equals("TLS13 s hs iv", iv, rfc8448_s_hs_iv, 12);
+	br_tls13_expand_label(dig, c_hs, "key", NULL, 0, key, sizeof key);
+	check_equals("TLS13 c hs key", key, rfc8448_c_hs_key, 16);
+	br_tls13_expand_label(dig, c_hs, "iv", NULL, 0, iv, sizeof iv);
+	check_equals("TLS13 c hs iv", iv, rfc8448_c_hs_iv, 12);
+
+	/* Server Finished (transcript up to CertificateVerify). */
+	tls13_transcript(th, 5, TR(msg_client_hello), TR(msg_server_hello),
+		TR(msg_encrypted_extensions), TR(msg_certificate),
+		TR(msg_certificate_verify));
+	br_tls13_expand_label(dig, s_hs, "finished", NULL, 0, v, 32);
+	check_equals("TLS13 s finished key", v, rfc8448_s_finished_key, 32);
+	br_tls13_finished(dig, s_hs, th, v);
+	check_equals("TLS13 s verify_data", v, rfc8448_s_verify_data, 32);
+	check_equals("TLS13 s Finished msg", rfc8448_msg_server_finished + 4,
+		v, 32);
+
+	/* Application secrets (transcript up to server Finished). */
+	tls13_transcript(th, 6, TR(msg_client_hello), TR(msg_server_hello),
+		TR(msg_encrypted_extensions), TR(msg_certificate),
+		TR(msg_certificate_verify), TR(msg_server_finished));
+	br_tls13_derive_secret(dig, master, "c ap traffic", th, c_ap);
+	check_equals("TLS13 c ap traffic", c_ap, rfc8448_c_ap_traffic, 32);
+	br_tls13_derive_secret(dig, master, "s ap traffic", th, s_ap);
+	check_equals("TLS13 s ap traffic", s_ap, rfc8448_s_ap_traffic, 32);
+	br_tls13_derive_secret(dig, master, "exp master", th, v);
+	check_equals("TLS13 exp master", v, rfc8448_exp_master, 32);
+
+	/* Client Finished (same transcript). */
+	br_tls13_expand_label(dig, c_hs, "finished", NULL, 0, v, 32);
+	check_equals("TLS13 c finished key", v, rfc8448_c_finished_key, 32);
+	br_tls13_finished(dig, c_hs, th, v);
+	check_equals("TLS13 c verify_data", v, rfc8448_c_verify_data, 32);
+	check_equals("TLS13 c Finished msg", rfc8448_msg_client_finished + 4,
+		v, 32);
+
+	/* Resumption master secret (transcript up to client Finished). */
+	tls13_transcript(th, 7, TR(msg_client_hello), TR(msg_server_hello),
+		TR(msg_encrypted_extensions), TR(msg_certificate),
+		TR(msg_certificate_verify), TR(msg_server_finished),
+		TR(msg_client_finished));
+	br_tls13_derive_secret(dig, master, "res master", th, v);
+	check_equals("TLS13 res master", v, rfc8448_res_master, 32);
+
+	/* Application traffic keys. */
+	br_tls13_expand_label(dig, s_ap, "key", NULL, 0, key, sizeof key);
+	check_equals("TLS13 s ap key", key, rfc8448_s_ap_key, 16);
+	br_tls13_expand_label(dig, s_ap, "iv", NULL, 0, iv, sizeof iv);
+	check_equals("TLS13 s ap iv", iv, rfc8448_s_ap_iv, 12);
+	br_tls13_expand_label(dig, c_ap, "key", NULL, 0, key, sizeof key);
+	check_equals("TLS13 c ap key", key, rfc8448_c_ap_key, 16);
+	br_tls13_expand_label(dig, c_ap, "iv", NULL, 0, iv, sizeof iv);
+	check_equals("TLS13 c ap iv", iv, rfc8448_c_ap_iv, 12);
+
+	printf("done.\n");
+	fflush(stdout);
+}
+
+/* Record engine context, as a pointer to its generic vtable field. */
+#define OC(ctx)   ((const br_sslrec_out_class **)(void *)&(ctx).vtable)
+#define IC(ctx)   ((const br_sslrec_in_class **)(void *)&(ctx).vtable)
+
+/*
+ * Encrypt 'pld' as a TLS 1.3 record of type 'type' with the engine 'oc'
+ * and compare with 'rec'; then decrypt 'rec' with 'ic' and check the
+ * content and inner type. Both engines advance their sequence number.
+ */
+static void
+tls13_check_record(const char *banner,
+	const br_sslrec_out_class **oc, const br_sslrec_in_class **ic,
+	int type, const unsigned char *pld, size_t pld_len,
+	const unsigned char *rec, size_t rec_len)
+{
+	unsigned char buf[1024];
+	unsigned char *r;
+	size_t start, end, len;
+
+	if (pld_len + 22 > sizeof buf || rec_len > sizeof buf) {
+		fprintf(stderr, "%s: buffer too small\n", banner);
+		exit(EXIT_FAILURE);
+	}
+
+	start = 5;
+	end = sizeof buf;
+	(*oc)->max_plaintext(oc, &start, &end);
+	if (start != 5 || end != sizeof buf - 17) {
+		fprintf(stderr, "%s: wrong max_plaintext (%lu, %lu)\n",
+			banner, (unsigned long)start, (unsigned long)end);
+		exit(EXIT_FAILURE);
+	}
+	memcpy(buf + 5, pld, pld_len);
+	len = pld_len;
+	r = (*oc)->encrypt(oc, type, 0x0303, buf + 5, &len);
+	if (r != buf || len != rec_len) {
+		fprintf(stderr, "%s: wrong encrypted length %lu (exp. %lu)\n",
+			banner, (unsigned long)len, (unsigned long)rec_len);
+		exit(EXIT_FAILURE);
+	}
+	check_equals(banner, r, rec, rec_len);
+
+	memcpy(buf, rec, rec_len);
+	if (!(*ic)->check_length(ic, rec_len - 5)) {
+		fprintf(stderr, "%s: length rejected\n", banner);
+		exit(EXIT_FAILURE);
+	}
+	len = rec_len - 5;
+	r = (*ic)->decrypt(ic, 23, 0x0303, buf + 5, &len);
+	if (r == NULL || len != pld_len + 1 || r[pld_len] != type) {
+		fprintf(stderr, "%s: decryption failed\n", banner);
+		exit(EXIT_FAILURE);
+	}
+	check_equals(banner, r, pld, pld_len);
+}
+
+/*
+ * Initialise a pair of TLS 1.3 GCM engines (output, input) with the
+ * same key and IV.
+ */
+static void
+tls13_gcm_pair(br_sslrec_gcm13_context *out, br_sslrec_gcm13_context *in,
+	const unsigned char *key, size_t key_len, const unsigned char *iv)
+{
+	br_sslrec_out_gcm13_vtable.init(&out->vtable.out,
+		&br_aes_ct_ctr_vtable, key, key_len, &br_ghash_ctmul, iv);
+	br_sslrec_in_gcm13_vtable.init(&in->vtable.in,
+		&br_aes_ct_ctr_vtable, key, key_len, &br_ghash_ctmul, iv);
+}
+
+/*
+ * TLS 1.3 record protection with AES-GCM: the seven protected records of
+ * RFC 8448, encrypted and decrypted with the keys and IVs of the trace.
+ */
+static void
+test_TLS13_RFC8448_records(void)
+{
+	br_sslrec_gcm13_context out, in;
+
+	printf("Test TLS 1.3 RFC 8448 records: ");
+	fflush(stdout);
+
+	/* Server encrypted flight: EE, Certificate, CV, Finished. */
+	tls13_gcm_pair(&out, &in, TR(s_hs_key), rfc8448_s_hs_iv);
+	tls13_check_record("TLS13 server hs record", OC(out), IC(in),
+		22, TR(pld_server_hs), TR(rec_server_hs));
+
+	/* Client Finished, under the client handshake keys. */
+	tls13_gcm_pair(&out, &in, TR(c_hs_key), rfc8448_c_hs_iv);
+	tls13_check_record("TLS13 client Finished record", OC(out), IC(in),
+		22, TR(pld_client_finished), TR(rec_client_finished));
+
+	/* Server application keys: NewSessionTicket, data, alert. */
+	tls13_gcm_pair(&out, &in, TR(s_ap_key), rfc8448_s_ap_iv);
+	tls13_check_record("TLS13 server NST record", OC(out), IC(in),
+		22, TR(pld_server_nst), TR(rec_server_nst));
+	tls13_check_record("TLS13 server app record", OC(out), IC(in),
+		23, TR(pld_server_app), TR(rec_server_app));
+	tls13_check_record("TLS13 server alert record", OC(out), IC(in),
+		21, TR(pld_server_alert), TR(rec_server_alert));
+
+	/* Client application keys: data, alert. */
+	tls13_gcm_pair(&out, &in, TR(c_ap_key), rfc8448_c_ap_iv);
+	tls13_check_record("TLS13 client app record", OC(out), IC(in),
+		23, TR(pld_client_app), TR(rec_client_app));
+	tls13_check_record("TLS13 client alert record", OC(out), IC(in),
+		21, TR(pld_client_alert), TR(rec_client_alert));
+
+	printf("done.\n");
+	fflush(stdout);
+}
+
+/*
+ * Negative and boundary cases of a TLS 1.3 record engine. 'oc'/'ic' and
+ * 'oc2'/'ic2' are two fresh pairs of engines with the same key and IV.
+ */
+static void
+tls13_record_edge_cases(const char *name,
+	const br_sslrec_out_class **oc, const br_sslrec_in_class **ic,
+	const br_sslrec_out_class **oc2, const br_sslrec_in_class **ic2)
+{
+	unsigned char buf[64];
+	unsigned char *r;
+	size_t len, u;
+
+	/*
+	 * Tampered tag (0), different record version in the additional
+	 * data (1), wrong outer record type (2).
+	 */
+	for (u = 0; u < 3; u ++) {
+		memset(buf + 5, 0x41, 10);
+		len = 10;
+		r = (*oc)->encrypt(oc, 23, 0x0303, buf + 5, &len);
+		if (u == 0) {
+			r[len - 1] ^= 0x01;
+		}
+		len -= 5;
+		r = (*ic)->decrypt(ic, u == 2 ? 22 : 23,
+			u == 1 ? 0x0302 : 0x0303, buf + 5, &len);
+		if (r != NULL) {
+			fprintf(stderr, "%s: bad record %u accepted\n",
+				name, (unsigned)u);
+			exit(EXIT_FAILURE);
+		}
+	}
+
+	/*
+	 * An inner plaintext made only of zeros (no content type) must be
+	 * rejected: encrypt with content type 0 and no content. The first
+	 * pair is out of sync after the failures above: use the second.
+	 */
+	len = 0;
+	(*oc2)->encrypt(oc2, 0, 0x0303, buf + 5, &len);
+	len -= 5;
+	if ((*ic2)->decrypt(ic2, 23, 0x0303, buf + 5, &len) != NULL) {
+		fprintf(stderr, "%s: all-zero inner plaintext accepted\n",
+			name);
+		exit(EXIT_FAILURE);
+	}
+
+	/* Length limits. */
+	if ((*ic)->check_length(ic, 16) || !(*ic)->check_length(ic, 17)
+		|| !(*ic)->check_length(ic, 16384 + 256)
+		|| (*ic)->check_length(ic, 16384 + 257))
+	{
+		fprintf(stderr, "%s: wrong length limits\n", name);
+		exit(EXIT_FAILURE);
+	}
+}
+
+static const unsigned char tls13_test_key[32] = { 1, 2, 3, 4, 5, 6, 7, 8 };
+static const unsigned char tls13_test_iv[12] = { 9, 10, 11, 12 };
+
+static void
+test_TLS13_records_gcm(void)
+{
+	br_sslrec_gcm13_context o1, i1, o2, i2;
+
+	printf("Test TLS 1.3 GCM records: ");
+	fflush(stdout);
+
+	tls13_gcm_pair(&o1, &i1, tls13_test_key, 16, tls13_test_iv);
+	tls13_gcm_pair(&o2, &i2, tls13_test_key, 16, tls13_test_iv);
+	tls13_record_edge_cases("GCM13", OC(o1), IC(i1), OC(o2), IC(i2));
+
+	printf("done.\n");
+	fflush(stdout);
+}
+
+/*
+ * Initialise a pair of TLS 1.3 ChaCha20+Poly1305 engines (output,
+ * input) with the same key and IV.
+ */
+static void
+tls13_chapol_pair(br_sslrec_chapol_context *out,
+	br_sslrec_chapol_context *in,
+	const unsigned char *key, const unsigned char *iv)
+{
+	br_sslrec_out_chapol13_vtable.init(&out->vtable.out,
+		&br_chacha20_ct_run, &br_poly1305_ctmul_run, key, iv);
+	br_sslrec_in_chapol13_vtable.init(&in->vtable.in,
+		&br_chacha20_ct_run, &br_poly1305_ctmul_run, key, iv);
+}
+
+/*
+ * TLS 1.3 record protection with ChaCha20+Poly1305. RFC 8448 has no
+ * ChaCha20 trace: the exact encoding is covered by interoperability
+ * tests; here, edge cases and a round trip over many sizes up to the
+ * maximum plaintext, with the inner type preserved.
+ */
+static void
+test_TLS13_records_chapol(void)
+{
+	br_sslrec_chapol_context o1, i1, o2, i2;
+	unsigned char buf[16384 + 256 + 5];
+	unsigned char *r;
+	size_t len, u, start, end;
+
+	printf("Test TLS 1.3 ChaCha20 records: ");
+	fflush(stdout);
+
+	tls13_chapol_pair(&o1, &i1, tls13_test_key, tls13_test_iv);
+	tls13_chapol_pair(&o2, &i2, tls13_test_key, tls13_test_iv);
+	tls13_record_edge_cases("ChaPol13", OC(o1), IC(i1), OC(o2), IC(i2));
+
+	tls13_chapol_pair(&o1, &i1, tls13_test_key, tls13_test_iv);
+	start = 5;
+	end = sizeof buf;
+	(*OC(o1))->max_plaintext(OC(o1), &start, &end);
+	if (end - start != 16384) {
+		fprintf(stderr, "ChaPol13: max plaintext %lu\n",
+			(unsigned long)(end - start));
+		exit(EXIT_FAILURE);
+	}
+	for (u = 0; u <= 16384; u += (u < 64) ? 1 : 4093) {
+		size_t v;
+		int type;
+
+		type = (u & 1) ? 23 : 22;
+		for (v = 0; v < u; v ++) {
+			buf[5 + v] = (unsigned char)(v * 7 + u);
+		}
+		len = u;
+		r = (*OC(o1))->encrypt(OC(o1), type, 0x0303, buf + 5, &len);
+		if (r != buf || len != u + 22 || buf[0] != 23
+			|| buf[1] != 3 || buf[2] != 3
+			|| (size_t)((buf[3] << 8) | buf[4]) != u + 17)
+		{
+			fprintf(stderr, "ChaPol13: bad record header (%lu)\n",
+				(unsigned long)u);
+			exit(EXIT_FAILURE);
+		}
+		len -= 5;
+		r = (*IC(i1))->decrypt(IC(i1), 23, 0x0303, buf + 5, &len);
+		if (r == NULL || len != u + 1 || r[u] != type) {
+			fprintf(stderr, "ChaPol13: round trip failed (%lu)\n",
+				(unsigned long)u);
+			exit(EXIT_FAILURE);
+		}
+		for (v = 0; v < u; v ++) {
+			if (r[v] != (unsigned char)(v * 7 + u)) {
+				fprintf(stderr, "ChaPol13: wrong plaintext\n");
+				exit(EXIT_FAILURE);
+			}
+		}
+	}
+
+	printf("done.\n");
+	fflush(stdout);
+}
+
+/*
+ * TLS 1.3 key switches of the SSL engine: keys and IV derived from the
+ * RFC 8448 server handshake traffic secret must produce (and accept)
+ * the server's encrypted handshake record of the trace.
+ */
+static void
+test_TLS13_engine_switch(void)
+{
+	static br_ssl_engine_context eo, ei;
+	br_ssl_engine_context *e;
+	unsigned char buf[1024];
+	unsigned char *r;
+	size_t len;
+	int i;
+
+	printf("Test TLS 1.3 engine key switch: ");
+	fflush(stdout);
+
+	for (i = 0; i < 2; i ++) {
+		e = (i == 0) ? &eo : &ei;
+		memset(e, 0, sizeof *e);
+		br_ssl_engine_set_hash(e, br_sha256_ID, &br_sha256_vtable);
+		br_ssl_engine_set_aes_ctr(e, &br_aes_ct_ctr_vtable);
+		br_ssl_engine_set_ghash(e, &br_ghash_ctmul);
+		br_ssl_engine_set_gcm13(e,
+			&br_sslrec_in_gcm13_vtable, &br_sslrec_out_gcm13_vtable);
+	}
+
+	/* Unknown suite, missing ChaCha20 implementations. */
+	if (br_ssl_engine_tls13_switch_out(&eo, 0xC02F, rfc8448_s_hs_traffic)
+		|| br_ssl_engine_tls13_switch_out(&eo,
+			BR_TLS_CHACHA20_POLY1305_SHA256, rfc8448_s_hs_traffic))
+	{
+		fprintf(stderr, "switch accepted an unusable suite\n");
+		exit(EXIT_FAILURE);
+	}
+
+	if (!br_ssl_engine_tls13_switch_out(&eo,
+		BR_TLS_AES_128_GCM_SHA256, rfc8448_s_hs_traffic)
+		|| !br_ssl_engine_tls13_switch_in(&ei,
+		BR_TLS_AES_128_GCM_SHA256, rfc8448_s_hs_traffic))
+	{
+		fprintf(stderr, "switch failed\n");
+		exit(EXIT_FAILURE);
+	}
+	if (eo.incrypt || !ei.incrypt) {
+		fprintf(stderr, "wrong incrypt flag after switch\n");
+		exit(EXIT_FAILURE);
+	}
+
+	memcpy(buf + 5, rfc8448_pld_server_hs, sizeof rfc8448_pld_server_hs);
+	len = sizeof rfc8448_pld_server_hs;
+	r = eo.out.vtable->encrypt(&eo.out.vtable, 22, 0x0303, buf + 5, &len);
+	if (len != sizeof rfc8448_rec_server_hs) {
+		fprintf(stderr, "wrong record length\n");
+		exit(EXIT_FAILURE);
+	}
+	check_equals("TLS13 engine switch out", r, rfc8448_rec_server_hs, len);
+
+	len -= 5;
+	r = ei.in.vtable->decrypt(&ei.in.vtable, 23, 0x0303, buf + 5, &len);
+	if (r == NULL || len != sizeof rfc8448_pld_server_hs + 1) {
+		fprintf(stderr, "decryption failed\n");
+		exit(EXIT_FAILURE);
+	}
+	check_equals("TLS13 engine switch in", r, rfc8448_pld_server_hs,
+		sizeof rfc8448_pld_server_hs);
+
+	printf("done.\n");
+	fflush(stdout);
+}
+
+/*
+ * TLS 1.3 downgrade protection: a client offering TLS 1.3 receives a
+ * TLS 1.2 ServerHello (ECDHE_RSA_WITH_AES_128_GCM_SHA256, no extension)
+ * whose random ends with 'tail'. Returned value is the client error
+ * after processing it (0: waiting for the server Certificate).
+ */
+static br_ssl_client_context dg_cc;
+static br_x509_minimal_context dg_xc;
+static unsigned char dg_buf[BR_SSL_BUFSIZE_BIDI];
+
+/*
+ * Discard the records an engine has to send.
+ */
+static void
+drain_records(br_ssl_engine_context *eng)
+{
+	unsigned char *buf;
+	size_t len;
+
+	while ((buf = br_ssl_engine_sendrec_buf(eng, &len)) != NULL) {
+		br_ssl_engine_sendrec_ack(eng, len);
+	}
+}
+
+/*
+ * Give an engine the bytes in rec[] (as much as it accepts), discarding
+ * the records it sends before.
+ */
+static void
+push_records(br_ssl_engine_context *eng, const unsigned char *rec,
+	size_t rec_len)
+{
+	unsigned char *buf;
+	size_t len, off;
+
+	drain_records(eng);
+	off = 0;
+	while (off < rec_len) {
+		buf = br_ssl_engine_recvrec_buf(eng, &len);
+		if (buf == NULL) {
+			break;
+		}
+		if (len > rec_len - off) {
+			len = rec_len - off;
+		}
+		memcpy(buf, rec + off, len);
+		br_ssl_engine_recvrec_ack(eng, len);
+		off += len;
+	}
+}
+
+/*
+ * Same as push_records(), also discarding the records the engine sends
+ * after. Returned value is the engine error after processing them (a
+ * fatal alert counts once sent).
+ */
+static int
+feed_records(br_ssl_engine_context *eng, const unsigned char *rec,
+	size_t rec_len)
+{
+	push_records(eng, rec, rec_len);
+	drain_records(eng);
+	return br_ssl_engine_last_error(eng);
+}
+
+/*
+ * Send the client a ServerHello for 'version' (also the record version)
+ * and 'suite', with no extension, whose random ends with 'tail'.
+ * Returned value is the client error after processing it.
+ */
+static int
+scripted_server_hello(br_ssl_client_context *cc, unsigned version,
+	unsigned suite, const unsigned char *tail)
+{
+	unsigned char rec[47];
+
+	/* Record header, ServerHello header, version, random. */
+	rec[0] = 22;
+	br_enc16be(rec + 1, version);
+	br_enc16be(rec + 3, sizeof rec - 5);
+	rec[5] = 2;
+	rec[6] = 0;
+	rec[7] = 0;
+	rec[8] = (unsigned char)(sizeof rec - 9);
+	br_enc16be(rec + 9, version);
+	memset(rec + 11, 0x55, 24);
+	memcpy(rec + 35, tail, 8);
+	/* Empty session ID, cipher suite, null compression. */
+	rec[43] = 0;
+	br_enc16be(rec + 44, suite);
+	rec[46] = 0;
+	return feed_records(&cc->eng, rec, sizeof rec);
+}
+
+/*
+ * A TLS 1.2 ServerHello (ECDHE_RSA_WITH_AES_128_GCM_SHA256) whose random
+ * ends with 'tail', see scripted_server_hello().
+ */
+static int
+tls12_server_hello(br_ssl_client_context *cc, const unsigned char *tail)
+{
+	return scripted_server_hello(cc, BR_TLS12,
+		BR_TLS_ECDHE_RSA_WITH_AES_128_GCM_SHA256, tail);
+}
+
+static int
+downgrade_try(const unsigned char *tail, unsigned vmin, unsigned vmax)
+{
+	static const uint16_t suites[] = {
+		BR_TLS_AES_128_GCM_SHA256,
+		BR_TLS_ECDHE_RSA_WITH_AES_128_GCM_SHA256
+	};
+	const unsigned char *buf;
+	size_t len;
+
+	br_ssl_client_init_full(&dg_cc, &dg_xc, NULL, 0);
+	br_ssl_engine_set_versions(&dg_cc.eng, vmin, vmax);
+	if (vmax >= BR_TLS13) {
+		br_ssl_engine_set_suites(&dg_cc.eng, suites, 2);
+	} else {
+		br_ssl_engine_set_suites(&dg_cc.eng, suites + 1, 1);
+	}
+	br_ssl_engine_set_buffer(&dg_cc.eng, dg_buf, sizeof dg_buf, 1);
+	br_ssl_engine_inject_entropy(&dg_cc.eng, "downgrade test", 14);
+	if (!br_ssl_client_reset(&dg_cc, "localhost", 0)) {
+		return -1;
+	}
+	/* The first record is never marked as TLS 1.3. */
+	buf = br_ssl_engine_sendrec_buf(&dg_cc.eng, &len);
+	if (buf == NULL || len < 5 || br_dec16be(buf + 1) != BR_TLS12) {
+		return -1;
+	}
+	return tls12_server_hello(&dg_cc, tail);
+}
+
+static void
+test_TLS13_downgrade(void)
+{
+	static const unsigned char sentinel12[] = "DOWNGRD\x01";
+	static const unsigned char sentinel11[] = "DOWNGRD\x00";
+	static const unsigned char plain[] = "\x55\x55\x55\x55\x55\x55\x55\x55";
+	int err;
+
+	printf("Test TLS 1.3 downgrade protection: ");
+	fflush(stdout);
+
+	err = downgrade_try(plain, BR_TLS12, BR_TLS13);
+	if (err != 0) {
+		fprintf(stderr, "plain TLS 1.2 ServerHello rejected: %d\n", err);
+		exit(EXIT_FAILURE);
+	}
+	err = downgrade_try(sentinel12, BR_TLS12, BR_TLS13);
+	if (err != BR_ERR_DOWNGRADE) {
+		fprintf(stderr, "TLS 1.2 sentinel not detected: %d\n", err);
+		exit(EXIT_FAILURE);
+	}
+	err = downgrade_try(sentinel11, BR_TLS12, BR_TLS13);
+	if (err != BR_ERR_DOWNGRADE) {
+		fprintf(stderr, "TLS 1.1 sentinel not detected: %d\n", err);
+		exit(EXIT_FAILURE);
+	}
+	/* A client that does not offer TLS 1.3 does not check. */
+	err = downgrade_try(sentinel12, BR_TLS12, BR_TLS12);
+	if (err != 0) {
+		fprintf(stderr, "sentinel checked without TLS 1.3: %d\n", err);
+		exit(EXIT_FAILURE);
+	}
+	/* A client that supports only TLS 1.3 refuses TLS 1.2. */
+	err = downgrade_try(plain, BR_TLS13, BR_TLS13);
+	if (err != BR_ERR_UNSUPPORTED_VERSION) {
+		fprintf(stderr, "TLS 1.2 accepted by TLS 1.3 only: %d\n", err);
+		exit(EXIT_FAILURE);
+	}
+
+	printf("done.\n");
+	fflush(stdout);
+}
+
+#define SCRIPTED_CH_LEN       62
+#define SCRIPTED_CH_SIG_OFF   58
+
+/*
+ * Write in ch[] (SCRIPTED_CH_LEN bytes) a ClientHello record for
+ * 'version' and one cipher suite: empty session ID, null compression,
+ * and a signature_algorithms extension with SHA-256 for RSA (at offset
+ * SCRIPTED_CH_SIG_OFF) and ECDSA.
+ */
+static void
+scripted_client_hello(unsigned char *ch, unsigned version, unsigned suite)
+{
+	ch[0] = 22;
+	br_enc16be(ch + 1, 0x0301);
+	br_enc16be(ch + 3, SCRIPTED_CH_LEN - 5);
+	ch[5] = 1;
+	ch[6] = 0;
+	ch[7] = 0;
+	ch[8] = SCRIPTED_CH_LEN - 9;
+	br_enc16be(ch + 9, version);
+	memset(ch + 11, 0x55, 32);
+	ch[43] = 0;
+	br_enc16be(ch + 44, 2);
+	br_enc16be(ch + 46, suite);
+	ch[48] = 1;
+	ch[49] = 0;
+	br_enc16be(ch + 50, 10);
+	br_enc16be(ch + 52, 0x000D);
+	br_enc16be(ch + 54, 6);
+	br_enc16be(ch + 56, 4);
+	br_enc16be(ch + 58, 0x0401);
+	br_enc16be(ch + 60, 0x0403);
+}
+
+/*
+ * TLS 1.2 is the minimum version: br_ssl_engine_set_versions() raises
+ * lower values to TLS 1.2, a client rejects a TLS 1.1 ServerHello and
+ * a server answers a TLS 1.1 ClientHello with a protocol_version alert
+ * (both with ECDHE_RSA_WITH_AES_128_CBC_SHA, a suite that TLS 1.1
+ * allows, offered by both full profiles), also when a lower minimum
+ * version is written in the context directly.
+ */
+static br_ssl_server_context mv_sc;
+static unsigned char mv_sbuf[BR_SSL_BUFSIZE_BIDI];
+
+static void
+test_TLS12_min_version(void)
+{
+	static const unsigned char tail[] = "\x55\x55\x55\x55\x55\x55\x55\x55";
+	static const unsigned char dummy_cert[] = { 0x30, 0x00 };
+	static const br_x509_certificate chain = {
+		(unsigned char *)dummy_cert, sizeof dummy_cert
+	};
+	unsigned char ch[SCRIPTED_CH_LEN];
+	int err;
+
+	printf("Test TLS 1.2 minimum version: ");
+	fflush(stdout);
+
+	br_ssl_client_init_full(&dg_cc, &dg_xc, NULL, 0);
+	br_ssl_engine_set_versions(&dg_cc.eng, 0x0301, 0x0302);
+	if (dg_cc.eng.version_min != BR_TLS12
+		|| dg_cc.eng.version_max != BR_TLS12)
+	{
+		fprintf(stderr, "versions not raised: 0x%04X 0x%04X\n",
+			dg_cc.eng.version_min, dg_cc.eng.version_max);
+		exit(EXIT_FAILURE);
+	}
+	printf(".");
+	fflush(stdout);
+
+	br_ssl_client_init_full(&dg_cc, &dg_xc, NULL, 0);
+	br_ssl_engine_set_versions(&dg_cc.eng, 0x0301, BR_TLS12);
+	br_ssl_engine_set_buffer(&dg_cc.eng, dg_buf, sizeof dg_buf, 1);
+	br_ssl_engine_inject_entropy(&dg_cc.eng, "min version", 11);
+	if (!br_ssl_client_reset(&dg_cc, "localhost", 0)) {
+		fprintf(stderr, "client reset failed\n");
+		exit(EXIT_FAILURE);
+	}
+	err = scripted_server_hello(&dg_cc, 0x0302,
+		BR_TLS_ECDHE_RSA_WITH_AES_128_CBC_SHA, tail);
+	if (err != BR_ERR_UNSUPPORTED_VERSION) {
+		fprintf(stderr, "TLS 1.1 ServerHello: error %d\n", err);
+		exit(EXIT_FAILURE);
+	}
+	printf(".");
+	fflush(stdout);
+
+	/* Also with a lower minimum written in the context directly. */
+	br_ssl_client_init_full(&dg_cc, &dg_xc, NULL, 0);
+	dg_cc.eng.version_min = 0x0301;
+	br_ssl_engine_set_buffer(&dg_cc.eng, dg_buf, sizeof dg_buf, 1);
+	br_ssl_engine_inject_entropy(&dg_cc.eng, "min version", 11);
+	if (!br_ssl_client_reset(&dg_cc, "localhost", 0)) {
+		fprintf(stderr, "client reset failed\n");
+		exit(EXIT_FAILURE);
+	}
+	err = scripted_server_hello(&dg_cc, 0x0302,
+		BR_TLS_ECDHE_RSA_WITH_AES_128_CBC_SHA, tail);
+	if (err != BR_ERR_UNSUPPORTED_VERSION) {
+		fprintf(stderr, "TLS 1.1 ServerHello, minimum 0x0301:"
+			" error %d\n", err);
+		exit(EXIT_FAILURE);
+	}
+	printf(".");
+	fflush(stdout);
+
+	scripted_client_hello(ch, 0x0302,
+		BR_TLS_ECDHE_RSA_WITH_AES_128_CBC_SHA);
+	br_ssl_server_init_full_rsa(&mv_sc, &chain, 1, &RSA_SK);
+	br_ssl_engine_set_buffer(&mv_sc.eng, mv_sbuf, sizeof mv_sbuf, 1);
+	br_ssl_engine_inject_entropy(&mv_sc.eng, "min version", 11);
+	if (!br_ssl_server_reset(&mv_sc)) {
+		fprintf(stderr, "server reset failed\n");
+		exit(EXIT_FAILURE);
+	}
+	err = feed_records(&mv_sc.eng, ch, sizeof ch);
+	if (err != BR_ERR_SEND_FATAL_ALERT + 70) {
+		fprintf(stderr, "TLS 1.1 ClientHello: error %d\n", err);
+		exit(EXIT_FAILURE);
+	}
+	printf(".");
+	fflush(stdout);
+
+	br_ssl_server_init_full_rsa(&mv_sc, &chain, 1, &RSA_SK);
+	mv_sc.eng.version_min = 0x0301;
+	br_ssl_engine_set_buffer(&mv_sc.eng, mv_sbuf, sizeof mv_sbuf, 1);
+	br_ssl_engine_inject_entropy(&mv_sc.eng, "min version", 11);
+	if (!br_ssl_server_reset(&mv_sc)) {
+		fprintf(stderr, "server reset failed\n");
+		exit(EXIT_FAILURE);
+	}
+	err = feed_records(&mv_sc.eng, ch, sizeof ch);
+	if (err != BR_ERR_SEND_FATAL_ALERT + 70) {
+		fprintf(stderr, "TLS 1.1 ClientHello, minimum 0x0301:"
+			" error %d\n", err);
+		exit(EXIT_FAILURE);
+	}
+	printf(".");
+	fflush(stdout);
+
+	printf(" done.\n");
+	fflush(stdout);
+}
+
+/*
+ * Check that some cipher suites are not supported: the full client does
+ * not offer them, a client configured with them fails, and a server
+ * with a RSA or an EC key (also when configured with them) finds no
+ * common suite with a client that offers suites[0] alone, while it
+ * accepts the same ClientHello with a supported suite.
+ */
+static void
+check_suites_refused(const uint16_t *suites, size_t num_suites)
+{
+	static const unsigned char dummy_cert[] = { 0x30, 0x00 };
+	static const br_x509_certificate chain = {
+		(unsigned char *)dummy_cert, sizeof dummy_cert
+	};
+	unsigned char ch[SCRIPTED_CH_LEN];
+	const unsigned char *buf;
+	size_t len, off, num, u, v;
+	int i, err;
+
+	br_ssl_client_init_full(&dg_cc, &dg_xc, NULL, 0);
+	br_ssl_engine_set_buffer(&dg_cc.eng, dg_buf, sizeof dg_buf, 1);
+	br_ssl_engine_inject_entropy(&dg_cc.eng, "no suite", 8);
+	if (!br_ssl_client_reset(&dg_cc, "localhost", 0)
+		|| (buf = br_ssl_engine_sendrec_buf(&dg_cc.eng, &len)) == NULL)
+	{
+		fprintf(stderr, "no ClientHello\n");
+		exit(EXIT_FAILURE);
+	}
+	off = 44 + buf[43];
+	num = br_dec16be(buf + off) >> 1;
+	if (num == 0 || off + 2 + (num << 1) > len) {
+		fprintf(stderr, "bad suite list\n");
+		exit(EXIT_FAILURE);
+	}
+	for (u = 0; u < num; u ++) {
+		unsigned suite = br_dec16be(buf + off + 2 + (u << 1));
+
+		for (v = 0; v < num_suites; v ++) {
+			if (suite == suites[v]) {
+				fprintf(stderr, "0x%04X offered\n", suite);
+				exit(EXIT_FAILURE);
+			}
+		}
+	}
+	printf(".");
+	fflush(stdout);
+
+	for (u = 0; u < num_suites; u ++) {
+		br_ssl_client_init_full(&dg_cc, &dg_xc, NULL, 0);
+		br_ssl_engine_set_suites(&dg_cc.eng, suites + u, 1);
+		br_ssl_engine_set_buffer(&dg_cc.eng, dg_buf, sizeof dg_buf, 1);
+		br_ssl_engine_inject_entropy(&dg_cc.eng, "no suite", 8);
+		br_ssl_client_reset(&dg_cc, "localhost", 0);
+		err = br_ssl_engine_last_error(&dg_cc.eng);
+		if (err != BR_ERR_BAD_CIPHER_SUITE) {
+			fprintf(stderr, "client set to 0x%04X: error %d\n",
+				suites[u], err);
+			exit(EXIT_FAILURE);
+		}
+	}
+	printf(".");
+	fflush(stdout);
+
+	for (i = 0; i < 6; i ++) {
+		int rsa;
+
+		/* RSA then EC key; i % 3 is 0 for the supported suite. */
+		rsa = i < 3;
+		scripted_client_hello(ch, BR_TLS12, (i % 3) != 0 ? suites[0]
+			: rsa ? BR_TLS_ECDHE_RSA_WITH_AES_128_CBC_SHA
+			: BR_TLS_ECDHE_ECDSA_WITH_AES_128_CBC_SHA);
+		if (rsa) {
+			br_ssl_server_init_full_rsa(&mv_sc,
+				&chain, 1, &RSA_SK);
+		} else {
+			br_ssl_server_init_full_ec(&mv_sc,
+				&chain, 1, BR_KEYTYPE_EC, &EC_P256_PRIV);
+		}
+		if ((i % 3) == 2) {
+			br_ssl_engine_set_suites(&mv_sc.eng,
+				suites, num_suites);
+		}
+		br_ssl_engine_set_buffer(&mv_sc.eng,
+			mv_sbuf, sizeof mv_sbuf, 1);
+		br_ssl_engine_inject_entropy(&mv_sc.eng, "no suite", 8);
+		if (!br_ssl_server_reset(&mv_sc)) {
+			fprintf(stderr, "server reset failed\n");
+			exit(EXIT_FAILURE);
+		}
+		err = feed_records(&mv_sc.eng, ch, sizeof ch);
+		if (err != ((i % 3) == 0 ? 0 : BR_ERR_SEND_FATAL_ALERT + 40)) {
+			fprintf(stderr, "server (%d): error %d\n", i, err);
+			exit(EXIT_FAILURE);
+		}
+		printf(".");
+		fflush(stdout);
+	}
+}
+
+static void
+test_TLS_no_3DES(void)
+{
+	static const uint16_t suites[] = {
+		BR_TLS_RSA_WITH_3DES_EDE_CBC_SHA,
+		BR_TLS_ECDH_ECDSA_WITH_3DES_EDE_CBC_SHA,
+		BR_TLS_ECDHE_ECDSA_WITH_3DES_EDE_CBC_SHA,
+		BR_TLS_ECDH_RSA_WITH_3DES_EDE_CBC_SHA,
+		BR_TLS_ECDHE_RSA_WITH_3DES_EDE_CBC_SHA
+	};
+
+	printf("Test TLS without 3DES: ");
+	fflush(stdout);
+	check_suites_refused(suites, sizeof suites / sizeof suites[0]);
+	printf(" done.\n");
+	fflush(stdout);
+}
+
+static void
+test_TLS_no_static_RSA(void)
+{
+	static const uint16_t suites[] = {
+		BR_TLS_RSA_WITH_AES_128_GCM_SHA256,
+		BR_TLS_RSA_WITH_AES_256_GCM_SHA384,
+		BR_TLS_RSA_WITH_AES_128_CCM,
+		BR_TLS_RSA_WITH_AES_256_CCM,
+		BR_TLS_RSA_WITH_AES_128_CCM_8,
+		BR_TLS_RSA_WITH_AES_256_CCM_8,
+		BR_TLS_RSA_WITH_AES_128_CBC_SHA256,
+		BR_TLS_RSA_WITH_AES_256_CBC_SHA256,
+		BR_TLS_RSA_WITH_AES_128_CBC_SHA,
+		BR_TLS_RSA_WITH_AES_256_CBC_SHA
+	};
+
+	printf("Test TLS without static RSA key exchange: ");
+	fflush(stdout);
+	check_suites_refused(suites, sizeof suites / sizeof suites[0]);
+	printf(" done.\n");
+	fflush(stdout);
+}
+
+static void
+test_TLS_no_static_ECDH(void)
+{
+	static const uint16_t suites[] = {
+		BR_TLS_ECDH_ECDSA_WITH_AES_128_GCM_SHA256,
+		BR_TLS_ECDH_RSA_WITH_AES_128_GCM_SHA256,
+		BR_TLS_ECDH_ECDSA_WITH_AES_256_GCM_SHA384,
+		BR_TLS_ECDH_RSA_WITH_AES_256_GCM_SHA384,
+		BR_TLS_ECDH_ECDSA_WITH_AES_128_CBC_SHA256,
+		BR_TLS_ECDH_RSA_WITH_AES_128_CBC_SHA256,
+		BR_TLS_ECDH_ECDSA_WITH_AES_256_CBC_SHA384,
+		BR_TLS_ECDH_RSA_WITH_AES_256_CBC_SHA384,
+		BR_TLS_ECDH_ECDSA_WITH_AES_128_CBC_SHA,
+		BR_TLS_ECDH_RSA_WITH_AES_128_CBC_SHA,
+		BR_TLS_ECDH_ECDSA_WITH_AES_256_CBC_SHA,
+		BR_TLS_ECDH_RSA_WITH_AES_256_CBC_SHA
+	};
+
+	printf("Test TLS without static ECDH key exchange: ");
+	fflush(stdout);
+	check_suites_refused(suites, sizeof suites / sizeof suites[0]);
+	printf(" done.\n");
+	fflush(stdout);
+}
+
+/*
+ * EC client certificate set with BR_KEYTYPE_KEYX | BR_KEYTYPE_SIGN: the
+ * handler signs with ECDSA (TLS 1.2 and 1.3), whatever the server also
+ * claims to accept (bits 16 and 17). With BR_KEYTYPE_KEYX alone, it has
+ * no certificate to send.
+ */
+static void
+test_TLS_client_ec_usages(void)
+{
+	static const unsigned char dummy_cert[] = { 0x30, 0x00 };
+	static const br_x509_certificate chain = {
+		(unsigned char *)dummy_cert, sizeof dummy_cert
+	};
+	static const unsigned versions[] = { BR_TLS12, BR_TLS13 };
+	unsigned char hv[br_sha256_SIZE], sig[139];
+	size_t u, sig_len;
+
+	printf("Test TLS client EC key usages: ");
+	fflush(stdout);
+	memset(hv, 0x5A, sizeof hv);
+	for (u = 0; u < 4; u ++) {
+		const br_ssl_client_certificate_class **vt;
+		br_ssl_client_certificate choices;
+		int sign;
+
+		sign = (u < 2);
+		br_ssl_client_init_full(&dg_cc, &dg_xc, NULL, 0);
+		br_ssl_client_set_single_ec(&dg_cc, &chain, 1, &EC_P256_PRIV,
+			BR_KEYTYPE_KEYX | (sign ? BR_KEYTYPE_SIGN : 0),
+			BR_KEYTYPE_EC, br_ec_get_default(),
+			br_ecdsa_sign_asn1_get_default());
+		dg_cc.eng.session.version = versions[u & 1];
+		vt = dg_cc.client_auth_vtable;
+		memset(&choices, 0xFF, sizeof choices);
+		(*vt)->choose(vt, &dg_cc,
+			0x030000 | ((uint32_t)1 << (8 + br_sha256_ID)),
+			&choices);
+		if (!sign) {
+			if (choices.chain != NULL || choices.chain_len != 0) {
+				fprintf(stderr, "certificate selected\n");
+				exit(EXIT_FAILURE);
+			}
+			continue;
+		}
+		if (choices.auth_type != BR_AUTH_ECDSA
+			|| choices.hash_id != br_sha256_ID
+			|| choices.chain != &chain || choices.chain_len != 1)
+		{
+			fprintf(stderr, "wrong choice: auth %d, hash %d\n",
+				choices.auth_type, choices.hash_id);
+			exit(EXIT_FAILURE);
+		}
+		memcpy(sig, hv, sizeof hv);
+		sig_len = (*vt)->do_sign(vt, choices.hash_id,
+			sizeof hv, sig, sizeof sig);
+		if (sig_len == 0 || !br_ecdsa_vrfy_asn1_get_default()(
+			br_ec_get_default(), hv, sizeof hv,
+			&EC_P256_PUB, sig, sig_len))
+		{
+			fprintf(stderr, "wrong signature\n");
+			exit(EXIT_FAILURE);
+		}
+		printf(".");
+		fflush(stdout);
+	}
+	printf(" done.\n");
+	fflush(stdout);
+}
+
+/*
+ * RSA client certificate: with a server that accepts no RSA signature
+ * (ECDSA with SHA-256 only), there is no certificate to send.
+ */
+static void
+test_TLS_client_rsa_no_hash(void)
+{
+	static const unsigned char dummy_cert[] = { 0x30, 0x00 };
+	static const br_x509_certificate chain = {
+		(unsigned char *)dummy_cert, sizeof dummy_cert
+	};
+	static const unsigned versions[] = { BR_TLS12, BR_TLS13 };
+	size_t u;
+
+	printf("Test TLS client RSA without common hash: ");
+	fflush(stdout);
+	for (u = 0; u < 2; u ++) {
+		const br_ssl_client_certificate_class **vt;
+		br_ssl_client_certificate choices;
+
+		br_ssl_client_init_full(&dg_cc, &dg_xc, NULL, 0);
+		br_ssl_client_set_single_rsa(&dg_cc, &chain, 1, &RSA_SK,
+			br_rsa_pkcs1_sign_get_default());
+		br_ssl_client_set_single_rsa_pss(&dg_cc,
+			br_rsa_pss_sign_get_default());
+		dg_cc.eng.session.version = versions[u];
+		vt = dg_cc.client_auth_vtable;
+		memset(&choices, 0xFF, sizeof choices);
+		(*vt)->choose(vt, &dg_cc,
+			(uint32_t)1 << (8 + br_sha256_ID), &choices);
+		if (choices.chain != NULL || choices.chain_len != 0) {
+			fprintf(stderr, "certificate selected (0x%04X)\n",
+				versions[u]);
+			exit(EXIT_FAILURE);
+		}
+		printf(".");
+		fflush(stdout);
+	}
+	printf(" done.\n");
+	fflush(stdout);
+}
+
+static uint32_t
+rsa_sign_custom(const unsigned char *hash_oid,
+	const unsigned char *hash, size_t hash_len,
+	const br_rsa_private_key *sk, unsigned char *x)
+{
+	return br_rsa_pkcs1_sign_get_default()(hash_oid,
+		hash, hash_len, sk, x);
+}
+
+/*
+ * RSA client certificate with TLS 1.3 (RSA-PSS signatures): the default
+ * PKCS#1 v1.5 implementation comes with the default RSA-PSS one. With
+ * another implementation, or RSA-PSS disabled, there is no certificate
+ * to send.
+ */
+static void
+test_TLS13_client_rsa_pss(void)
+{
+	static const unsigned char dummy_cert[] = { 0x30, 0x00 };
+	static const br_x509_certificate chain = {
+		(unsigned char *)dummy_cert, sizeof dummy_cert
+	};
+	unsigned char hv[br_sha256_SIZE], sig[BR_MAX_RSA_SIZE >> 3];
+	size_t sig_len;
+	int i;
+
+	printf("Test TLS 1.3 client RSA-PSS: ");
+	fflush(stdout);
+	memset(hv, 0x5A, sizeof hv);
+	for (i = 0; i < 3; i ++) {
+		const br_ssl_client_certificate_class **vt;
+		br_ssl_client_certificate choices;
+
+		br_ssl_client_init_full(&dg_cc, &dg_xc, NULL, 0);
+		br_ssl_client_set_single_rsa(&dg_cc, &chain, 1, &RSA_SK,
+			i == 1 ? &rsa_sign_custom
+			: br_rsa_pkcs1_sign_get_default());
+		if (i == 2) {
+			br_ssl_client_set_single_rsa_pss(&dg_cc, 0);
+		}
+		br_ssl_engine_set_buffer(&dg_cc.eng, dg_buf, sizeof dg_buf, 1);
+		br_ssl_engine_inject_entropy(&dg_cc.eng, "client PSS", 10);
+		if (!br_ssl_client_reset(&dg_cc, "localhost", 0)) {
+			fprintf(stderr, "reset failed\n");
+			exit(EXIT_FAILURE);
+		}
+		dg_cc.eng.session.version = BR_TLS13;
+		vt = dg_cc.client_auth_vtable;
+		memset(&choices, 0xFF, sizeof choices);
+		(*vt)->choose(vt, &dg_cc, (uint32_t)1 << br_sha256_ID,
+			&choices);
+		if (i != 0) {
+			if (choices.chain != NULL || choices.chain_len != 0) {
+				fprintf(stderr, "certificate selected (%d)\n",
+					i);
+				exit(EXIT_FAILURE);
+			}
+			printf(".");
+			fflush(stdout);
+			continue;
+		}
+		if (choices.auth_type != BR_AUTH_RSA
+			|| choices.hash_id != br_sha256_ID
+			|| choices.chain != &chain || choices.chain_len != 1)
+		{
+			fprintf(stderr, "certificate not selected\n");
+			exit(EXIT_FAILURE);
+		}
+		memcpy(sig, hv, sizeof hv);
+		sig_len = (*vt)->do_sign(vt, br_sha256_ID | BR_SSL_HASH_PSS,
+			sizeof hv, sig, sizeof sig);
+		if (sig_len == 0 || !br_rsa_pss_vrfy_get_default()(
+			sig, sig_len, &br_sha256_vtable, &br_sha256_vtable,
+			hv, sizeof hv, &RSA_PK))
+		{
+			fprintf(stderr, "wrong signature\n");
+			exit(EXIT_FAILURE);
+		}
+		printf(".");
+		fflush(stdout);
+	}
+	printf(" done.\n");
+	fflush(stdout);
+}
+
+/*
+ * X25519MLKEM768 in the ClientHello, with the decapsulation key in a
+ * caller buffer (mh_dk, one spare byte): offered only with an ML-KEM
+ * implementation, a buffer of BR_MLKEM768_DK_SIZE bytes and separate
+ * I/O buffers. The encapsulation key sent is the one inside the
+ * decapsulation key, the X25519 value is the same in both key shares,
+ * and the buffer is cleared when the server selects TLS 1.2.
+ */
+static br_ssl_client_context mh_cc;
+static br_x509_minimal_context mh_xc;
+static unsigned char mh_buf[BR_SSL_BUFSIZE_BIDI];
+static unsigned char mh_dk[BR_MLKEM768_DK_SIZE + 1];
+static unsigned char hello_rec[4096];
+
+/*
+ * Start a client offering TLS 1.2 and 1.3 (bidirectional buffer, or a
+ * shared one if 'mono'), with ML-KEM and a 'dk_len' buffer; copy its
+ * first record (the ClientHello) to hello_rec. Returned value is the
+ * record length, or 0 on error.
+ */
+static size_t
+mlkem_hello(int mono, size_t dk_len)
+{
+	static const uint16_t suites[] = {
+		BR_TLS_AES_128_GCM_SHA256,
+		BR_TLS_ECDHE_RSA_WITH_AES_128_GCM_SHA256
+	};
+	unsigned char *buf;
+	size_t len;
+
+	br_ssl_client_init_full(&mh_cc, &mh_xc, NULL, 0);
+	br_ssl_engine_set_versions(&mh_cc.eng, BR_TLS12, BR_TLS13);
+	br_ssl_engine_set_suites(&mh_cc.eng, suites, 2);
+	br_ssl_client_set_mlkem768(&mh_cc, &br_mlkem768_portable,
+		mh_dk, dk_len);
+	if (mono) {
+		br_ssl_engine_set_buffer(&mh_cc.eng,
+			mh_buf, BR_SSL_BUFSIZE_MONO, 0);
+	} else {
+		br_ssl_engine_set_buffer(&mh_cc.eng, mh_buf, sizeof mh_buf, 1);
+	}
+	br_ssl_engine_inject_entropy(&mh_cc.eng, "ML-KEM hello", 12);
+	if (!br_ssl_client_reset(&mh_cc, "localhost", 0)) {
+		return 0;
+	}
+	buf = br_ssl_engine_sendrec_buf(&mh_cc.eng, &len);
+	if (buf == NULL || len > sizeof hello_rec) {
+		return 0;
+	}
+	memcpy(hello_rec, buf, len);
+	return len;
+}
+
+/*
+ * Find an extension in the ClientHello record hello_rec (rlen bytes,
+ * the whole message in one record): its data and length, or NULL.
+ */
+static const unsigned char *
+client_hello_ext(size_t rlen, unsigned type, size_t *len)
+{
+	size_t off, end;
+
+	off = 5 + 4 + 2 + 32;
+	off += 1 + hello_rec[off];
+	off += 2 + br_dec16be(hello_rec + off);
+	off += 1 + hello_rec[off];
+	end = off + 2 + br_dec16be(hello_rec + off);
+	if (end > rlen) {
+		return NULL;
+	}
+	off += 2;
+	while (off + 4 <= end) {
+		unsigned t;
+		size_t l;
+
+		t = br_dec16be(hello_rec + off);
+		l = br_dec16be(hello_rec + off + 2);
+		off += 4;
+		if (t == type) {
+			*len = l;
+			return hello_rec + off;
+		}
+		off += l;
+	}
+	return NULL;
+}
+
+/*
+ * Check the ClientHello in hello_rec: first group in supported_groups and
+ * in key_share is X25519MLKEM768 if 'hybrid', X25519 otherwise.
+ */
+static void
+mlkem_hello_check(const char *banner, size_t rlen, int hybrid)
+{
+	const unsigned char *groups, *ks;
+	size_t glen, klen;
+
+	groups = client_hello_ext(rlen, 0x000A, &glen);
+	ks = client_hello_ext(rlen, 0x0033, &klen);
+	if (groups == NULL || ks == NULL || glen < 6 || klen < 6) {
+		fprintf(stderr, "%s: no groups or key share\n", banner);
+		exit(EXIT_FAILURE);
+	}
+	if (br_dec16be(groups + 2) != (hybrid ? 0x11EC : 29)
+		|| br_dec16be(ks + 2) != (hybrid ? 0x11EC : 29))
+	{
+		fprintf(stderr, "%s: first group 0x%04X, first share 0x%04X\n",
+			banner, br_dec16be(groups + 2), br_dec16be(ks + 2));
+		exit(EXIT_FAILURE);
+	}
+	if (hybrid) {
+		/* 0x11EC (1216: ek || X25519), then X25519 (32). */
+		if (klen != 2 + 4 + 1216 + 4 + 32
+			|| br_dec16be(ks + 4) != 1216
+			|| br_dec16be(ks + 6 + 1216) != 29
+			|| br_dec16be(ks + 8 + 1216) != 32)
+		{
+			fprintf(stderr, "%s: bad key share layout\n", banner);
+			exit(EXIT_FAILURE);
+		}
+		check_equals("ML-KEM hello: ek", ks + 6, mh_dk + 1152, 1184);
+		check_equals("ML-KEM hello: X25519", ks + 6 + 1184,
+			ks + 10 + 1216, 32);
+	}
+}
+
+static void
+test_TLS13_mlkem_hello(void)
+{
+	static const unsigned char plain[] = "\x55\x55\x55\x55\x55\x55\x55\x55";
+	size_t rlen, u;
+	int err;
+
+	printf("Test TLS 1.3 X25519MLKEM768 ClientHello: ");
+	fflush(stdout);
+
+	/* Hybrid offered; the TLS 1.2 ServerHello clears the buffer. */
+	memset(mh_dk, 0xA5, sizeof mh_dk);
+	rlen = mlkem_hello(0, BR_MLKEM768_DK_SIZE);
+	mlkem_hello_check("ML-KEM hello", rlen, 1);
+	if (mh_dk[BR_MLKEM768_DK_SIZE] != 0xA5) {
+		fprintf(stderr, "ML-KEM hello: wrote past the buffer\n");
+		exit(EXIT_FAILURE);
+	}
+	err = tls12_server_hello(&mh_cc, plain);
+	if (err != 0) {
+		fprintf(stderr, "ML-KEM hello: TLS 1.2 rejected: %d\n", err);
+		exit(EXIT_FAILURE);
+	}
+	for (u = 0; u < BR_MLKEM768_DK_SIZE; u ++) {
+		if (mh_dk[u] != 0) {
+			fprintf(stderr, "ML-KEM hello: dk not cleared\n");
+			exit(EXIT_FAILURE);
+		}
+	}
+	printf(".");
+	fflush(stdout);
+
+	/* Buffer one byte short: X25519 only, buffer untouched. */
+	memset(mh_dk, 0xA5, sizeof mh_dk);
+	rlen = mlkem_hello(0, BR_MLKEM768_DK_SIZE - 1);
+	mlkem_hello_check("ML-KEM hello, short buffer", rlen, 0);
+	for (u = 0; u < sizeof mh_dk; u ++) {
+		if (mh_dk[u] != 0xA5) {
+			fprintf(stderr, "ML-KEM hello: short buffer written\n");
+			exit(EXIT_FAILURE);
+		}
+	}
+	printf(".");
+	fflush(stdout);
+
+	/* Shared I/O buffer: X25519 only; the TLS 1.2 ServerHello leaves
+	   the buffer (which holds no key) untouched. */
+	memset(mh_dk, 0xA5, sizeof mh_dk);
+	rlen = mlkem_hello(1, BR_MLKEM768_DK_SIZE);
+	mlkem_hello_check("ML-KEM hello, mono buffer", rlen, 0);
+	err = tls12_server_hello(&mh_cc, plain);
+	if (err != 0) {
+		fprintf(stderr, "ML-KEM hello, mono: TLS 1.2 rejected: %d\n",
+			err);
+		exit(EXIT_FAILURE);
+	}
+	for (u = 0; u < sizeof mh_dk; u ++) {
+		if (mh_dk[u] != 0xA5) {
+			fprintf(stderr, "ML-KEM hello: unused buffer written\n");
+			exit(EXIT_FAILURE);
+		}
+	}
+	printf(".");
+	fflush(stdout);
+
+	/* Handshake dropped after the ClientHello: the next one (here
+	   without the hybrid) clears the key left in the buffer. */
+	memset(mh_dk, 0, sizeof mh_dk);
+	rlen = mlkem_hello(0, BR_MLKEM768_DK_SIZE);
+	mlkem_hello_check("ML-KEM hello, dropped", rlen, 1);
+	br_ssl_engine_set_buffer(&mh_cc.eng, mh_buf, BR_SSL_BUFSIZE_MONO, 0);
+	if (!br_ssl_client_reset(&mh_cc, "localhost", 0)) {
+		fprintf(stderr, "ML-KEM hello: second reset failed\n");
+		exit(EXIT_FAILURE);
+	}
+	for (u = 0; u < BR_MLKEM768_DK_SIZE; u ++) {
+		if (mh_dk[u] != 0) {
+			fprintf(stderr, "ML-KEM hello: old dk not cleared\n");
+			exit(EXIT_FAILURE);
+		}
+	}
+	printf(".");
+	fflush(stdout);
+
+	printf(" done.\n");
+	fflush(stdout);
+}
+
+/*
+ * Send a HelloRetryRequest with a 'cookie_len'-byte cookie, and a
+ * key_share extension that asks for 'group' unless it is 0, to the
+ * client started by mlkem_hello(); hello_rec contains its ClientHello.
+ * The second ClientHello replaces it. Returned value is the length of
+ * that record, or 0 on error.
+ */
+static size_t
+cookie_hello(const unsigned char *cookie, size_t cookie_len, unsigned group)
+{
+	static const unsigned char hrr_random[] = {
+		0xCF, 0x21, 0xAD, 0x74, 0xE5, 0x9A, 0x61, 0x11,
+		0xBE, 0x1D, 0x8C, 0x02, 0x1E, 0x65, 0xB8, 0x91,
+		0xC2, 0xA2, 0x11, 0x16, 0x7A, 0xBB, 0x8C, 0x5E,
+		0x07, 0x9E, 0x09, 0xE2, 0xC8, 0xA8, 0x33, 0x9C
+	};
+	unsigned char rec[512], *buf;
+	size_t len, off, rlen;
+
+	/* ServerHello with the random value of a HelloRetryRequest, the
+	   client's session ID, TLS_AES_128_GCM_SHA256. */
+	rec[0] = 22;
+	br_enc16be(rec + 1, 0x0303);
+	rec[5] = 2;
+	rec[6] = 0;
+	br_enc16be(rec + 9, 0x0303);
+	memcpy(rec + 11, hrr_random, 32);
+	memcpy(rec + 43, hello_rec + 43, 33);
+	br_enc16be(rec + 76, BR_TLS_AES_128_GCM_SHA256);
+	rec[78] = 0;
+	off = 81;
+	br_enc16be(rec + off, 0x002B);
+	br_enc16be(rec + off + 2, 2);
+	br_enc16be(rec + off + 4, 0x0304);
+	off += 6;
+	if (group != 0) {
+		br_enc16be(rec + off, 0x0033);
+		br_enc16be(rec + off + 2, 2);
+		br_enc16be(rec + off + 4, group);
+		off += 6;
+	}
+	br_enc16be(rec + off, 0x002C);
+	br_enc16be(rec + off + 2, cookie_len + 2);
+	br_enc16be(rec + off + 4, cookie_len);
+	memcpy(rec + off + 6, cookie, cookie_len);
+	off += 6 + cookie_len;
+	br_enc16be(rec + 79, off - 81);
+	br_enc16be(rec + 7, off - 9);
+	br_enc16be(rec + 3, off - 5);
+	push_records(&mh_cc.eng, rec, off);
+
+	/* Skip the change_cipher_spec record, if any. */
+	for (;;) {
+		buf = br_ssl_engine_sendrec_buf(&mh_cc.eng, &len);
+		if (buf == NULL || len < 5) {
+			return 0;
+		}
+		rlen = 5 + br_dec16be(buf + 3);
+		if (buf[0] == 22) {
+			break;
+		}
+		br_ssl_engine_sendrec_ack(&mh_cc.eng, rlen);
+	}
+	if (rlen > len || rlen > sizeof hello_rec) {
+		return 0;
+	}
+	memcpy(hello_rec, buf, rlen);
+	return rlen;
+}
+
+/*
+ * HelloRetryRequest with a cookie. Without a key_share extension, the
+ * second ClientHello is the first one plus the cookie (RFC 8446, section
+ * 4.1.2), key shares included. With one, the only key share is for the
+ * requested group and the decapsulation key is cleared.
+ */
+static void
+test_TLS13_hrr_cookie(void)
+{
+	static unsigned char first[sizeof hello_rec];
+	static const size_t cookie_lens[] = { 1, 32, 256 };
+	unsigned char cookie[256];
+	const unsigned char *ext;
+	size_t u, v, len1, len2, elen, off;
+
+	printf("Test TLS 1.3 HelloRetryRequest cookie: ");
+	fflush(stdout);
+	for (u = 0; u < sizeof cookie; u ++) {
+		cookie[u] = (unsigned char)(u * 7 + 1);
+	}
+
+	/* Cookie only; hybrid offered, then X25519 alone (mono buffer). */
+	for (u = 0; u < 6; u ++) {
+		size_t clen;
+		int mono;
+
+		clen = cookie_lens[u % 3];
+		mono = u >= 3;
+		len1 = mlkem_hello(mono, BR_MLKEM768_DK_SIZE);
+		mlkem_hello_check("cookie, first hello", len1, !mono);
+		memcpy(first, hello_rec, len1);
+		len2 = cookie_hello(cookie, clen, 0);
+		if (len2 != len1 + clen + 6) {
+			fprintf(stderr, "cookie only: hello length %lu, %lu\n",
+				(unsigned long)len1, (unsigned long)len2);
+			exit(EXIT_FAILURE);
+		}
+		ext = client_hello_ext(len2, 0x002C, &elen);
+		if (ext == NULL || elen != clen + 2
+			|| br_dec16be(ext) != clen)
+		{
+			fprintf(stderr, "cookie only: no cookie\n");
+			exit(EXIT_FAILURE);
+		}
+		check_equals("cookie only: value", ext + 2, cookie, clen);
+
+		/* Remove the cookie and fix the lengths: same message. */
+		off = (size_t)(ext - hello_rec) - 4;
+		memmove(hello_rec + off, hello_rec + off + clen + 6,
+			len2 - off - clen - 6);
+		br_enc16be(hello_rec + 3, br_dec16be(hello_rec + 3)
+			- clen - 6);
+		br_enc16be(hello_rec + 7, br_dec16be(hello_rec + 7)
+			- clen - 6);
+		off = 5 + 4 + 2 + 32;
+		off += 1 + hello_rec[off];
+		off += 2 + br_dec16be(hello_rec + off);
+		off += 1 + hello_rec[off];
+		br_enc16be(hello_rec + off, br_dec16be(hello_rec + off)
+			- clen - 6);
+		check_equals("cookie only: rest of the hello",
+			hello_rec, first, len1);
+		printf(".");
+		fflush(stdout);
+	}
+
+	/* Cookie and another group (P-256). */
+	len1 = mlkem_hello(0, BR_MLKEM768_DK_SIZE);
+	mlkem_hello_check("cookie and group, first hello", len1, 1);
+	len2 = cookie_hello(cookie, 32, 23);
+	ext = len2 == 0 ? NULL : client_hello_ext(len2, 0x002C, &elen);
+	if (ext == NULL || elen != 34) {
+		fprintf(stderr, "cookie and group: no cookie\n");
+		exit(EXIT_FAILURE);
+	}
+	check_equals("cookie and group: value", ext + 2, cookie, 32);
+	ext = client_hello_ext(len2, 0x0033, &elen);
+	if (ext == NULL || elen != 2 + 4 + 65 || br_dec16be(ext + 2) != 23
+		|| br_dec16be(ext + 4) != 65)
+	{
+		fprintf(stderr, "cookie and group: bad key share\n");
+		exit(EXIT_FAILURE);
+	}
+	for (v = 0; v < BR_MLKEM768_DK_SIZE; v ++) {
+		if (mh_dk[v] != 0) {
+			fprintf(stderr, "cookie and group: dk not cleared\n");
+			exit(EXIT_FAILURE);
+		}
+	}
+	printf(". done.\n");
+	fflush(stdout);
+}
+
+/*
+ * Send the client of mlkem_hello() a TLS 1.3 ServerHello that selects
+ * its X25519 key share, followed in the same record by extra_len bytes.
+ * Returned value is the client error after processing it.
+ */
+static int
+tls13_server_hello(const unsigned char *extra, size_t extra_len)
+{
+	unsigned char rec[160];
+	size_t off;
+
+	rec[0] = 22;
+	br_enc16be(rec + 1, 0x0303);
+	rec[5] = 2;
+	rec[6] = 0;
+	br_enc16be(rec + 9, 0x0303);
+	memset(rec + 11, 0x55, 32);
+	memcpy(rec + 43, hello_rec + 43, 33);
+	br_enc16be(rec + 76, BR_TLS_AES_128_GCM_SHA256);
+	rec[78] = 0;
+	br_enc16be(rec + 79, 46);
+	br_enc16be(rec + 81, 0x002B);
+	br_enc16be(rec + 83, 2);
+	br_enc16be(rec + 85, 0x0304);
+	br_enc16be(rec + 87, 0x0033);
+	br_enc16be(rec + 89, 36);
+	br_enc16be(rec + 91, BR_EC_curve25519);
+	br_enc16be(rec + 93, 32);
+	memset(rec + 95, 0, 32);
+	rec[95] = 9;
+	off = 127;
+	br_enc16be(rec + 7, off - 9);
+	memcpy(rec + off, extra, extra_len);
+	off += extra_len;
+	br_enc16be(rec + 3, off - 5);
+	return feed_records(&mh_cc.eng, rec, off);
+}
+
+/*
+ * The ServerHello must end its record, since the keys change after it
+ * (RFC 8446, section 5.1): an EncryptedExtensions message sent in clear
+ * with it is refused.
+ */
+static void
+test_TLS13_key_change_boundary(void)
+{
+	static const unsigned char ee[] = { 8, 0, 0, 2, 0, 0 };
+	size_t u;
+
+	printf("Test TLS 1.3 key change boundary: ");
+	fflush(stdout);
+
+	for (u = 0; u <= sizeof ee; u ++) {
+		int err, expected;
+
+		mlkem_hello_check("key change", mlkem_hello(0,
+			BR_MLKEM768_DK_SIZE), 1);
+		expected = u == 0 ? 0 : BR_ERR_UNEXPECTED;
+		err = tls13_server_hello(ee, u);
+		if (err != expected) {
+			fprintf(stderr, "%lu bytes after the ServerHello:"
+				" error %d\n", (unsigned long)u, err);
+			exit(EXIT_FAILURE);
+		}
+		printf(".");
+		fflush(stdout);
+	}
+
+	printf(" done.\n");
+	fflush(stdout);
+}
+
+/*
+ * In TLS 1.3, alerts other than close_notify and user_canceled are fatal
+ * whatever their level (RFC 8446, section 6). The alert is sent after a
+ * HelloRetryRequest: the version is known, records are not encrypted yet.
+ */
+static void
+test_TLS13_alert_level(void)
+{
+	static const unsigned char cookie[] = { 1 };
+	static const struct {
+		unsigned char level, desc;
+		int err;
+	} tests[] = {
+		{ 1, 40, BR_ERR_RECV_FATAL_ALERT + 40 },
+		{ 2, 40, BR_ERR_RECV_FATAL_ALERT + 40 },
+		{ 1, 112, BR_ERR_RECV_FATAL_ALERT + 112 },
+		{ 1, 90, 0 }
+	};
+	size_t u;
+
+	printf("Test TLS 1.3 alert level: ");
+	fflush(stdout);
+
+	for (u = 0; u < sizeof tests / sizeof tests[0]; u ++) {
+		unsigned char rec[7] = { 21, 3, 3, 0, 2 };
+		int err;
+
+		if (mlkem_hello(0, BR_MLKEM768_DK_SIZE) == 0
+			|| cookie_hello(cookie, sizeof cookie, 0) == 0)
+		{
+			fprintf(stderr, "alert: no second ClientHello\n");
+			exit(EXIT_FAILURE);
+		}
+		rec[5] = tests[u].level;
+		rec[6] = tests[u].desc;
+		err = feed_records(&mh_cc.eng, rec, sizeof rec);
+		if (err != tests[u].err) {
+			fprintf(stderr, "alert %d, level %d: error %d\n",
+				tests[u].desc, tests[u].level, err);
+			exit(EXIT_FAILURE);
+		}
+		printf(".");
+		fflush(stdout);
+	}
+
+	printf(" done.\n");
+	fflush(stdout);
+}
+
+/*
+ * ClientHello of the full client profile with its defaults: TLS 1.3 and
+ * 1.2 only, TLS 1.3 suites first, an X25519 key share (no hybrid
+ * without a decapsulation key buffer), RSA-PSS signatures.
+ */
+static void
+test_TLS13_client_full(void)
+{
+	static const unsigned char versions[] = { 4, 0x03, 0x04, 0x03, 0x03 };
+	static const uint16_t first_suites[] = {
+		BR_TLS_CHACHA20_POLY1305_SHA256,
+		BR_TLS_AES_128_GCM_SHA256,
+		BR_TLS_AES_256_GCM_SHA384
+	};
+	const unsigned char *ext;
+	unsigned char *buf;
+	size_t rlen, elen, off, u;
+	int pss;
+
+	printf("Test TLS 1.3 full client profile: ");
+	fflush(stdout);
+
+	br_ssl_client_init_full(&mh_cc, &mh_xc, NULL, 0);
+	br_ssl_engine_set_buffer(&mh_cc.eng, mh_buf, sizeof mh_buf, 1);
+	br_ssl_engine_inject_entropy(&mh_cc.eng, "full client", 11);
+	if (!br_ssl_client_reset(&mh_cc, "localhost", 0)) {
+		fprintf(stderr, "full client: reset failed\n");
+		exit(EXIT_FAILURE);
+	}
+	buf = br_ssl_engine_sendrec_buf(&mh_cc.eng, &rlen);
+	if (buf == NULL || rlen > sizeof hello_rec) {
+		fprintf(stderr, "full client: no ClientHello\n");
+		exit(EXIT_FAILURE);
+	}
+	memcpy(hello_rec, buf, rlen);
+
+	if (br_dec16be(hello_rec + 9) != 0x0303) {
+		fprintf(stderr, "full client: legacy version 0x%04X\n",
+			br_dec16be(hello_rec + 9));
+		exit(EXIT_FAILURE);
+	}
+	ext = client_hello_ext(rlen, 0x002B, &elen);
+	if (ext == NULL || elen != sizeof versions) {
+		fprintf(stderr, "full client: bad supported_versions\n");
+		exit(EXIT_FAILURE);
+	}
+	check_equals("full client: versions", ext, versions, sizeof versions);
+	printf(".");
+	fflush(stdout);
+
+	off = 5 + 4 + 2 + 32;
+	off += 1 + hello_rec[off];
+	for (u = 0; u < 3; u ++) {
+		if (br_dec16be(hello_rec + off + 2 + 2 * u) != first_suites[u]) {
+			fprintf(stderr, "full client: suite %u is 0x%04X\n",
+				(unsigned)u,
+				br_dec16be(hello_rec + off + 2 + 2 * u));
+			exit(EXIT_FAILURE);
+		}
+	}
+	printf(".");
+	fflush(stdout);
+
+	mlkem_hello_check("full client", rlen, 0);
+	ext = client_hello_ext(rlen, 0x000A, &elen);
+	for (u = 2; u + 2 <= elen; u += 2) {
+		if (br_dec16be(ext + u) == 0x11EC) {
+			fprintf(stderr, "full client: X25519MLKEM768 offered\n");
+			exit(EXIT_FAILURE);
+		}
+	}
+	printf(".");
+	fflush(stdout);
+
+	ext = client_hello_ext(rlen, 0x000D, &elen);
+	pss = 0;
+	for (u = 2; ext != NULL && u + 2 <= elen; u += 2) {
+		if (br_dec16be(ext + u) == 0x0804) {
+			pss = 1;
+		}
+	}
+	if (!pss) {
+		fprintf(stderr, "full client: no rsa_pss_rsae_sha256\n");
+		exit(EXIT_FAILURE);
+	}
+	printf(".");
+	fflush(stdout);
+
+	printf(" done.\n");
+	fflush(stdout);
+}
+
+/*
+ * Renegotiation of a TLS 1.2 connection by a client that offers TLS 1.3
+ * and X25519MLKEM768 (full profile, BearSSL TLS 1.2 server): the first
+ * handshake uses the decapsulation key buffer (then cleared); the
+ * renegotiation does not offer TLS 1.3, so it leaves the buffer alone.
+ */
+static br_ssl_client_context rn_cc;
+static br_x509_minimal_context rn_xc;
+static br_x509_knownkey_context rn_kc;
+static br_ssl_server_context rn_sc;
+static unsigned char rn_cbuf[BR_SSL_BUFSIZE_BIDI];
+static unsigned char rn_sbuf[BR_SSL_BUFSIZE_BIDI];
+static unsigned char rn_dk[BR_MLKEM768_DK_SIZE];
+
+/*
+ * Move records between the client and the server until neither has
+ * anything to send. rn_hook, if set, may modify each record.
+ */
+static void (*rn_hook)(unsigned char *rec, size_t len);
+
+static void
+rn_pump(void)
+{
+	br_ssl_engine_context *ce, *se;
+	int i;
+
+	ce = &rn_cc.eng;
+	se = &rn_sc.eng;
+	for (i = 0; i < 1000; i ++) {
+		unsigned char *s, *d;
+		size_t slen, dlen;
+		int progress;
+
+		progress = 0;
+		s = br_ssl_engine_sendrec_buf(ce, &slen);
+		d = br_ssl_engine_recvrec_buf(se, &dlen);
+		if (s != NULL && d != NULL) {
+			if (rn_hook != NULL) {
+				rn_hook(s, slen);
+			}
+			if (dlen > slen) {
+				dlen = slen;
+			}
+			memcpy(d, s, dlen);
+			br_ssl_engine_sendrec_ack(ce, dlen);
+			br_ssl_engine_recvrec_ack(se, dlen);
+			progress = 1;
+		}
+		s = br_ssl_engine_sendrec_buf(se, &slen);
+		d = br_ssl_engine_recvrec_buf(ce, &dlen);
+		if (s != NULL && d != NULL) {
+			if (rn_hook != NULL) {
+				rn_hook(s, slen);
+			}
+			if (dlen > slen) {
+				dlen = slen;
+			}
+			memcpy(d, s, dlen);
+			br_ssl_engine_sendrec_ack(se, dlen);
+			br_ssl_engine_recvrec_ack(ce, dlen);
+			progress = 1;
+		}
+		if (!progress) {
+			break;
+		}
+	}
+}
+
+static void
+rn_check(const char *banner)
+{
+	if (br_ssl_engine_last_error(&rn_cc.eng) != 0
+		|| br_ssl_engine_last_error(&rn_sc.eng) != 0
+		|| !(br_ssl_engine_current_state(&rn_cc.eng) & BR_SSL_SENDAPP)
+		|| !(br_ssl_engine_current_state(&rn_sc.eng) & BR_SSL_SENDAPP)
+		|| rn_cc.eng.session.version != BR_TLS12)
+	{
+		fprintf(stderr, "%s: failed (client err=%d, server err=%d)\n",
+			banner, br_ssl_engine_last_error(&rn_cc.eng),
+			br_ssl_engine_last_error(&rn_sc.eng));
+		exit(EXIT_FAILURE);
+	}
+}
+
+static void
+test_TLS13_renegotiation(void)
+{
+	static const unsigned char dummy_cert[] = { 0x30, 0x00 };
+	static const br_x509_certificate chain = {
+		(unsigned char *)dummy_cert, sizeof dummy_cert
+	};
+	unsigned char fin[sizeof rn_cc.eng.saved_finished];
+	size_t u;
+
+	printf("Test TLS 1.3 client, TLS 1.2 renegotiation: ");
+	fflush(stdout);
+
+	br_ssl_client_init_full(&rn_cc, &rn_xc, NULL, 0);
+	br_x509_knownkey_init_rsa(&rn_kc, &RSA_PK, BR_KEYTYPE_SIGN);
+	br_ssl_engine_set_x509(&rn_cc.eng, &rn_kc.vtable);
+	br_ssl_client_set_mlkem768(&rn_cc, &br_mlkem768_portable,
+		rn_dk, sizeof rn_dk);
+	br_ssl_engine_set_buffer(&rn_cc.eng, rn_cbuf, sizeof rn_cbuf, 1);
+	br_ssl_engine_inject_entropy(&rn_cc.eng, "reneg client", 12);
+
+	br_ssl_server_init_full_rsa(&rn_sc, &chain, 1, &RSA_SK);
+	br_ssl_engine_set_buffer(&rn_sc.eng, rn_sbuf, sizeof rn_sbuf, 1);
+	br_ssl_engine_inject_entropy(&rn_sc.eng, "reneg server", 12);
+
+	if (!br_ssl_client_reset(&rn_cc, "localhost", 0)
+		|| !br_ssl_server_reset(&rn_sc))
+	{
+		fprintf(stderr, "renegotiation: reset failed\n");
+		exit(EXIT_FAILURE);
+	}
+
+	/* First handshake: the hybrid uses the buffer, then clears it. */
+	memset(rn_dk, 0xA5, sizeof rn_dk);
+	rn_pump();
+	rn_check("first handshake");
+	for (u = 0; u < sizeof rn_dk; u ++) {
+		if (rn_dk[u] != 0) {
+			fprintf(stderr, "first handshake: dk not cleared\n");
+			exit(EXIT_FAILURE);
+		}
+	}
+	printf(".");
+	fflush(stdout);
+
+	/* Renegotiation: completes, no TLS 1.3 offer, buffer untouched. */
+	memcpy(fin, rn_cc.eng.saved_finished, sizeof fin);
+	memset(rn_dk, 0xA5, sizeof rn_dk);
+	if (!br_ssl_engine_renegotiate(&rn_cc.eng)) {
+		fprintf(stderr, "renegotiation refused\n");
+		exit(EXIT_FAILURE);
+	}
+	rn_pump();
+	rn_check("renegotiation");
+	if (memcmp(fin, rn_cc.eng.saved_finished, sizeof fin) == 0) {
+		fprintf(stderr, "renegotiation: no new handshake\n");
+		exit(EXIT_FAILURE);
+	}
+	for (u = 0; u < sizeof rn_dk; u ++) {
+		if (rn_dk[u] != 0xA5) {
+			fprintf(stderr, "renegotiation: dk buffer written\n");
+			exit(EXIT_FAILURE);
+		}
+	}
+	printf(".");
+	fflush(stdout);
+
+	printf(" done.\n");
+	fflush(stdout);
+}
+
+/*
+ * Session cache that resumes every session, with the parameters of
+ * fs_params.
+ */
+static br_ssl_session_parameters fs_params;
+
+static void
+fs_save(const br_ssl_session_cache_class **ctx,
+	br_ssl_server_context *server_ctx,
+	const br_ssl_session_parameters *params)
+{
+	(void)ctx;
+	(void)server_ctx;
+	(void)params;
+}
+
+static int
+fs_load(const br_ssl_session_cache_class **ctx,
+	br_ssl_server_context *server_ctx,
+	br_ssl_session_parameters *params)
+{
+	(void)ctx;
+	(void)server_ctx;
+	params->version = fs_params.version;
+	params->cipher_suite = fs_params.cipher_suite;
+	memcpy(params->master_secret, fs_params.master_secret,
+		sizeof params->master_secret);
+	return 1;
+}
+
+static const br_ssl_session_cache_class fs_vtable = {
+	sizeof(br_ssl_session_cache_class *),
+	&fs_save,
+	&fs_load
+};
+
+/*
+ * A client that offers TLS 1.3 sends a random session ID, which is not
+ * the one of a session. A server that knows the master secret of the
+ * previous TLS 1.2 connection of the context (to that server) must not
+ * be able to "resume" it with that ID: the client would accept it
+ * without any certificate, for any server name.
+ */
+static void
+test_TLS13_fake_session_id(void)
+{
+	static const unsigned char dummy_cert[] = { 0x30, 0x00 };
+	static const br_x509_certificate chain = {
+		(unsigned char *)dummy_cert, sizeof dummy_cert
+	};
+	const br_ssl_session_cache_class *cache;
+
+	printf("Test TLS 1.3 fake session ID: ");
+	fflush(stdout);
+
+	/* Connection to the first server, whose certificate is valid. */
+	br_ssl_client_init_full(&rn_cc, &rn_xc, NULL, 0);
+	br_x509_knownkey_init_rsa(&rn_kc, &RSA_PK, BR_KEYTYPE_SIGN);
+	br_ssl_engine_set_x509(&rn_cc.eng, &rn_kc.vtable);
+	br_ssl_engine_set_buffer(&rn_cc.eng, rn_cbuf, sizeof rn_cbuf, 1);
+	br_ssl_engine_inject_entropy(&rn_cc.eng, "fake ID client", 14);
+	br_ssl_server_init_full_rsa(&rn_sc, &chain, 1, &RSA_SK);
+	br_ssl_engine_set_buffer(&rn_sc.eng, rn_sbuf, sizeof rn_sbuf, 1);
+	br_ssl_engine_inject_entropy(&rn_sc.eng, "fake ID server", 14);
+	if (!br_ssl_client_reset(&rn_cc, "first.example", 0)
+		|| !br_ssl_server_reset(&rn_sc))
+	{
+		fprintf(stderr, "fake session ID: reset failed\n");
+		exit(EXIT_FAILURE);
+	}
+	rn_pump();
+	rn_check("fake session ID, first connection");
+	br_ssl_engine_get_session_parameters(&rn_sc.eng, &fs_params);
+	printf(".");
+	fflush(stdout);
+
+	/* Same context, another name, no trusted certificate: it is the
+	   first server that answers. */
+	br_ssl_engine_set_x509(&rn_cc.eng, &rn_xc.vtable);
+	cache = &fs_vtable;
+	br_ssl_server_set_cache(&rn_sc, &cache);
+	br_ssl_engine_set_buffer(&rn_cc.eng, rn_cbuf, sizeof rn_cbuf, 1);
+	br_ssl_engine_set_buffer(&rn_sc.eng, rn_sbuf, sizeof rn_sbuf, 1);
+	if (!br_ssl_client_reset(&rn_cc, "second.example", 0)
+		|| !br_ssl_server_reset(&rn_sc))
+	{
+		fprintf(stderr, "fake session ID: second reset failed\n");
+		exit(EXIT_FAILURE);
+	}
+	rn_pump();
+	if (br_ssl_engine_last_error(&rn_cc.eng) != BR_ERR_RESUME_MISMATCH) {
+		fprintf(stderr, "fake session ID: %s (error %d)\n",
+			(br_ssl_engine_current_state(&rn_cc.eng)
+			& BR_SSL_SENDAPP) != 0
+			? "connected without a certificate" : "not refused",
+			br_ssl_engine_last_error(&rn_cc.eng));
+		exit(EXIT_FAILURE);
+	}
+	printf(".");
+	fflush(stdout);
+
+	printf(" done.\n");
+	fflush(stdout);
+}
+
+/*
+ * br_ssl_key_export() uses the TLS 1.2 PRF and master secret: it must
+ * fail on a TLS 1.3 connection, where the master secret is cleared.
+ */
+static void
+test_TLS_key_export(void)
+{
+	static const unsigned char dummy_cert[] = { 0x30, 0x00 };
+	static const br_x509_certificate chain = {
+		(unsigned char *)dummy_cert, sizeof dummy_cert
+	};
+	unsigned char k1[32], k2[32];
+
+	printf("Test key export: ");
+	fflush(stdout);
+
+	br_ssl_client_init_full(&rn_cc, &rn_xc, NULL, 0);
+	br_x509_knownkey_init_rsa(&rn_kc, &RSA_PK, BR_KEYTYPE_SIGN);
+	br_ssl_engine_set_x509(&rn_cc.eng, &rn_kc.vtable);
+	br_ssl_engine_set_buffer(&rn_cc.eng, rn_cbuf, sizeof rn_cbuf, 1);
+	br_ssl_engine_inject_entropy(&rn_cc.eng, "export client", 13);
+	br_ssl_server_init_full_rsa(&rn_sc, &chain, 1, &RSA_SK);
+	br_ssl_engine_set_buffer(&rn_sc.eng, rn_sbuf, sizeof rn_sbuf, 1);
+	br_ssl_engine_inject_entropy(&rn_sc.eng, "export server", 13);
+	if (!br_ssl_client_reset(&rn_cc, "localhost", 0)
+		|| !br_ssl_server_reset(&rn_sc))
+	{
+		fprintf(stderr, "key export: reset failed\n");
+		exit(EXIT_FAILURE);
+	}
+	rn_pump();
+	rn_check("key export");
+	if (!br_ssl_key_export(&rn_cc.eng, k1, sizeof k1, "test", NULL, 0)
+		|| !br_ssl_key_export(&rn_sc.eng, k2, sizeof k2,
+			"test", NULL, 0))
+	{
+		fprintf(stderr, "key export: TLS 1.2 failed\n");
+		exit(EXIT_FAILURE);
+	}
+	check_equals("key export", k1, k2, sizeof k1);
+	printf(".");
+	fflush(stdout);
+
+	/* Not a TLS 1.3 connection, but the engine only knows this flag. */
+	rn_cc.eng.tls13 = 1;
+	if (br_ssl_key_export(&rn_cc.eng, k1, sizeof k1, "test", NULL, 0)) {
+		fprintf(stderr, "key export: accepted with TLS 1.3\n");
+		exit(EXIT_FAILURE);
+	}
+	printf(".");
+	fflush(stdout);
+
+	printf(" done.\n");
+	fflush(stdout);
+}
+
+/*
+ * Transport for the br_sslio functions of the client rn_cc, connected to
+ * the server rn_sc: it never blocks, and low_read() returns 0 when the
+ * server has nothing to send.
+ */
+static int io_reads;
+static int io_fail;
+
+static int
+io_low_read(void *ctx, unsigned char *data, size_t len)
+{
+	unsigned char *buf;
+	size_t blen;
+
+	(void)ctx;
+	io_reads ++;
+	if (io_fail) {
+		return -1;
+	}
+	buf = br_ssl_engine_sendrec_buf(&rn_sc.eng, &blen);
+	if (buf == NULL) {
+		return 0;
+	}
+	if (len > blen) {
+		len = blen;
+	}
+	memcpy(data, buf, len);
+	br_ssl_engine_sendrec_ack(&rn_sc.eng, len);
+	return (int)len;
+}
+
+static int
+io_low_write(void *ctx, const unsigned char *data, size_t len)
+{
+	unsigned char *buf;
+	size_t blen;
+
+	(void)ctx;
+	buf = br_ssl_engine_recvrec_buf(&rn_sc.eng, &blen);
+	if (buf == NULL) {
+		return -1;
+	}
+	if (len > blen) {
+		len = blen;
+	}
+	memcpy(buf, data, len);
+	br_ssl_engine_recvrec_ack(&rn_sc.eng, len);
+	return (int)len;
+}
+
+static void
+io_check(const char *banner, int ret, int expected)
+{
+	if (ret != expected) {
+		fprintf(stderr, "%s: %d (expected: %d), client err=%d\n",
+			banner, ret, expected,
+			br_ssl_engine_last_error(&rn_cc.eng));
+		exit(EXIT_FAILURE);
+	}
+}
+
+/*
+ * br_sslio_read_available() and br_sslio_peek(): at most one low_read()
+ * per call, data left in place for br_sslio_read(), pending records sent
+ * (a renegotiation requested by the server completes when the client only
+ * polls), transport errors reported.
+ */
+static void
+test_sslio_peek(void)
+{
+	static const unsigned char dummy_cert[] = { 0x30, 0x00 };
+	static const br_x509_certificate chain = {
+		(unsigned char *)dummy_cert, sizeof dummy_cert
+	};
+	br_sslio_context ioc;
+	unsigned char fin[24], tmp[32], *buf;
+	size_t len;
+	int i;
+
+	printf("Test sslio peek: ");
+	fflush(stdout);
+
+	br_ssl_client_init_full(&rn_cc, &rn_xc, NULL, 0);
+	br_x509_knownkey_init_rsa(&rn_kc, &RSA_PK, BR_KEYTYPE_SIGN);
+	br_ssl_engine_set_x509(&rn_cc.eng, &rn_kc.vtable);
+	br_ssl_engine_set_buffer(&rn_cc.eng, rn_cbuf, sizeof rn_cbuf, 1);
+	br_ssl_engine_inject_entropy(&rn_cc.eng, "peek client", 11);
+	br_ssl_server_init_full_rsa(&rn_sc, &chain, 1, &RSA_SK);
+	br_ssl_engine_set_buffer(&rn_sc.eng, rn_sbuf, sizeof rn_sbuf, 1);
+	br_ssl_engine_inject_entropy(&rn_sc.eng, "peek server", 11);
+	if (!br_ssl_client_reset(&rn_cc, "localhost", 0)
+		|| !br_ssl_server_reset(&rn_sc))
+	{
+		fprintf(stderr, "sslio peek: reset failed\n");
+		exit(EXIT_FAILURE);
+	}
+	rn_pump();
+	rn_check("sslio peek");
+	io_fail = 0;
+	br_sslio_init(&ioc, &rn_cc.eng, io_low_read, NULL, io_low_write, NULL);
+
+	/* No data: one low_read(), no error. */
+	io_reads = 0;
+	io_check("available, idle", br_sslio_read_available(&ioc), 0);
+	io_check("low_read() calls", io_reads, 1);
+	io_check("peek, idle", br_sslio_peek(&ioc, tmp, sizeof tmp), 0);
+	io_check("low_read() calls", io_reads, 2);
+	io_check("peek, no length", br_sslio_peek(&ioc, tmp, 0), 0);
+	io_check("low_read() calls", io_reads, 2);
+	printf(".");
+	fflush(stdout);
+
+	/* Ten bytes: seen, peeked at twice, then read in two parts. */
+	buf = br_ssl_engine_sendapp_buf(&rn_sc.eng, &len);
+	memcpy(buf, "0123456789", 10);
+	br_ssl_engine_sendapp_ack(&rn_sc.eng, 10);
+	br_ssl_engine_flush(&rn_sc.eng, 0);
+	for (i = 0; i < 10 && br_sslio_read_available(&ioc) == 0; i ++);
+	io_reads = 0;
+	io_check("available", br_sslio_read_available(&ioc), 10);
+	for (i = 0; i < 2; i ++) {
+		memset(tmp, 0, sizeof tmp);
+		io_check("peek", br_sslio_peek(&ioc, tmp, 4), 4);
+		check_equals("peek", tmp, "0123", 4);
+	}
+	io_check("available after peek", br_sslio_read_available(&ioc), 10);
+	io_check("read", br_sslio_read(&ioc, tmp, 4), 4);
+	check_equals("read", tmp, "0123", 4);
+	io_check("available after read", br_sslio_read_available(&ioc), 6);
+	io_check("long peek", br_sslio_peek(&ioc, tmp, sizeof tmp), 6);
+	check_equals("long peek", tmp, "456789", 6);
+	io_check("low_read() calls with data", io_reads, 0);
+	io_check("last read", br_sslio_read(&ioc, tmp, sizeof tmp), 6);
+	check_equals("last read", tmp, "456789", 6);
+	io_check("available after all", br_sslio_read_available(&ioc), 0);
+	printf(".");
+	fflush(stdout);
+
+	/* The client sends its part of a renegotiation while polling. */
+	memcpy(fin, rn_cc.eng.saved_finished, sizeof fin);
+	if (!br_ssl_engine_renegotiate(&rn_sc.eng)) {
+		fprintf(stderr, "sslio peek: renegotiation refused\n");
+		exit(EXIT_FAILURE);
+	}
+	for (i = 0; i < 100; i ++) {
+		io_check("available, renegotiation",
+			br_sslio_read_available(&ioc), 0);
+	}
+	rn_check("sslio peek: renegotiation");
+	if (memcmp(fin, rn_cc.eng.saved_finished, sizeof fin) == 0) {
+		fprintf(stderr, "sslio peek: no new handshake\n");
+		exit(EXIT_FAILURE);
+	}
+	printf(".");
+	fflush(stdout);
+
+	/* Transport error, then closed engine. */
+	io_fail = 1;
+	io_check("available, error", br_sslio_read_available(&ioc), -1);
+	io_check("engine error", br_ssl_engine_last_error(&rn_cc.eng),
+		BR_ERR_IO);
+	io_check("available, closed", br_sslio_read_available(&ioc), -1);
+	io_check("peek, closed", br_sslio_peek(&ioc, tmp, sizeof tmp), -1);
+	printf(".");
+	fflush(stdout);
+
+	printf(" done.\n");
+	fflush(stdout);
+}
+
+/*
+ * TLS 1.2 client authentication: the handshake completes when the
+ * client certificate handler's choose() returns SHA-256; a hash
+ * function other than SHA-256 to SHA-512 makes the client fail with
+ * BR_ERR_INVALID_ALGORITHM, before it sends a CertificateVerify.
+ */
+static br_x509_knownkey_context ch_skc;
+static br_ssl_client_certificate_class ch_class;
+static const br_ssl_client_certificate_class *ch_orig;
+static int ch_hash_id;
+
+static void
+ch_choose(const br_ssl_client_certificate_class **pctx,
+	const br_ssl_client_context *cc, uint32_t auth_types,
+	br_ssl_client_certificate *choices)
+{
+	ch_orig->choose(pctx, cc, auth_types, choices);
+	choices->hash_id = ch_hash_id;
+}
+
+static void
+test_TLS12_client_sign_hash(void)
+{
+	static const unsigned char dummy_cert[] = { 0x30, 0x00 };
+	static const br_x509_certificate chain = {
+		(unsigned char *)dummy_cert, sizeof dummy_cert
+	};
+	static const unsigned char dn[] = { 0x30, 0x00 };
+	static const br_x500_name ta_name = {
+		(unsigned char *)dn, sizeof dn
+	};
+	/* SHA-256 (accepted), then rejected values. */
+	static const int hash_ids[] = {
+		br_sha256_ID, 0, br_md5_ID, br_sha1_ID, br_sha224_ID, 7
+	};
+	size_t u;
+
+	printf("Test TLS 1.2 client signature hash: ");
+	fflush(stdout);
+
+	for (u = 0; u < (sizeof hash_ids) / (sizeof hash_ids[0]); u ++) {
+		br_ssl_client_init_full(&rn_cc, &rn_xc, NULL, 0);
+		br_ssl_engine_set_versions(&rn_cc.eng, BR_TLS12, BR_TLS12);
+		br_x509_knownkey_init_rsa(&rn_kc, &RSA_PK, BR_KEYTYPE_SIGN);
+		br_ssl_engine_set_x509(&rn_cc.eng, &rn_kc.vtable);
+		br_ssl_client_set_single_rsa(&rn_cc, &chain, 1, &RSA_SK,
+			br_rsa_pkcs1_sign_get_default());
+		ch_orig = rn_cc.client_auth.single_rsa.vtable;
+		ch_class = *ch_orig;
+		ch_class.choose = &ch_choose;
+		rn_cc.client_auth.single_rsa.vtable = &ch_class;
+		ch_hash_id = hash_ids[u];
+		br_ssl_engine_set_buffer(&rn_cc.eng,
+			rn_cbuf, sizeof rn_cbuf, 1);
+		br_ssl_engine_inject_entropy(&rn_cc.eng, "sign client", 11);
+
+		br_ssl_server_init_full_rsa(&rn_sc, &chain, 1, &RSA_SK);
+		br_x509_knownkey_init_rsa(&ch_skc, &RSA_PK, BR_KEYTYPE_SIGN);
+		br_ssl_engine_set_x509(&rn_sc.eng, &ch_skc.vtable);
+		br_ssl_engine_set_default_rsavrfy(&rn_sc.eng);
+		br_ssl_server_set_trust_anchor_names(&rn_sc,
+			&ta_name, 1);
+		br_ssl_engine_set_buffer(&rn_sc.eng,
+			rn_sbuf, sizeof rn_sbuf, 1);
+		br_ssl_engine_inject_entropy(&rn_sc.eng, "sign server", 11);
+
+		if (!br_ssl_client_reset(&rn_cc, "localhost", 0)
+			|| !br_ssl_server_reset(&rn_sc))
+		{
+			fprintf(stderr, "client sign: reset failed\n");
+			exit(EXIT_FAILURE);
+		}
+		rn_pump();
+		if (u == 0) {
+			rn_check("client sign with SHA-256");
+		} else if (br_ssl_engine_last_error(&rn_cc.eng)
+			!= BR_ERR_INVALID_ALGORITHM)
+		{
+			fprintf(stderr, "client sign hash %d: client err=%d,"
+				" server err=%d\n", hash_ids[u],
+				br_ssl_engine_last_error(&rn_cc.eng),
+				br_ssl_engine_last_error(&rn_sc.eng));
+			exit(EXIT_FAILURE);
+		}
+		printf(".");
+		fflush(stdout);
+	}
+
+	printf(" done.\n");
+	fflush(stdout);
+}
+
+/*
+ * TLS 1.2 signatures do not use SHA-1 or SHA-224: they are not listed in
+ * signature_algorithms and in CertificateRequest, a server finds nothing
+ * in common with a client that lists nothing else (or that sends no
+ * list, which means SHA-1), and ServerKeyExchange and CertificateVerify
+ * that use them are neither made nor accepted.
+ */
+static int sh_ske_hash, sh_cv_hash, sh_encrypted;
+static unsigned sh_req_hashes, sh_algo_id;
+static br_ssl_server_policy_class sh_class;
+static const br_ssl_server_policy_class *sh_orig;
+
+static int
+sh_choose(const br_ssl_server_policy_class **pctx,
+	const br_ssl_server_context *cc, br_ssl_server_choices *choices)
+{
+	int r;
+
+	r = sh_orig->choose(pctx, cc, choices);
+	if (sh_algo_id != 0) {
+		choices->algo_id = sh_algo_id;
+	}
+	return r;
+}
+
+static size_t
+sh_do_sign(const br_ssl_server_policy_class **pctx,
+	unsigned algo_id, unsigned char *data, size_t hv_len, size_t len)
+{
+	/* The signature value does not matter for SHA-1 and SHA-224. */
+	if (sh_algo_id != 0) {
+		memset(data, 1, 128);
+		return 128;
+	}
+	return sh_orig->do_sign(pctx, algo_id, data, hv_len, len);
+}
+
+/* Bit mask of the hash functions in a list of sign+hash algorithms. */
+static unsigned
+sh_hashes(const unsigned char *buf, size_t len)
+{
+	unsigned r;
+	size_t u;
+
+	r = 0;
+	for (u = 0; u + 1 < len; u += 2) {
+		r |= 1U << (buf[u] & 15);
+	}
+	return r;
+}
+
+/*
+ * Inspect a plaintext handshake record: get the hash functions of a
+ * CertificateRequest, and replace that of a ServerKeyExchange or a
+ * CertificateVerify (sh_ske_hash and sh_cv_hash, if not zero). Records
+ * are ignored from the first ChangeCipherSpec on.
+ */
+static void
+sh_hook(unsigned char *rec, size_t rec_len)
+{
+	size_t off, len;
+
+	if (rec_len > 0 && rec[0] == 20) {
+		sh_encrypted = 1;
+	}
+	if (sh_encrypted || rec_len < 5 || rec[0] != 22) {
+		return;
+	}
+	for (off = 5; off + 4 <= rec_len; off += len) {
+		unsigned char *msg;
+
+		msg = rec + off + 4;
+		len = 4 + (((size_t)rec[off + 1] << 16)
+			| br_dec16be(rec + off + 2));
+		if (len > rec_len - off) {
+			return;
+		}
+		switch (rec[off]) {
+		case 12:
+			if (sh_ske_hash != 0) {
+				msg[4 + msg[3]] = sh_ske_hash;
+			}
+			break;
+		case 13:
+			sh_req_hashes = sh_hashes(msg + 3 + msg[0],
+				br_dec16be(msg + 1 + msg[0]));
+			break;
+		case 15:
+			if (sh_cv_hash != 0) {
+				msg[0] = sh_cv_hash;
+			}
+			break;
+		}
+	}
+}
+
+static void
+test_TLS_no_SHA1_sign(void)
+{
+	static const unsigned char dummy_cert[] = { 0x30, 0x00 };
+	static const br_x509_certificate chain = {
+		(unsigned char *)dummy_cert, sizeof dummy_cert
+	};
+	static const unsigned char dn[] = { 0x30, 0x00 };
+	static const br_x500_name ta_name = {
+		(unsigned char *)dn, sizeof dn
+	};
+	static const struct {
+		int ske_hash, cv_hash;
+		unsigned algo_id;
+		int client_err, server_err;
+	} tv[] = {
+		{ 0, 0, 0, 0, 0 },
+		{ br_sha1_ID, 0, 0, BR_ERR_INVALID_ALGORITHM, -1 },
+		{ br_sha224_ID, 0, 0, BR_ERR_INVALID_ALGORITHM, -1 },
+		{ 0, br_sha1_ID, 0, -1, BR_ERR_INVALID_ALGORITHM },
+		{ 0, br_sha224_ID, 0, -1, BR_ERR_INVALID_ALGORITHM },
+		{ 0, 0, 0xFF00 + br_sha1_ID, -1, BR_ERR_INVALID_ALGORITHM },
+		{ 0, 0, 0xFF00 + br_sha224_ID, -1, BR_ERR_INVALID_ALGORITHM },
+		{ 0, 0, 0x0201, -1, BR_ERR_INVALID_ALGORITHM },
+		{ 0, 0, 0x0301, -1, BR_ERR_INVALID_ALGORITHM }
+	};
+	static const unsigned sha2 = (1U << br_sha256_ID)
+		| (1U << br_sha384_ID) | (1U << br_sha512_ID);
+	unsigned char ch[SCRIPTED_CH_LEN];
+	const unsigned char *buf;
+	size_t len, off, u;
+	int i, err;
+
+	printf("Test TLS without SHA-1 and SHA-224 signatures: ");
+	fflush(stdout);
+
+	/* signature_algorithms of the full client (0x08xx: RSA-PSS). */
+	br_ssl_client_init_full(&dg_cc, &dg_xc, NULL, 0);
+	br_ssl_engine_set_buffer(&dg_cc.eng, dg_buf, sizeof dg_buf, 1);
+	br_ssl_engine_inject_entropy(&dg_cc.eng, "no SHA-1", 8);
+	if (!br_ssl_client_reset(&dg_cc, "localhost", 0)
+		|| (buf = br_ssl_engine_sendrec_buf(&dg_cc.eng, &len)) == NULL)
+	{
+		fprintf(stderr, "no ClientHello\n");
+		exit(EXIT_FAILURE);
+	}
+	off = 44 + buf[43];
+	off += 2 + br_dec16be(buf + off);
+	off += 1 + buf[off];
+	off += 2;
+	while (off + 4 <= len && br_dec16be(buf + off) != 0x000D) {
+		off += 4 + br_dec16be(buf + off + 2);
+	}
+	if (off + 6 > len || sh_hashes(buf + off + 6,
+		br_dec16be(buf + off + 4)) != (sha2 | (1U << 8)))
+	{
+		fprintf(stderr, "wrong signature_algorithms\n");
+		exit(EXIT_FAILURE);
+	}
+	printf(".");
+	fflush(stdout);
+
+	/* Client that lists SHA-1 and SHA-224 only, or without a list. */
+	for (i = 0; i < 4; i ++) {
+		scripted_client_hello(ch, BR_TLS12, i < 2
+			? BR_TLS_ECDHE_RSA_WITH_AES_128_GCM_SHA256
+			: BR_TLS_ECDHE_ECDSA_WITH_AES_128_GCM_SHA256);
+		if ((i & 1) == 0) {
+			br_enc16be(ch + SCRIPTED_CH_SIG_OFF,
+				i < 2 ? 0x0201 : 0x0203);
+			br_enc16be(ch + SCRIPTED_CH_SIG_OFF + 2,
+				i < 2 ? 0x0301 : 0x0303);
+		} else {
+			/* Unknown extension instead. */
+			br_enc16be(ch + SCRIPTED_CH_SIG_OFF - 6, 0xFFFF);
+		}
+		if (i < 2) {
+			br_ssl_server_init_full_rsa(&mv_sc,
+				&chain, 1, &RSA_SK);
+		} else {
+			br_ssl_server_init_full_ec(&mv_sc,
+				&chain, 1, BR_KEYTYPE_EC, &EC_P256_PRIV);
+		}
+		br_ssl_engine_set_buffer(&mv_sc.eng,
+			mv_sbuf, sizeof mv_sbuf, 1);
+		br_ssl_engine_inject_entropy(&mv_sc.eng, "no SHA-1", 8);
+		if (!br_ssl_server_reset(&mv_sc)) {
+			fprintf(stderr, "server reset failed\n");
+			exit(EXIT_FAILURE);
+		}
+		err = feed_records(&mv_sc.eng, ch, sizeof ch);
+		if (err != BR_ERR_SEND_FATAL_ALERT + 40) {
+			fprintf(stderr, "server (%d): error %d\n", i, err);
+			exit(EXIT_FAILURE);
+		}
+		printf(".");
+		fflush(stdout);
+	}
+
+	/* Handshakes with client authentication. */
+	for (u = 0; u < (sizeof tv) / (sizeof tv[0]); u ++) {
+		int cerr, serr;
+
+		sh_ske_hash = tv[u].ske_hash;
+		sh_cv_hash = tv[u].cv_hash;
+		sh_algo_id = tv[u].algo_id;
+		sh_req_hashes = 0;
+		sh_encrypted = 0;
+		br_ssl_client_init_full(&rn_cc, &rn_xc, NULL, 0);
+		br_ssl_engine_set_versions(&rn_cc.eng, BR_TLS12, BR_TLS12);
+		br_x509_knownkey_init_rsa(&rn_kc, &RSA_PK, BR_KEYTYPE_SIGN);
+		br_ssl_engine_set_x509(&rn_cc.eng, &rn_kc.vtable);
+		br_ssl_client_set_single_rsa(&rn_cc, &chain, 1, &RSA_SK,
+			br_rsa_pkcs1_sign_get_default());
+		br_ssl_engine_set_buffer(&rn_cc.eng,
+			rn_cbuf, sizeof rn_cbuf, 1);
+		br_ssl_engine_inject_entropy(&rn_cc.eng, "SHA-1 client", 12);
+
+		br_ssl_server_init_full_rsa(&rn_sc, &chain, 1, &RSA_SK);
+		sh_orig = rn_sc.chain_handler.single_rsa.vtable;
+		sh_class = *sh_orig;
+		sh_class.choose = &sh_choose;
+		sh_class.do_sign = &sh_do_sign;
+		rn_sc.chain_handler.single_rsa.vtable = &sh_class;
+		br_x509_knownkey_init_rsa(&ch_skc, &RSA_PK, BR_KEYTYPE_SIGN);
+		br_ssl_engine_set_x509(&rn_sc.eng, &ch_skc.vtable);
+		br_ssl_engine_set_default_rsavrfy(&rn_sc.eng);
+		br_ssl_server_set_trust_anchor_names(&rn_sc, &ta_name, 1);
+		br_ssl_engine_set_buffer(&rn_sc.eng,
+			rn_sbuf, sizeof rn_sbuf, 1);
+		br_ssl_engine_inject_entropy(&rn_sc.eng, "SHA-1 server", 12);
+
+		if (!br_ssl_client_reset(&rn_cc, "localhost", 0)
+			|| !br_ssl_server_reset(&rn_sc))
+		{
+			fprintf(stderr, "no SHA-1: reset failed\n");
+			exit(EXIT_FAILURE);
+		}
+		rn_hook = &sh_hook;
+		rn_pump();
+		rn_hook = NULL;
+		cerr = br_ssl_engine_last_error(&rn_cc.eng);
+		serr = br_ssl_engine_last_error(&rn_sc.eng);
+		if (u == 0) {
+			rn_check("no SHA-1");
+			if (sh_req_hashes != sha2) {
+				fprintf(stderr, "CertificateRequest:"
+					" hashes 0x%02X\n", sh_req_hashes);
+				exit(EXIT_FAILURE);
+			}
+		} else if ((tv[u].client_err >= 0 && cerr != tv[u].client_err)
+			|| (tv[u].server_err >= 0 && serr != tv[u].server_err))
+		{
+			fprintf(stderr, "no SHA-1 (%u): client err=%d,"
+				" server err=%d\n", (unsigned)u, cerr, serr);
+			exit(EXIT_FAILURE);
+		}
+		printf(".");
+		fflush(stdout);
+	}
+
+	printf(" done.\n");
+	fflush(stdout);
+}
+
+#include "mlkem_vectors.h"
+
+static unsigned char mlkem_work[BR_MLKEM768_TMP_WORK_BUFFER_SIZE];
+
+static void
+check_mlkem_untouched(const char *banner, const unsigned char *buf, size_t len)
+{
+	size_t u;
+
+	for (u = 0; u < len; u ++) {
+		if (buf[u] != 0xA5) {
+			fprintf(stderr, "%s: output written on error\n", banner);
+			exit(EXIT_FAILURE);
+		}
+	}
+}
+
+/*
+ * Accumulated vectors, as in TestAccumulated of Go's crypto/mlkem (FIPS
+ * 203 final; the accumulated hashes of C2SP/CCTV predate it): the inputs
+ * of 10000 tests (d || z, m, then a random ciphertext) are drawn from
+ * SHAKE128 with an empty input, the outputs (ek, ct, K, then K for the
+ * random ciphertext) are hashed with SHAKE128.
+ */
+static void
+test_MLKEM768_accumulated(void)
+{
+	static unsigned char ek[BR_MLKEM768_EK_SIZE];
+	static unsigned char dk[BR_MLKEM768_DK_SIZE];
+	static unsigned char ct[BR_MLKEM768_CT_SIZE];
+	static unsigned char ct_rnd[BR_MLKEM768_CT_SIZE];
+	unsigned char seed[BR_MLKEM768_SEED_SIZE], m[BR_MLKEM768_RAND_SIZE];
+	unsigned char k[32], k_dec[32], k_rnd[32], out[32], ref[32];
+	br_shake_context rng, acc;
+	int i;
+
+	br_shake_init(&rng, 128);
+	br_shake_flip(&rng);
+	br_shake_init(&acc, 128);
+	for (i = 0; i < 10000; i ++) {
+		br_shake_produce(&rng, seed, sizeof seed);
+		br_shake_produce(&rng, m, sizeof m);
+		br_shake_produce(&rng, ct_rnd, sizeof ct_rnd);
+		if (!br_mlkem768_keygen(ek, dk, seed,
+				mlkem_work, sizeof mlkem_work)
+			|| !br_mlkem768_encaps(ct, k, ek, m,
+					mlkem_work, sizeof mlkem_work)
+			|| !br_mlkem768_decaps(k_dec, ct, dk,
+					mlkem_work, sizeof mlkem_work)
+			|| !br_mlkem768_decaps(k_rnd, ct_rnd, dk,
+					mlkem_work, sizeof mlkem_work))
+		{
+			fprintf(stderr, "ML-KEM accumulated: call failed\n");
+			exit(EXIT_FAILURE);
+		}
+		check_equals("ML-KEM accumulated: decaps", k_dec, k, 32);
+		br_shake_inject(&acc, ek, sizeof ek);
+		br_shake_inject(&acc, ct, sizeof ct);
+		br_shake_inject(&acc, k, sizeof k);
+		br_shake_inject(&acc, k_rnd, sizeof k_rnd);
+		if (i % 500 == 499) {
+			printf(".");
+			fflush(stdout);
+		}
+	}
+	br_shake_flip(&acc);
+	br_shake_produce(&acc, out, sizeof out);
+	hextobin(ref,
+		"8a518cc63da366322a8e7a818c7a0d63483cb3528d34a4cf42f35d5ad73f22fc");
+	check_equals("ML-KEM accumulated", out, ref, sizeof ref);
+}
+
+static void
+check_mlkem_sha256(const char *banner, const void *data, size_t len,
+	const unsigned char *ref)
+{
+	br_sha256_context hc;
+	unsigned char out[32];
+
+	br_sha256_init(&hc);
+	br_sha256_update(&hc, data, len);
+	br_sha256_out(&hc, out);
+	check_equals(banner, out, ref, sizeof out);
+}
+
+/*
+ * Fixed vectors (test/mlkem_vectors.h): key generation against OpenSSL;
+ * C2SP/CCTV "unlucky" (SampleNTT needs more than 575 bytes of SHAKE128
+ * output for the matrix of ek) for Encaps and Decaps, and "strcmp" (the
+ * ciphertext matches the re-encrypted one up to a zero byte and must
+ * still be rejected). The calls go through br_mlkem768_portable, which
+ * checks its function pointers too.
+ */
+static void
+test_MLKEM768_vectors(void)
+{
+	const br_mlkem768_impl *impl = &br_mlkem768_portable;
+	static unsigned char ek[BR_MLKEM768_EK_SIZE];
+	static unsigned char dk[BR_MLKEM768_DK_SIZE];
+	static unsigned char ct[BR_MLKEM768_CT_SIZE];
+	unsigned char k[32], k_dec[32];
+
+	if (!impl->keygen(ek, dk, mlkem_keygen_seed,
+			mlkem_work, sizeof mlkem_work)) {
+		fprintf(stderr, "ML-KEM keygen: call failed\n");
+		exit(EXIT_FAILURE);
+	}
+	check_mlkem_sha256("ML-KEM keygen: ek", ek, sizeof ek,
+		mlkem_keygen_ek_sha256);
+	check_mlkem_sha256("ML-KEM keygen: dk", dk, sizeof dk,
+		mlkem_keygen_dk_sha256);
+	printf(".");
+	fflush(stdout);
+
+	if (!impl->encaps(ct, k, mlkem_unlucky_dk + 1152,
+		mlkem_unlucky_m, mlkem_work, sizeof mlkem_work)
+		|| !impl->decaps(k_dec, ct, mlkem_unlucky_dk,
+				mlkem_work, sizeof mlkem_work))
+	{
+		fprintf(stderr, "ML-KEM unlucky: call failed\n");
+		exit(EXIT_FAILURE);
+	}
+	check_mlkem_sha256("ML-KEM unlucky: ct", ct, sizeof ct,
+		mlkem_unlucky_c_sha256);
+	check_equals("ML-KEM unlucky: K", k, mlkem_unlucky_K, 32);
+	check_equals("ML-KEM unlucky: decaps", k_dec, mlkem_unlucky_K, 32);
+	printf(".");
+	fflush(stdout);
+
+	if (!impl->decaps(k_dec, mlkem_strcmp_c, mlkem_strcmp_dk,
+			mlkem_work, sizeof mlkem_work))
+	{
+		fprintf(stderr, "ML-KEM strcmp: call failed\n");
+		exit(EXIT_FAILURE);
+	}
+	check_equals("ML-KEM strcmp", k_dec, mlkem_strcmp_K, 32);
+	printf(".");
+	fflush(stdout);
+}
+
+/*
+ * Input checks: encapsulation key modulus check (FIPS 203, 7.2),
+ * decapsulation key hash check (7.3), and the implicit rejection value
+ * J(z || c) for a modified ciphertext.
+ */
+static void
+test_MLKEM768_checks(void)
+{
+	static unsigned char ek[BR_MLKEM768_EK_SIZE];
+	static unsigned char dk[BR_MLKEM768_DK_SIZE];
+	static unsigned char ct[BR_MLKEM768_CT_SIZE];
+	static unsigned char ek2[BR_MLKEM768_EK_SIZE];
+	static unsigned char dk2[BR_MLKEM768_DK_SIZE];
+	static unsigned char ct2[BR_MLKEM768_CT_SIZE];
+	unsigned char seed[BR_MLKEM768_SEED_SIZE], m[BR_MLKEM768_RAND_SIZE];
+	unsigned char k[32], k2[32], ref[32];
+	br_shake_context sc;
+	size_t u;
+
+	for (u = 0; u < sizeof seed; u ++) {
+		seed[u] = (unsigned char)(u * 7 + 3);
+	}
+	for (u = 0; u < sizeof m; u ++) {
+		m[u] = (unsigned char)(u * 5 + 1);
+	}
+	if (!br_mlkem768_keygen(ek, dk, seed, mlkem_work, sizeof mlkem_work)
+		|| !br_mlkem768_encaps(ct, k, ek, m,
+				mlkem_work, sizeof mlkem_work))
+	{
+		fprintf(stderr, "ML-KEM checks: call failed\n");
+		exit(EXIT_FAILURE);
+	}
+
+	/*
+	 * ek holds 768 coefficients of 12 bits, two per three bytes,
+	 * followed by the 32-byte seed rho. Coefficient 0 = 3329 (q),
+	 * coefficient 767 = 4095: rejected. Coefficient 0 = 3328: valid.
+	 */
+	memcpy(ek2, ek, sizeof ek);
+	ek2[0] = 0x01;
+	ek2[1] = (unsigned char)((ek2[1] & 0xF0) | 0x0D);
+	memset(ct2, 0xA5, sizeof ct2);
+	memset(k2, 0xA5, sizeof k2);
+	if (br_mlkem768_encaps(ct2, k2, ek2, m,
+			mlkem_work, sizeof mlkem_work)) {
+		fprintf(stderr, "ML-KEM checks: coefficient q accepted\n");
+		exit(EXIT_FAILURE);
+	}
+	check_mlkem_untouched("ML-KEM checks: encaps ct", ct2, sizeof ct2);
+	check_mlkem_untouched("ML-KEM checks: encaps ss", k2, sizeof k2);
+
+	memcpy(ek2, ek, sizeof ek);
+	ek2[1150] |= 0xF0;
+	ek2[1151] = 0xFF;
+	if (br_mlkem768_encaps(ct2, k2, ek2, m,
+			mlkem_work, sizeof mlkem_work)) {
+		fprintf(stderr, "ML-KEM checks: coefficient 4095 accepted\n");
+		exit(EXIT_FAILURE);
+	}
+
+	memcpy(ek2, ek, sizeof ek);
+	ek2[0] = 0x00;
+	ek2[1] = (unsigned char)((ek2[1] & 0xF0) | 0x0D);
+	if (!br_mlkem768_encaps(ct2, k2, ek2, m,
+			mlkem_work, sizeof mlkem_work)) {
+		fprintf(stderr, "ML-KEM checks: coefficient q-1 rejected\n");
+		exit(EXIT_FAILURE);
+	}
+	printf(".");
+	fflush(stdout);
+
+	/*
+	 * dk = dk_pke (1152) || ek (1184) || H(ek) (32) || z (32). A
+	 * modified H(ek) is rejected.
+	 */
+	memcpy(dk2, dk, sizeof dk);
+	dk2[sizeof dk2 - 64] ^= 0x01;
+	memset(k2, 0xA5, sizeof k2);
+	if (br_mlkem768_decaps(k2, ct, dk2, mlkem_work, sizeof mlkem_work)) {
+		fprintf(stderr, "ML-KEM checks: bad H(ek) accepted\n");
+		exit(EXIT_FAILURE);
+	}
+	check_mlkem_untouched("ML-KEM checks: decaps ss", k2, sizeof k2);
+	printf(".");
+	fflush(stdout);
+
+	/*
+	 * Implicit rejection: K' = SHAKE256(z || c, 32) for each modified
+	 * ciphertext (first byte, last byte).
+	 */
+	for (u = 0; u < 2; u ++) {
+		memcpy(ct2, ct, sizeof ct);
+		ct2[u == 0 ? 0 : sizeof ct2 - 1] ^= 0x80;
+		if (!br_mlkem768_decaps(k2, ct2, dk,
+				mlkem_work, sizeof mlkem_work)) {
+			fprintf(stderr, "ML-KEM checks: decaps failed\n");
+			exit(EXIT_FAILURE);
+		}
+		br_shake_init(&sc, 256);
+		br_shake_inject(&sc, dk + sizeof dk - 32, 32);
+		br_shake_inject(&sc, ct2, sizeof ct2);
+		br_shake_flip(&sc);
+		br_shake_produce(&sc, ref, sizeof ref);
+		check_equals("ML-KEM checks: implicit rejection",
+			k2, ref, sizeof ref);
+	}
+	if (!br_mlkem768_decaps(k2, ct, dk, mlkem_work, sizeof mlkem_work)) {
+		fprintf(stderr, "ML-KEM checks: decaps failed\n");
+		exit(EXIT_FAILURE);
+	}
+	check_equals("ML-KEM checks: decaps", k2, k, sizeof k);
+	printf(".");
+	fflush(stdout);
+}
+
+/*
+ * The work buffer: any alignment, any initial content, nothing written
+ * outside of its BR_MLKEM768_TMP_WORK_BUFFER_SIZE bytes, and all of it
+ * cleared when the function returns.
+ */
+static void
+test_MLKEM768_work_buffer(void)
+{
+	static unsigned char area[BR_MLKEM768_TMP_WORK_BUFFER_SIZE + 96];
+	static unsigned char ek[BR_MLKEM768_EK_SIZE], ek_ref[BR_MLKEM768_EK_SIZE];
+	static unsigned char dk[BR_MLKEM768_DK_SIZE], dk_ref[BR_MLKEM768_DK_SIZE];
+	static unsigned char ct[BR_MLKEM768_CT_SIZE], ct_ref[BR_MLKEM768_CT_SIZE];
+	unsigned char seed[BR_MLKEM768_SEED_SIZE], m[BR_MLKEM768_RAND_SIZE];
+	unsigned char k[32], k_ref[32], k_dec[32];
+	size_t off, u;
+	int op, fill;
+
+	for (u = 0; u < sizeof seed; u ++) {
+		seed[u] = (unsigned char)(u * 7 + 1);
+	}
+	memset(m, 0x5C, sizeof m);
+	if (!br_mlkem768_keygen(ek_ref, dk_ref, seed,
+			mlkem_work, sizeof mlkem_work)
+		|| !br_mlkem768_encaps(ct_ref, k_ref, ek_ref, m,
+				mlkem_work, sizeof mlkem_work))
+	{
+		fprintf(stderr, "ML-KEM work buffer: reference failed\n");
+		exit(EXIT_FAILURE);
+	}
+
+	for (off = 32; off < 64; off ++) {
+		for (fill = 0; fill < 2; fill ++) {
+			unsigned char *w = area + off;
+
+			for (op = 0; op < 3; op ++) {
+				uint32_t r;
+
+				/* Guard bytes around, initial content inside. */
+				memset(area, 0xA5, sizeof area);
+				memset(w, fill ? 0xFF : 0x00,
+					BR_MLKEM768_TMP_WORK_BUFFER_SIZE);
+				switch (op) {
+				case 0:
+					r = br_mlkem768_keygen(ek, dk, seed,
+						w,
+						BR_MLKEM768_TMP_WORK_BUFFER_SIZE);
+					break;
+				case 1:
+					r = br_mlkem768_encaps(ct, k, ek, m,
+						w,
+						BR_MLKEM768_TMP_WORK_BUFFER_SIZE);
+					break;
+				default:
+					r = br_mlkem768_decaps(k_dec, ct, dk,
+						w, BR_MLKEM768_TMP_WORK_BUFFER_SIZE);
+					break;
+				}
+				if (!r) {
+					fprintf(stderr, "ML-KEM work buffer:"
+						" op %d failed (offset %u)\n",
+						op, (unsigned)off);
+					exit(EXIT_FAILURE);
+				}
+				for (u = 0; u < sizeof area; u ++) {
+					unsigned char x = area[u];
+					int inside = u >= off && u < off
+						+ BR_MLKEM768_TMP_WORK_BUFFER_SIZE;
+
+					if (inside ? (x != 0 && x != 0xFF)
+						|| (!fill && x != 0) : x != 0xA5)
+					{
+						fprintf(stderr, "ML-KEM work buffer:"
+							" op %d, offset %u: byte %ld"
+							" is 0x%02X\n", op,
+							(unsigned)off,
+							(long)u - (long)off, x);
+						exit(EXIT_FAILURE);
+					}
+				}
+			}
+			check_equals("ML-KEM work buffer: ek", ek, ek_ref,
+				sizeof ek);
+			check_equals("ML-KEM work buffer: dk", dk, dk_ref,
+				sizeof dk);
+			check_equals("ML-KEM work buffer: ct", ct, ct_ref,
+				sizeof ct);
+			check_equals("ML-KEM work buffer: K", k, k_ref, 32);
+			check_equals("ML-KEM work buffer: decaps", k_dec,
+				k_ref, 32);
+		}
+		printf(".");
+		fflush(stdout);
+	}
+
+	/* One byte short: rejected, nothing written. */
+	for (op = 0; op < 3; op ++) {
+		unsigned char *w = area + 32;
+		uint32_t r;
+
+		memset(area, 0x77, sizeof area);
+		memset(ek, 0xA5, sizeof ek);
+		memset(dk, 0xA5, sizeof dk);
+		memset(ct, 0xA5, sizeof ct);
+		memset(k, 0xA5, sizeof k);
+		switch (op) {
+		case 0:
+			r = br_mlkem768_keygen(ek, dk, seed,
+				w, BR_MLKEM768_TMP_WORK_BUFFER_SIZE - 1);
+			break;
+		case 1:
+			r = br_mlkem768_encaps(ct, k, ek_ref, m,
+				w, BR_MLKEM768_TMP_WORK_BUFFER_SIZE - 1);
+			break;
+		default:
+			r = br_mlkem768_decaps(k, ct_ref, dk_ref,
+				w, BR_MLKEM768_TMP_WORK_BUFFER_SIZE - 1);
+			break;
+		}
+		if (r) {
+			fprintf(stderr, "ML-KEM work buffer: op %d accepted"
+				" a short buffer\n", op);
+			exit(EXIT_FAILURE);
+		}
+		for (u = 0; u < sizeof area; u ++) {
+			if (area[u] != 0x77) {
+				fprintf(stderr, "ML-KEM work buffer: op %d"
+					" wrote a short buffer\n", op);
+				exit(EXIT_FAILURE);
+			}
+		}
+		check_mlkem_untouched("ML-KEM short buffer: ek", ek, sizeof ek);
+		check_mlkem_untouched("ML-KEM short buffer: dk", dk, sizeof dk);
+		check_mlkem_untouched("ML-KEM short buffer: ct", ct, sizeof ct);
+		check_mlkem_untouched("ML-KEM short buffer: K", k, sizeof k);
+	}
+	printf(" ");
+	fflush(stdout);
+}
+
+static void
+test_MLKEM768(void)
+{
+	printf("Test ML-KEM-768: ");
+	fflush(stdout);
+
+	test_MLKEM768_checks();
+	printf(" ");
+	fflush(stdout);
+	test_MLKEM768_accumulated();
+	printf(" ");
+	fflush(stdout);
+	test_MLKEM768_vectors();
+	printf(" ");
+	fflush(stdout);
+	test_MLKEM768_work_buffer();
+
+	printf("done.\n");
+	fflush(stdout);
+}
+
 #define STU(x)   { &test_ ## x, #x }
 
 static const struct {
@@ -9387,11 +12701,36 @@ static const struct {
 	STU(SHA256),
 	STU(SHA384),
 	STU(SHA512),
-	STU(MD5_SHA1),
 	STU(multihash),
 	STU(HMAC),
 	STU(HKDF),
 	STU(SHAKE),
+	STU(SHA3),
+	STU(MLKEM768),
+	STU(TLS13_keysched),
+	STU(TLS13_RFC8448_records),
+	STU(TLS13_records_gcm),
+	STU(TLS13_records_chapol),
+	STU(TLS13_engine_switch),
+	STU(TLS13_downgrade),
+	STU(TLS13_mlkem_hello),
+	STU(TLS13_hrr_cookie),
+	STU(TLS13_key_change_boundary),
+	STU(TLS13_alert_level),
+	STU(TLS12_min_version),
+	STU(TLS_no_3DES),
+	STU(TLS_no_static_RSA),
+	STU(TLS_no_static_ECDH),
+	STU(TLS_client_ec_usages),
+	STU(TLS13_client_rsa_pss),
+	STU(TLS_client_rsa_no_hash),
+	STU(TLS13_client_full),
+	STU(TLS13_renegotiation),
+	STU(TLS13_fake_session_id),
+	STU(TLS_key_export),
+	STU(TLS12_client_sign_hash),
+	STU(TLS_no_SHA1_sign),
+	STU(sslio_peek),
 	STU(HMAC_DRBG),
 	STU(AESCTR_DRBG),
 	STU(PRF),
@@ -9443,6 +12782,7 @@ static const struct {
 	STU(ECDSA_i31),
 	STU(modpow_i31),
 	STU(modpow_i62),
+	STU(SSL_X25519_zero),
 	{ 0, 0 }
 };
 

@@ -254,7 +254,7 @@ usage_server(void)
 	fprintf(stderr,
 "   -list           list supported names (protocols, algorithms...)\n");
 	fprintf(stderr,
-"   -vmin name      set minimum supported version (default: TLS-1.0)\n");
+"   -vmin name      set minimum supported version (default: TLS-1.2)\n");
 	fprintf(stderr,
 "   -vmax name      set maximum supported version (default: TLS-1.2)\n");
 	fprintf(stderr,
@@ -279,7 +279,6 @@ typedef struct {
 	int verbose;
 	br_x509_certificate *chain;
 	size_t chain_len;
-	int cert_signer_algo;
 	private_key *sk;
 	int cbhash;
 } policy_context;
@@ -312,7 +311,7 @@ choose_hash(unsigned chashes)
 {
 	unsigned hash_id;
 
-	for (hash_id = 6; hash_id >= 2; hash_id --) {
+	for (hash_id = br_sha512_ID; hash_id >= br_sha256_ID; hash_id --) {
 		if (((chashes >> hash_id) & 1) != 0) {
 			return hash_id;
 		}
@@ -382,77 +381,31 @@ sp_choose(const br_ssl_server_policy_class **pctx,
 
 		tt = st[u][1];
 		switch (tt >> 12) {
-		case BR_SSLKEYX_RSA:
-			if (pc->sk->key_type == BR_KEYTYPE_RSA) {
-				choices->cipher_suite = st[u][0];
-				goto choose_ok;
-			}
-			break;
 		case BR_SSLKEYX_ECDHE_RSA:
 			if (pc->sk->key_type == BR_KEYTYPE_RSA) {
-				choices->cipher_suite = st[u][0];
-				if (br_ssl_engine_get_version(&cc->eng)
-					< BR_TLS12)
-				{
-					if (pc->cbhash) {
-						choices->algo_id = 0x0001;
-					} else {
-						choices->algo_id = 0xFF00;
-					}
-				} else {
-					unsigned id;
+				unsigned id;
 
-					id = choose_hash(chashes);
-					if (pc->cbhash) {
-						choices->algo_id =
-							(id << 8) + 0x01;
-					} else {
-						choices->algo_id = 0xFF00 + id;
-					}
+				choices->cipher_suite = st[u][0];
+				id = choose_hash(chashes);
+				if (pc->cbhash) {
+					choices->algo_id = (id << 8) + 0x01;
+				} else {
+					choices->algo_id = 0xFF00 + id;
 				}
 				goto choose_ok;
 			}
 			break;
 		case BR_SSLKEYX_ECDHE_ECDSA:
 			if (pc->sk->key_type == BR_KEYTYPE_EC) {
-				choices->cipher_suite = st[u][0];
-				if (br_ssl_engine_get_version(&cc->eng)
-					< BR_TLS12)
-				{
-					if (pc->cbhash) {
-						choices->algo_id = 0x0203;
-					} else {
-						choices->algo_id =
-							0xFF00 + br_sha1_ID;
-					}
-				} else {
-					unsigned id;
+				unsigned id;
 
-					id = choose_hash(chashes >> 8);
-					if (pc->cbhash) {
-						choices->algo_id =
-							(id << 8) + 0x03;
-					} else {
-						choices->algo_id =
-							0xFF00 + id;
-					}
+				choices->cipher_suite = st[u][0];
+				id = choose_hash(chashes >> 8);
+				if (pc->cbhash) {
+					choices->algo_id = (id << 8) + 0x03;
+				} else {
+					choices->algo_id = 0xFF00 + id;
 				}
-				goto choose_ok;
-			}
-			break;
-		case BR_SSLKEYX_ECDH_RSA:
-			if (pc->sk->key_type == BR_KEYTYPE_EC
-				&& pc->cert_signer_algo == BR_KEYTYPE_RSA)
-			{
-				choices->cipher_suite = st[u][0];
-				goto choose_ok;
-			}
-			break;
-		case BR_SSLKEYX_ECDH_ECDSA:
-			if (pc->sk->key_type == BR_KEYTYPE_EC
-				&& pc->cert_signer_algo == BR_KEYTYPE_EC)
-			{
-				choices->cipher_suite = st[u][0];
 				goto choose_ok;
 			}
 			break;
@@ -470,37 +423,6 @@ choose_ok:
 		fprintf(stderr, "Using: %s\n", csn);
 	}
 	return 1;
-}
-
-static uint32_t
-sp_do_keyx(const br_ssl_server_policy_class **pctx,
-	unsigned char *data, size_t *len)
-{
-	policy_context *pc;
-	uint32_t r;
-	size_t xoff, xlen;
-
-	pc = (policy_context *)pctx;
-	switch (pc->sk->key_type) {
-		const br_ec_impl *iec;
-
-	case BR_KEYTYPE_RSA:
-		return br_rsa_ssl_decrypt(
-			br_rsa_private_get_default(),
-			&pc->sk->key.rsa, data, *len);
-	case BR_KEYTYPE_EC:
-		iec = br_ec_get_default();
-		r = iec->mul(data, *len, pc->sk->key.ec.x,
-			pc->sk->key.ec.xlen, pc->sk->key.ec.curve);
-		xoff = iec->xoff(pc->sk->key.ec.curve, &xlen);
-		memmove(data, data + xoff, xlen);
-		*len = xlen;
-		return r;
-	default:
-		fprintf(stderr, "ERROR: unknown private key type (%d)\n",
-			(int)pc->sk->key_type);
-		return 0;
-	}
 }
 
 static size_t
@@ -547,7 +469,7 @@ sp_do_sign(const br_ssl_server_policy_class **pctx,
 
 	case BR_KEYTYPE_RSA:
 		hash_oid = get_hash_oid(algo_id);
-		if (hash_oid == NULL && algo_id != 0) {
+		if (hash_oid == NULL) {
 			if (pc->verbose) {
 				fprintf(stderr, "ERROR: cannot RSA-sign with"
 					" unknown hash function: %u\n",
@@ -612,7 +534,7 @@ sp_do_sign(const br_ssl_server_policy_class **pctx,
 static const br_ssl_server_policy_class policy_vtable = {
 	sizeof(policy_context),
 	sp_choose,
-	sp_do_keyx,
+	0, /* do_keyx: not used */
 	sp_do_sign
 };
 
@@ -640,7 +562,6 @@ do_server(int argc, char *argv[])
 	int cbhash;
 	br_x509_certificate *chain;
 	size_t chain_len;
-	int cert_signer_algo;
 	private_key *sk;
 	anchor_list anchors = VEC_INIT;
 	VECTOR(char *) alpn_names = VEC_INIT;
@@ -916,7 +837,7 @@ do_server(int argc, char *argv[])
 		port = "4433";
 	}
 	if (vmin == 0) {
-		vmin = BR_TLS10;
+		vmin = BR_TLS12;
 	}
 	if (vmax == 0) {
 		vmax = BR_TLS12;
@@ -978,23 +899,6 @@ do_server(int argc, char *argv[])
 			sk->key_type);
 		break;
 	}
-	cert_signer_algo = get_cert_signer_algo(chain);
-	if (cert_signer_algo == 0) {
-		goto server_exit_error;
-	}
-	if (verbose) {
-		const char *csas;
-
-		switch (cert_signer_algo) {
-		case BR_KEYTYPE_RSA: csas = "RSA"; break;
-		case BR_KEYTYPE_EC:  csas = "EC"; break;
-		default:
-			csas = "unknown";
-			break;
-		}
-		fprintf(stderr, "Issuing CA key type: %d (%s)\n",
-			cert_signer_algo, csas);
-	}
 	if (iobuf_len == 0) {
 		if (bidi) {
 			iobuf_len = BR_SSL_BUFSIZE_BIDI;
@@ -1015,16 +919,6 @@ do_server(int argc, char *argv[])
 	br_ssl_server_zero(&cc);
 	br_ssl_engine_set_versions(&cc.eng, vmin, vmax);
 	br_ssl_engine_set_all_flags(&cc.eng, flags);
-	if (vmin <= BR_TLS11) {
-		if (!(hfuns & (1 << br_md5_ID))) {
-			fprintf(stderr, "ERROR: TLS 1.0 and 1.1 need MD5\n");
-			goto server_exit_error;
-		}
-		if (!(hfuns & (1 << br_sha1_ID))) {
-			fprintf(stderr, "ERROR: TLS 1.0 and 1.1 need SHA-1\n");
-			goto server_exit_error;
-		}
-	}
 	for (u = 0; u < num_suites; u ++) {
 		unsigned req;
 
@@ -1067,9 +961,6 @@ do_server(int argc, char *argv[])
 		if ((req & REQ_CHAPOL) != 0) {
 			br_ssl_engine_set_default_chapol(&cc.eng);
 		}
-		if ((req & REQ_3DESCBC) != 0) {
-			br_ssl_engine_set_default_des_cbc(&cc.eng);
-		}
 		if ((req & (REQ_ECDHE_RSA | REQ_ECDHE_ECDSA)) != 0) {
 			br_ssl_engine_set_default_ec(&cc.eng);
 		}
@@ -1087,9 +978,6 @@ do_server(int argc, char *argv[])
 			dnhash = hc;
 			br_ssl_engine_set_hash(&cc.eng, id, hc);
 		}
-	}
-	if (vmin <= BR_TLS11) {
-		br_ssl_engine_set_prf10(&cc.eng, &br_tls10_prf);
 	}
 	if (vmax >= BR_TLS12) {
 		if ((hfuns & ((unsigned)1 << br_sha256_ID)) != 0) {
@@ -1120,7 +1008,6 @@ do_server(int argc, char *argv[])
 	pc.verbose = verbose;
 	pc.chain = chain;
 	pc.chain_len = chain_len;
-	pc.cert_signer_algo = cert_signer_algo;
 	pc.sk = sk;
 	pc.cbhash = cbhash;
 	br_ssl_server_set_policy(&cc, &pc.vtable);

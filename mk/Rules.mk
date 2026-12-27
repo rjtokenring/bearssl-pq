@@ -66,12 +66,12 @@ OBJ = $(OBJSETTINGS) \
  $(OBJDIR)$Pghash_pclmul$O \
  $(OBJDIR)$Pghash_pwr8$O \
  $(OBJDIR)$Pmd5$O \
- $(OBJDIR)$Pmd5sha1$O \
  $(OBJDIR)$Pmgf1$O \
  $(OBJDIR)$Pmultihash$O \
  $(OBJDIR)$Psha1$O \
  $(OBJDIR)$Psha2big$O \
  $(OBJDIR)$Psha2small$O \
+ $(OBJDIR)$Psha3$O \
  $(OBJDIR)$Pi15_add$O \
  $(OBJDIR)$Pi15_bitlen$O \
  $(OBJDIR)$Pi15_decmod$O \
@@ -130,6 +130,7 @@ OBJ = $(OBJSETTINGS) \
  $(OBJDIR)$Pi62_modpow2$O \
  $(OBJDIR)$Phkdf$O \
  $(OBJDIR)$Pshake$O \
+ $(OBJDIR)$Pmlkem768$O \
  $(OBJDIR)$Phmac$O \
  $(OBJDIR)$Phmac_ct$O \
  $(OBJDIR)$Paesctr_drbg$O \
@@ -195,27 +196,26 @@ OBJ = $(OBJSETTINGS) \
  $(OBJDIR)$Prsa_pkcs1_sig_unpad$O \
  $(OBJDIR)$Prsa_pss_sig_pad$O \
  $(OBJDIR)$Prsa_pss_sig_unpad$O \
- $(OBJDIR)$Prsa_ssl_decrypt$O \
  $(OBJDIR)$Pprf$O \
- $(OBJDIR)$Pprf_md5sha1$O \
  $(OBJDIR)$Pprf_sha256$O \
  $(OBJDIR)$Pprf_sha384$O \
  $(OBJDIR)$Pssl_ccert_single_ec$O \
  $(OBJDIR)$Pssl_ccert_single_rsa$O \
  $(OBJDIR)$Pssl_client$O \
- $(OBJDIR)$Pssl_client_default_rsapub$O \
  $(OBJDIR)$Pssl_client_full$O \
  $(OBJDIR)$Pssl_engine$O \
  $(OBJDIR)$Pssl_engine_default_aescbc$O \
  $(OBJDIR)$Pssl_engine_default_aesccm$O \
  $(OBJDIR)$Pssl_engine_default_aesgcm$O \
  $(OBJDIR)$Pssl_engine_default_chapol$O \
- $(OBJDIR)$Pssl_engine_default_descbc$O \
  $(OBJDIR)$Pssl_engine_default_ec$O \
  $(OBJDIR)$Pssl_engine_default_ecdsa$O \
  $(OBJDIR)$Pssl_engine_default_rsavrfy$O \
+ $(OBJDIR)$Pssl_engine_tls13$O \
  $(OBJDIR)$Pssl_hashes$O \
  $(OBJDIR)$Pssl_hs_client$O \
+ $(OBJDIR)$Pssl_hs_client_tls12$O \
+ $(OBJDIR)$Pssl_hs_client_tls13$O \
  $(OBJDIR)$Pssl_hs_server$O \
  $(OBJDIR)$Pssl_io$O \
  $(OBJDIR)$Pssl_keyexport$O \
@@ -223,7 +223,9 @@ OBJ = $(OBJSETTINGS) \
  $(OBJDIR)$Pssl_rec_cbc$O \
  $(OBJDIR)$Pssl_rec_ccm$O \
  $(OBJDIR)$Pssl_rec_chapol$O \
+ $(OBJDIR)$Pssl_rec_chapol13$O \
  $(OBJDIR)$Pssl_rec_gcm$O \
+ $(OBJDIR)$Pssl_rec_gcm13$O \
  $(OBJDIR)$Pssl_scert_single_ec$O \
  $(OBJDIR)$Pssl_scert_single_rsa$O \
  $(OBJDIR)$Pssl_server$O \
@@ -233,9 +235,7 @@ OBJ = $(OBJSETTINGS) \
  $(OBJDIR)$Pssl_server_mine2g$O \
  $(OBJDIR)$Pssl_server_minf2c$O \
  $(OBJDIR)$Pssl_server_minf2g$O \
- $(OBJDIR)$Pssl_server_minr2g$O \
- $(OBJDIR)$Pssl_server_minu2g$O \
- $(OBJDIR)$Pssl_server_minv2g$O \
+ $(OBJDIR)$Ptls13_kdf$O \
  $(OBJDIR)$Paes_big_cbcdec$O \
  $(OBJDIR)$Paes_big_cbcenc$O \
  $(OBJDIR)$Paes_big_ctr$O \
@@ -320,9 +320,11 @@ OBJTESTSPEED = \
  $(OBJDIR)$Ptest_speed$O
 OBJTESTX509 = \
  $(OBJDIR)$Ptest_x509$O
-HEADERSPUB = inc$Pbearssl.h inc$Pbearssl_aead.h inc$Pbearssl_block.h inc$Pbearssl_ec.h inc$Pbearssl_hash.h inc$Pbearssl_hmac.h inc$Pbearssl_kdf.h inc$Pbearssl_pem.h inc$Pbearssl_prf.h inc$Pbearssl_rand.h inc$Pbearssl_rsa.h inc$Pbearssl_ssl.h inc$Pbearssl_x509.h
+HEADERSPUB = inc$Pbearssl.h inc$Pbearssl_aead.h inc$Pbearssl_block.h inc$Pbearssl_ec.h inc$Pbearssl_hash.h inc$Pbearssl_hmac.h inc$Pbearssl_kdf.h inc$Pbearssl_kem.h inc$Pbearssl_pem.h inc$Pbearssl_prf.h inc$Pbearssl_rand.h inc$Pbearssl_rsa.h inc$Pbearssl_ssl.h inc$Pbearssl_x509.h
 HEADERSPRIV = $(HEADERSPUB) src$Pconfig.h src$Pinner.h
 HEADERSTOOLS = $(HEADERSPUB) tools$Pbrssl.h
+TESTCRYPTODEPS = test$Pmlkem_vectors.h test$Ptls13_rfc8448.h
+MLKEMDEPS = src$Pkem$Pmlkem_config.h src$Pkem$Pmlkem_fips202.h src$Pkem$Pmlkem-native$Pmlkem_native.c src$Pkem$Pmlkem-native$Pmlkem_native.h src$Pkem$Pmlkem-native$Psrc$Pcapability.h src$Pkem$Pmlkem-native$Psrc$Pcbmc.h src$Pkem$Pmlkem-native$Psrc$Pcommon.h src$Pkem$Pmlkem-native$Psrc$Pcompress.c src$Pkem$Pmlkem-native$Psrc$Pcompress.h src$Pkem$Pmlkem-native$Psrc$Pcontext.h src$Pkem$Pmlkem-native$Psrc$Pdebug.c src$Pkem$Pmlkem-native$Psrc$Pdebug.h src$Pkem$Pmlkem-native$Psrc$Pindcpa.c src$Pkem$Pmlkem-native$Psrc$Pindcpa.h src$Pkem$Pmlkem-native$Psrc$Pkem.c src$Pkem$Pmlkem-native$Psrc$Pkem.h src$Pkem$Pmlkem-native$Psrc$Pparams.h src$Pkem$Pmlkem-native$Psrc$Ppoly.c src$Pkem$Pmlkem-native$Psrc$Ppoly.h src$Pkem$Pmlkem-native$Psrc$Ppoly_k.c src$Pkem$Pmlkem-native$Psrc$Ppoly_k.h src$Pkem$Pmlkem-native$Psrc$Prandombytes.h src$Pkem$Pmlkem-native$Psrc$Psampling.c src$Pkem$Pmlkem-native$Psrc$Psampling.h src$Pkem$Pmlkem-native$Psrc$Psymmetric.h src$Pkem$Pmlkem-native$Psrc$Psys.h src$Pkem$Pmlkem-native$Psrc$Pverify.c src$Pkem$Pmlkem-native$Psrc$Pverify.h src$Pkem$Pmlkem-native$Psrc$Pzetas.inc
 T0SRC = T0$PBlobWriter.cs T0$PCPU.cs T0$PCodeElement.cs T0$PCodeElementJump.cs T0$PCodeElementUInt.cs T0$PCodeElementUIntExpr.cs T0$PCodeElementUIntInt.cs T0$PCodeElementUIntUInt.cs T0$PConstData.cs T0$POpcode.cs T0$POpcodeCall.cs T0$POpcodeConst.cs T0$POpcodeGetLocal.cs T0$POpcodeJump.cs T0$POpcodeJumpIf.cs T0$POpcodeJumpIfNot.cs T0$POpcodeJumpUncond.cs T0$POpcodePutLocal.cs T0$POpcodeRet.cs T0$PSType.cs T0$PT0Comp.cs T0$PTPointerBase.cs T0$PTPointerBlob.cs T0$PTPointerExpr.cs T0$PTPointerNull.cs T0$PTPointerXT.cs T0$PTValue.cs T0$PWord.cs T0$PWordBuilder.cs T0$PWordData.cs T0$PWordInterpreted.cs T0$PWordNative.cs
 T0KERN =
 
@@ -342,7 +344,9 @@ T0: kT0
 
 kT0: $(T0COMP) src$Pssl$Pssl_hs_common.t0 src$Pssl$Pssl_hs_client.t0 src$Pssl$Pssl_hs_server.t0 src$Px509$Pasn1.t0 src$Px509$Pskey_decoder.t0 src$Px509$Px509_decoder.t0 src$Px509$Px509_minimal.t0
 	$(RUNT0COMP) -o src$Pcodec$Ppemdec -r br_pem_decoder src$Pcodec$Ppemdec.t0
-	$(RUNT0COMP) -o src$Pssl$Pssl_hs_client -r br_ssl_hs_client src$Pssl$Pssl_hs_common.t0 src$Pssl$Pssl_hs_client.t0
+	$(RUNT0COMP) -o src$Pssl$Pssl_hs_client -r br_ssl_hs_client -d tls12 -d tls13 -g BR_HS_CLIENT_TLS12_TLS13 src$Pssl$Pssl_hs_common.t0 src$Pssl$Pssl_hs_client.t0
+	$(RUNT0COMP) -o src$Pssl$Pssl_hs_client_tls12 -r br_ssl_hs_client -d tls12 -g BR_HS_CLIENT_TLS12 src$Pssl$Pssl_hs_common.t0 src$Pssl$Pssl_hs_client.t0
+	$(RUNT0COMP) -o src$Pssl$Pssl_hs_client_tls13 -r br_ssl_hs_client -d tls13 -g BR_HS_CLIENT_TLS13 src$Pssl$Pssl_hs_common.t0 src$Pssl$Pssl_hs_client.t0
 	$(RUNT0COMP) -o src$Pssl$Pssl_hs_server -r br_ssl_hs_server src$Pssl$Pssl_hs_common.t0 src$Pssl$Pssl_hs_server.t0
 	$(RUNT0COMP) -o src$Px509$Pskey_decoder -r br_skey_decoder src$Px509$Pasn1.t0 src$Px509$Pskey_decoder.t0
 	$(RUNT0COMP) -o src$Px509$Px509_decoder -r br_x509_decoder src$Px509$Pasn1.t0 src$Px509$Px509_decoder.t0
@@ -566,9 +570,6 @@ $(OBJDIR)$Pghash_pwr8$O: src$Phash$Pghash_pwr8.c $(HEADERSPRIV) $(OBJSETTINGS)
 $(OBJDIR)$Pmd5$O: src$Phash$Pmd5.c $(HEADERSPRIV) $(OBJSETTINGS)
 	$(CC) $(CFLAGS) $(INCFLAGS) $(CCOUT)$(OBJDIR)$Pmd5$O src$Phash$Pmd5.c
 
-$(OBJDIR)$Pmd5sha1$O: src$Phash$Pmd5sha1.c $(HEADERSPRIV) $(OBJSETTINGS)
-	$(CC) $(CFLAGS) $(INCFLAGS) $(CCOUT)$(OBJDIR)$Pmd5sha1$O src$Phash$Pmd5sha1.c
-
 $(OBJDIR)$Pmgf1$O: src$Phash$Pmgf1.c $(HEADERSPRIV) $(OBJSETTINGS)
 	$(CC) $(CFLAGS) $(INCFLAGS) $(CCOUT)$(OBJDIR)$Pmgf1$O src$Phash$Pmgf1.c
 
@@ -583,6 +584,9 @@ $(OBJDIR)$Psha2big$O: src$Phash$Psha2big.c $(HEADERSPRIV) $(OBJSETTINGS)
 
 $(OBJDIR)$Psha2small$O: src$Phash$Psha2small.c $(HEADERSPRIV) $(OBJSETTINGS)
 	$(CC) $(CFLAGS) $(INCFLAGS) $(CCOUT)$(OBJDIR)$Psha2small$O src$Phash$Psha2small.c
+
+$(OBJDIR)$Psha3$O: src$Phash$Psha3.c $(HEADERSPRIV) $(OBJSETTINGS)
+	$(CC) $(CFLAGS) $(INCFLAGS) $(CCOUT)$(OBJDIR)$Psha3$O src$Phash$Psha3.c
 
 $(OBJDIR)$Pi15_add$O: src$Pint$Pi15_add.c $(HEADERSPRIV) $(OBJSETTINGS)
 	$(CC) $(CFLAGS) $(INCFLAGS) $(CCOUT)$(OBJDIR)$Pi15_add$O src$Pint$Pi15_add.c
@@ -757,6 +761,9 @@ $(OBJDIR)$Phkdf$O: src$Pkdf$Phkdf.c $(HEADERSPRIV) $(OBJSETTINGS)
 
 $(OBJDIR)$Pshake$O: src$Pkdf$Pshake.c $(HEADERSPRIV) $(OBJSETTINGS)
 	$(CC) $(CFLAGS) $(INCFLAGS) $(CCOUT)$(OBJDIR)$Pshake$O src$Pkdf$Pshake.c
+
+$(OBJDIR)$Pmlkem768$O: src$Pkem$Pmlkem768.c $(HEADERSPRIV) $(MLKEMDEPS) $(OBJSETTINGS)
+	$(CC) $(CFLAGS) $(INCFLAGS) $(CCOUT)$(OBJDIR)$Pmlkem768$O src$Pkem$Pmlkem768.c
 
 $(OBJDIR)$Phmac$O: src$Pmac$Phmac.c $(HEADERSPRIV) $(OBJSETTINGS)
 	$(CC) $(CFLAGS) $(INCFLAGS) $(CCOUT)$(OBJDIR)$Phmac$O src$Pmac$Phmac.c
@@ -953,14 +960,8 @@ $(OBJDIR)$Prsa_pss_sig_pad$O: src$Prsa$Prsa_pss_sig_pad.c $(HEADERSPRIV) $(OBJSE
 $(OBJDIR)$Prsa_pss_sig_unpad$O: src$Prsa$Prsa_pss_sig_unpad.c $(HEADERSPRIV) $(OBJSETTINGS)
 	$(CC) $(CFLAGS) $(INCFLAGS) $(CCOUT)$(OBJDIR)$Prsa_pss_sig_unpad$O src$Prsa$Prsa_pss_sig_unpad.c
 
-$(OBJDIR)$Prsa_ssl_decrypt$O: src$Prsa$Prsa_ssl_decrypt.c $(HEADERSPRIV) $(OBJSETTINGS)
-	$(CC) $(CFLAGS) $(INCFLAGS) $(CCOUT)$(OBJDIR)$Prsa_ssl_decrypt$O src$Prsa$Prsa_ssl_decrypt.c
-
 $(OBJDIR)$Pprf$O: src$Pssl$Pprf.c $(HEADERSPRIV) $(OBJSETTINGS)
 	$(CC) $(CFLAGS) $(INCFLAGS) $(CCOUT)$(OBJDIR)$Pprf$O src$Pssl$Pprf.c
-
-$(OBJDIR)$Pprf_md5sha1$O: src$Pssl$Pprf_md5sha1.c $(HEADERSPRIV) $(OBJSETTINGS)
-	$(CC) $(CFLAGS) $(INCFLAGS) $(CCOUT)$(OBJDIR)$Pprf_md5sha1$O src$Pssl$Pprf_md5sha1.c
 
 $(OBJDIR)$Pprf_sha256$O: src$Pssl$Pprf_sha256.c $(HEADERSPRIV) $(OBJSETTINGS)
 	$(CC) $(CFLAGS) $(INCFLAGS) $(CCOUT)$(OBJDIR)$Pprf_sha256$O src$Pssl$Pprf_sha256.c
@@ -976,9 +977,6 @@ $(OBJDIR)$Pssl_ccert_single_rsa$O: src$Pssl$Pssl_ccert_single_rsa.c $(HEADERSPRI
 
 $(OBJDIR)$Pssl_client$O: src$Pssl$Pssl_client.c $(HEADERSPRIV) $(OBJSETTINGS)
 	$(CC) $(CFLAGS) $(INCFLAGS) $(CCOUT)$(OBJDIR)$Pssl_client$O src$Pssl$Pssl_client.c
-
-$(OBJDIR)$Pssl_client_default_rsapub$O: src$Pssl$Pssl_client_default_rsapub.c $(HEADERSPRIV) $(OBJSETTINGS)
-	$(CC) $(CFLAGS) $(INCFLAGS) $(CCOUT)$(OBJDIR)$Pssl_client_default_rsapub$O src$Pssl$Pssl_client_default_rsapub.c
 
 $(OBJDIR)$Pssl_client_full$O: src$Pssl$Pssl_client_full.c $(HEADERSPRIV) $(OBJSETTINGS)
 	$(CC) $(CFLAGS) $(INCFLAGS) $(CCOUT)$(OBJDIR)$Pssl_client_full$O src$Pssl$Pssl_client_full.c
@@ -998,9 +996,6 @@ $(OBJDIR)$Pssl_engine_default_aesgcm$O: src$Pssl$Pssl_engine_default_aesgcm.c $(
 $(OBJDIR)$Pssl_engine_default_chapol$O: src$Pssl$Pssl_engine_default_chapol.c $(HEADERSPRIV) $(OBJSETTINGS)
 	$(CC) $(CFLAGS) $(INCFLAGS) $(CCOUT)$(OBJDIR)$Pssl_engine_default_chapol$O src$Pssl$Pssl_engine_default_chapol.c
 
-$(OBJDIR)$Pssl_engine_default_descbc$O: src$Pssl$Pssl_engine_default_descbc.c $(HEADERSPRIV) $(OBJSETTINGS)
-	$(CC) $(CFLAGS) $(INCFLAGS) $(CCOUT)$(OBJDIR)$Pssl_engine_default_descbc$O src$Pssl$Pssl_engine_default_descbc.c
-
 $(OBJDIR)$Pssl_engine_default_ec$O: src$Pssl$Pssl_engine_default_ec.c $(HEADERSPRIV) $(OBJSETTINGS)
 	$(CC) $(CFLAGS) $(INCFLAGS) $(CCOUT)$(OBJDIR)$Pssl_engine_default_ec$O src$Pssl$Pssl_engine_default_ec.c
 
@@ -1010,11 +1005,20 @@ $(OBJDIR)$Pssl_engine_default_ecdsa$O: src$Pssl$Pssl_engine_default_ecdsa.c $(HE
 $(OBJDIR)$Pssl_engine_default_rsavrfy$O: src$Pssl$Pssl_engine_default_rsavrfy.c $(HEADERSPRIV) $(OBJSETTINGS)
 	$(CC) $(CFLAGS) $(INCFLAGS) $(CCOUT)$(OBJDIR)$Pssl_engine_default_rsavrfy$O src$Pssl$Pssl_engine_default_rsavrfy.c
 
+$(OBJDIR)$Pssl_engine_tls13$O: src$Pssl$Pssl_engine_tls13.c $(HEADERSPRIV) $(OBJSETTINGS)
+	$(CC) $(CFLAGS) $(INCFLAGS) $(CCOUT)$(OBJDIR)$Pssl_engine_tls13$O src$Pssl$Pssl_engine_tls13.c
+
 $(OBJDIR)$Pssl_hashes$O: src$Pssl$Pssl_hashes.c $(HEADERSPRIV) $(OBJSETTINGS)
 	$(CC) $(CFLAGS) $(INCFLAGS) $(CCOUT)$(OBJDIR)$Pssl_hashes$O src$Pssl$Pssl_hashes.c
 
 $(OBJDIR)$Pssl_hs_client$O: src$Pssl$Pssl_hs_client.c $(HEADERSPRIV) $(OBJSETTINGS)
 	$(CC) $(CFLAGS) $(INCFLAGS) $(CCOUT)$(OBJDIR)$Pssl_hs_client$O src$Pssl$Pssl_hs_client.c
+
+$(OBJDIR)$Pssl_hs_client_tls12$O: src$Pssl$Pssl_hs_client_tls12.c $(HEADERSPRIV) $(OBJSETTINGS)
+	$(CC) $(CFLAGS) $(INCFLAGS) $(CCOUT)$(OBJDIR)$Pssl_hs_client_tls12$O src$Pssl$Pssl_hs_client_tls12.c
+
+$(OBJDIR)$Pssl_hs_client_tls13$O: src$Pssl$Pssl_hs_client_tls13.c $(HEADERSPRIV) $(OBJSETTINGS)
+	$(CC) $(CFLAGS) $(INCFLAGS) $(CCOUT)$(OBJDIR)$Pssl_hs_client_tls13$O src$Pssl$Pssl_hs_client_tls13.c
 
 $(OBJDIR)$Pssl_hs_server$O: src$Pssl$Pssl_hs_server.c $(HEADERSPRIV) $(OBJSETTINGS)
 	$(CC) $(CFLAGS) $(INCFLAGS) $(CCOUT)$(OBJDIR)$Pssl_hs_server$O src$Pssl$Pssl_hs_server.c
@@ -1037,8 +1041,14 @@ $(OBJDIR)$Pssl_rec_ccm$O: src$Pssl$Pssl_rec_ccm.c $(HEADERSPRIV) $(OBJSETTINGS)
 $(OBJDIR)$Pssl_rec_chapol$O: src$Pssl$Pssl_rec_chapol.c $(HEADERSPRIV) $(OBJSETTINGS)
 	$(CC) $(CFLAGS) $(INCFLAGS) $(CCOUT)$(OBJDIR)$Pssl_rec_chapol$O src$Pssl$Pssl_rec_chapol.c
 
+$(OBJDIR)$Pssl_rec_chapol13$O: src$Pssl$Pssl_rec_chapol13.c $(HEADERSPRIV) $(OBJSETTINGS)
+	$(CC) $(CFLAGS) $(INCFLAGS) $(CCOUT)$(OBJDIR)$Pssl_rec_chapol13$O src$Pssl$Pssl_rec_chapol13.c
+
 $(OBJDIR)$Pssl_rec_gcm$O: src$Pssl$Pssl_rec_gcm.c $(HEADERSPRIV) $(OBJSETTINGS)
 	$(CC) $(CFLAGS) $(INCFLAGS) $(CCOUT)$(OBJDIR)$Pssl_rec_gcm$O src$Pssl$Pssl_rec_gcm.c
+
+$(OBJDIR)$Pssl_rec_gcm13$O: src$Pssl$Pssl_rec_gcm13.c $(HEADERSPRIV) $(OBJSETTINGS)
+	$(CC) $(CFLAGS) $(INCFLAGS) $(CCOUT)$(OBJDIR)$Pssl_rec_gcm13$O src$Pssl$Pssl_rec_gcm13.c
 
 $(OBJDIR)$Pssl_scert_single_ec$O: src$Pssl$Pssl_scert_single_ec.c $(HEADERSPRIV) $(OBJSETTINGS)
 	$(CC) $(CFLAGS) $(INCFLAGS) $(CCOUT)$(OBJDIR)$Pssl_scert_single_ec$O src$Pssl$Pssl_scert_single_ec.c
@@ -1067,14 +1077,8 @@ $(OBJDIR)$Pssl_server_minf2c$O: src$Pssl$Pssl_server_minf2c.c $(HEADERSPRIV) $(O
 $(OBJDIR)$Pssl_server_minf2g$O: src$Pssl$Pssl_server_minf2g.c $(HEADERSPRIV) $(OBJSETTINGS)
 	$(CC) $(CFLAGS) $(INCFLAGS) $(CCOUT)$(OBJDIR)$Pssl_server_minf2g$O src$Pssl$Pssl_server_minf2g.c
 
-$(OBJDIR)$Pssl_server_minr2g$O: src$Pssl$Pssl_server_minr2g.c $(HEADERSPRIV) $(OBJSETTINGS)
-	$(CC) $(CFLAGS) $(INCFLAGS) $(CCOUT)$(OBJDIR)$Pssl_server_minr2g$O src$Pssl$Pssl_server_minr2g.c
-
-$(OBJDIR)$Pssl_server_minu2g$O: src$Pssl$Pssl_server_minu2g.c $(HEADERSPRIV) $(OBJSETTINGS)
-	$(CC) $(CFLAGS) $(INCFLAGS) $(CCOUT)$(OBJDIR)$Pssl_server_minu2g$O src$Pssl$Pssl_server_minu2g.c
-
-$(OBJDIR)$Pssl_server_minv2g$O: src$Pssl$Pssl_server_minv2g.c $(HEADERSPRIV) $(OBJSETTINGS)
-	$(CC) $(CFLAGS) $(INCFLAGS) $(CCOUT)$(OBJDIR)$Pssl_server_minv2g$O src$Pssl$Pssl_server_minv2g.c
+$(OBJDIR)$Ptls13_kdf$O: src$Pssl$Ptls13_kdf.c $(HEADERSPRIV) $(OBJSETTINGS)
+	$(CC) $(CFLAGS) $(INCFLAGS) $(CCOUT)$(OBJDIR)$Ptls13_kdf$O src$Pssl$Ptls13_kdf.c
 
 $(OBJDIR)$Paes_big_cbcdec$O: src$Psymcipher$Paes_big_cbcdec.c $(HEADERSPRIV) $(OBJSETTINGS)
 	$(CC) $(CFLAGS) $(INCFLAGS) $(CCOUT)$(OBJDIR)$Paes_big_cbcdec$O src$Psymcipher$Paes_big_cbcdec.c
@@ -1307,7 +1311,7 @@ $(OBJDIR)$Pverify$O: tools$Pverify.c $(HEADERSTOOLS) $(OBJSETTINGS)
 $(OBJDIR)$Pxmem$O: tools$Pxmem.c $(HEADERSTOOLS) $(OBJSETTINGS)
 	$(CC) $(CFLAGS) $(INCFLAGS) $(CCOUT)$(OBJDIR)$Pxmem$O tools$Pxmem.c
 
-$(OBJDIR)$Ptest_crypto$O: test$Ptest_crypto.c $(HEADERSPRIV) $(OBJSETTINGS)
+$(OBJDIR)$Ptest_crypto$O: test$Ptest_crypto.c $(HEADERSPRIV) $(TESTCRYPTODEPS) $(OBJSETTINGS)
 	$(CC) $(CFLAGS) $(INCFLAGS) $(CCOUT)$(OBJDIR)$Ptest_crypto$O test$Ptest_crypto.c
 
 $(OBJDIR)$Ptest_speed$O: test$Ptest_speed.c $(HEADERSPRIV) $(OBJSETTINGS)

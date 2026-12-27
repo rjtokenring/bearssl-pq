@@ -254,11 +254,9 @@ extern const cipher_suite cipher_suites[];
 #define REQ_AESGCM         0x0020   /* suite needs AES/GCM encryption */
 #define REQ_AESCCM         0x0040   /* suite needs AES/CCM encryption */
 #define REQ_CHAPOL         0x0080   /* suite needs ChaCha20+Poly1305 */
-#define REQ_3DESCBC        0x0100   /* suite needs 3DES/CBC encryption */
-#define REQ_RSAKEYX        0x0200   /* suite uses RSA key exchange */
 #define REQ_ECDHE_RSA      0x0400   /* suite uses ECDHE_RSA key exchange */
 #define REQ_ECDHE_ECDSA    0x0800   /* suite uses ECDHE_ECDSA key exchange */
-#define REQ_ECDH           0x1000   /* suite uses static ECDH key exchange */
+#define REQ_TLS13          0x2000   /* TLS 1.3 suite (needs TLS 1.3) */
 
 /*
  * Parse a list of cipher suite names. The names are comma-separated. If
@@ -416,12 +414,6 @@ void free_ta_contents(br_x509_trust_anchor *ta);
 size_t read_trust_anchors(anchor_list *dst, const char *fname);
 
 /*
- * Get the "signer key type" for the certificate (key type of the
- * issuing CA). On error, this prints a message on stderr, and returns 0.
- */
-int get_cert_signer_algo(br_x509_certificate *xc);
-
-/*
  * Special "no anchor" X.509 validator that wraps around another X.509
  * validator and turns "not trusted" error codes into success. This is
  * by definition insecure, but convenient for debug purposes.
@@ -462,9 +454,8 @@ void free_private_key(private_key *sk);
 
 /*
  * Get the encoded OID for a given hash function (to use with PKCS#1
- * signatures). If the hash function ID is 0 (for MD5+SHA-1), or if
- * the ID is not one of the SHA-* functions (SHA-1, SHA-224, SHA-256,
- * SHA-384, SHA-512), then this function returns NULL.
+ * signatures). If the ID is not one of the SHA-* functions (SHA-1,
+ * SHA-224, SHA-256, SHA-384, SHA-512), then this function returns NULL.
  */
 const unsigned char *get_hash_oid(int id);
 

@@ -176,6 +176,11 @@ addr-eng: alert
 addr-eng: close_received
 addr-eng: protocol_names_num
 addr-eng: selected_protocol
+addr-eng: tls13
+addr-eng: tls13_kx_priv
+addr-eng: tls13_group
+addr-eng: tls13_c_secret
+addr-eng: tls13_s_secret
 
 \ Similar to 'addr-eng:', for fields in the 'session' substructure.
 : addr-session-field:
@@ -230,6 +235,7 @@ err: ERR_INVALID_ALGORITHM
 err: ERR_BAD_SIGNATURE
 err: ERR_WRONG_KEY_USAGE
 err: ERR_NO_CLIENT_AUTH
+err: ERR_DOWNGRADE
 
 \ Get supported curves (bit mask).
 cc: supported-curves ( -- x ) {
@@ -237,15 +243,15 @@ cc: supported-curves ( -- x ) {
 	T0_PUSH(x);
 }
 
-\ Get supported hash functions (bit mask and number).
-\ Note: this (on purpose) skips MD5.
+\ Get hash functions supported for signatures (bit mask and number).
+\ Note: this (on purpose) skips MD5, SHA-1 and SHA-224.
 cc: supported-hash-functions ( -- x num ) {
 	int i;
 	unsigned x, num;
 
 	x = 0;
 	num = 0;
-	for (i = br_sha1_ID; i <= br_sha512_ID; i ++) {
+	for (i = br_sha256_ID; i <= br_sha512_ID; i ++) {
 		if (br_multihash_getimpl(&ENG->mhash, i)) {
 			x |= 1U << i;
 			num ++;
@@ -258,6 +264,11 @@ cc: supported-hash-functions ( -- x num ) {
 \ Test support for RSA signatures.
 cc: supports-rsa-sign? ( -- bool ) {
 	T0_PUSHi(-(ENG->irsavrfy != 0));
+}
+
+\ Test support for RSA-PSS signatures (verification).
+cc: supports-rsa-pss? ( -- bool ) {
+	T0_PUSHi(-(ENG->irsapssvrfy != 0));
 }
 
 \ Test support for ECDSA signatures.
@@ -497,6 +508,14 @@ cc: read-chunk-native ( addr len -- addr len ) {
 			\ no_renegotiation has value 100, and we treat it
 			\ as a fatal alert.
 			dup 100 = if 256 + fail then
+			[ifdef] tls13
+			\ TLS 1.3: only close_notify and user_canceled
+			\ (90) are not fatal, whatever the level (RFC
+			\ 8446, section 6).
+			addr-tls13 get8 if
+				dup if dup 90 <> if 256 + fail then then
+			then
+			[then]
 			0=
 		endof
 		\ Fatal alert implies context termination.
@@ -750,14 +769,15 @@ cc: mkrand ( addr len -- ) {
 \ Algorithm elements are encoded over 4 bits each, in the following order
 \ (most significant to least significant):
 \ 
-\ -- Server key type:
-\       0  RSA           (RSA key exchange)
+\ -- Server key type (0 is not used):
 \       1  ECDHE-RSA     (ECDHE key exchange, RSA signature)
 \       2  ECDHE-ECDSA   (ECDHE key exchange, ECDSA signature)
 \       3  ECDH-RSA      (ECDH key exchange, certificate is RSA-signed)
 \       4  ECDH-ECDSA    (ECDH key exchange, certificate is ECDSA-signed)
-\ -- Encryption algorithm:
-\       0  3DES/CBC
+\       5  TLS 1.3       (key exchange and authentication are negotiated
+\                         separately; the last nibble is then the hash
+\                         of the suite)
+\ -- Encryption algorithm (0 is not used):
 \       1  AES-128/CBC
 \       2  AES-256/CBC
 \       3  AES-128/GCM
@@ -782,49 +802,24 @@ cc: mkrand ( addr len -- ) {
 
 data: cipher-suite-def
 
-hexb| 000A 0024 | \ TLS_RSA_WITH_3DES_EDE_CBC_SHA
-hexb| 002F 0124 | \ TLS_RSA_WITH_AES_128_CBC_SHA
-hexb| 0035 0224 | \ TLS_RSA_WITH_AES_256_CBC_SHA
-hexb| 003C 0144 | \ TLS_RSA_WITH_AES_128_CBC_SHA256
-hexb| 003D 0244 | \ TLS_RSA_WITH_AES_256_CBC_SHA256
+hexb| 1301 5304 | \ TLS_AES_128_GCM_SHA256 (TLS 1.3)
+hexb| 1302 5405 | \ TLS_AES_256_GCM_SHA384 (TLS 1.3)
+hexb| 1303 5504 | \ TLS_CHACHA20_POLY1305_SHA256 (TLS 1.3)
 
-hexb| 009C 0304 | \ TLS_RSA_WITH_AES_128_GCM_SHA256
-hexb| 009D 0405 | \ TLS_RSA_WITH_AES_256_GCM_SHA384
-
-hexb| C003 4024 | \ TLS_ECDH_ECDSA_WITH_3DES_EDE_CBC_SHA
-hexb| C004 4124 | \ TLS_ECDH_ECDSA_WITH_AES_128_CBC_SHA
-hexb| C005 4224 | \ TLS_ECDH_ECDSA_WITH_AES_256_CBC_SHA
-hexb| C008 2024 | \ TLS_ECDHE_ECDSA_WITH_3DES_EDE_CBC_SHA
 hexb| C009 2124 | \ TLS_ECDHE_ECDSA_WITH_AES_128_CBC_SHA
 hexb| C00A 2224 | \ TLS_ECDHE_ECDSA_WITH_AES_256_CBC_SHA
-hexb| C00D 3024 | \ TLS_ECDH_RSA_WITH_3DES_EDE_CBC_SHA
-hexb| C00E 3124 | \ TLS_ECDH_RSA_WITH_AES_128_CBC_SHA
-hexb| C00F 3224 | \ TLS_ECDH_RSA_WITH_AES_256_CBC_SHA
-hexb| C012 1024 | \ TLS_ECDHE_RSA_WITH_3DES_EDE_CBC_SHA
 hexb| C013 1124 | \ TLS_ECDHE_RSA_WITH_AES_128_CBC_SHA
 hexb| C014 1224 | \ TLS_ECDHE_RSA_WITH_AES_256_CBC_SHA
 
 hexb| C023 2144 | \ TLS_ECDHE_ECDSA_WITH_AES_128_CBC_SHA256
 hexb| C024 2255 | \ TLS_ECDHE_ECDSA_WITH_AES_256_CBC_SHA384
-hexb| C025 4144 | \ TLS_ECDH_ECDSA_WITH_AES_128_CBC_SHA256
-hexb| C026 4255 | \ TLS_ECDH_ECDSA_WITH_AES_256_CBC_SHA384
 hexb| C027 1144 | \ TLS_ECDHE_RSA_WITH_AES_128_CBC_SHA256
 hexb| C028 1255 | \ TLS_ECDHE_RSA_WITH_AES_256_CBC_SHA384
-hexb| C029 3144 | \ TLS_ECDH_RSA_WITH_AES_128_CBC_SHA256
-hexb| C02A 3255 | \ TLS_ECDH_RSA_WITH_AES_256_CBC_SHA384
 hexb| C02B 2304 | \ TLS_ECDHE_ECDSA_WITH_AES_128_GCM_SHA256
 hexb| C02C 2405 | \ TLS_ECDHE_ECDSA_WITH_AES_256_GCM_SHA384
-hexb| C02D 4304 | \ TLS_ECDH_ECDSA_WITH_AES_128_GCM_SHA256
-hexb| C02E 4405 | \ TLS_ECDH_ECDSA_WITH_AES_256_GCM_SHA384
 hexb| C02F 1304 | \ TLS_ECDHE_RSA_WITH_AES_128_GCM_SHA256
 hexb| C030 1405 | \ TLS_ECDHE_RSA_WITH_AES_256_GCM_SHA384
-hexb| C031 3304 | \ TLS_ECDH_RSA_WITH_AES_128_GCM_SHA256
-hexb| C032 3405 | \ TLS_ECDH_RSA_WITH_AES_256_GCM_SHA384
 
-hexb| C09C 0604 | \ TLS_RSA_WITH_AES_128_CCM
-hexb| C09D 0704 | \ TLS_RSA_WITH_AES_256_CCM
-hexb| C0A0 0804 | \ TLS_RSA_WITH_AES_128_CCM_8
-hexb| C0A1 0904 | \ TLS_RSA_WITH_AES_256_CCM_8
 hexb| C0AC 2604 | \ TLS_ECDHE_ECDSA_WITH_AES_128_CCM
 hexb| C0AD 2704 | \ TLS_ECDHE_ECDSA_WITH_AES_256_CCM
 hexb| C0AE 2804 | \ TLS_ECDHE_ECDSA_WITH_AES_128_CCM_8
@@ -854,23 +849,15 @@ hexb| 0000 | \ List terminator.
 	cipher-suite-to-elements 0<> ;
 
 \ Get expected key type for cipher suite. The key type is one of
-\ BR_KEYTYPE_RSA or BR_KEYTYPE_EC, combined with either BR_KEYTYPE_KEYX
-\ (RSA encryption or static ECDH) or BR_KEYTYPE_SIGN (RSA or ECDSA
-\ signature, for ECDHE cipher suites).
+\ BR_KEYTYPE_RSA or BR_KEYTYPE_EC, combined with BR_KEYTYPE_SIGN (the
+\ key signs the ECDHE parameters).
 : expected-key-type ( suite -- key-type )
 	cipher-suite-to-elements 12 >>
 	case
-		0 of CX 0 63 { BR_KEYTYPE_RSA | BR_KEYTYPE_KEYX } endof
 		1 of CX 0 63 { BR_KEYTYPE_RSA | BR_KEYTYPE_SIGN } endof
 		2 of CX 0 63 { BR_KEYTYPE_EC  | BR_KEYTYPE_SIGN } endof
-		3 of CX 0 63 { BR_KEYTYPE_EC  | BR_KEYTYPE_KEYX } endof
-		4 of CX 0 63 { BR_KEYTYPE_EC  | BR_KEYTYPE_KEYX } endof
 		0 swap
 	endcase ;
-
-\ Test whether the cipher suite uses RSA key exchange.
-: use-rsa-keyx? ( suite -- bool )
-	cipher-suite-to-elements 12 >> 0= ;
 
 \ Test whether the cipher suite uses ECDHE key exchange, signed with RSA.
 : use-rsa-ecdhe? ( suite -- bool )
@@ -880,27 +867,13 @@ hexb| 0000 | \ List terminator.
 : use-ecdsa-ecdhe? ( suite -- bool )
 	cipher-suite-to-elements 12 >> 2 = ;
 
-\ Test whether the cipher suite uses ECDHE key exchange (with RSA or ECDSA).
-: use-ecdhe? ( suite -- bool )
-	cipher-suite-to-elements 12 >> dup 0> swap 3 < and ;
-
-\ Test whether the cipher suite uses ECDH (static) key exchange.
-: use-ecdh? ( suite -- bool )
-	cipher-suite-to-elements 12 >> 2 > ;
+\ Test whether the cipher suite is a TLS 1.3 suite.
+: use-tls13? ( suite -- bool )
+	cipher-suite-to-elements 12 >> 5 = ;
 
 \ Get identifier for the PRF (TLS 1.2).
 : prf-id ( suite -- id )
 	cipher-suite-to-elements 15 and ;
-
-\ Test whether a cipher suite is only for TLS-1.2. Cipher suites that
-\ can be used with TLS-1.0 or 1.1 use HMAC/SHA-1. RFC do not formally
-\ forbid using a CBC-based TLS-1.2 cipher suite, e.g. based on HMAC/SHA-256,
-\ with older protocol versions; however, servers should not do that, since
-\ it may confuse clients. Since the server code does not try such games,
-\ for consistency, the client should reject it as well (normal servers
-\ don't do that, so any attempt is a sign of foul play).
-: use-tls12? ( suite -- bool )
-	cipher-suite-to-elements 0xF0 and 0x20 <> ;
 
 \ Switch to negotiated security parameters for input or output.
 : switch-encryption ( is-client for-input -- )
@@ -915,17 +888,8 @@ hexb| 0000 | \ List terminator.
 
 	\ cipher type and key length
 	elts 8 >> 15 and case
-		\ 3DES/CBC
-		0 of 0 24
-			for-input if
-				switch-cbc-in
-			else
-				switch-cbc-out
-			then
-		endof
-
 		\ AES-128/CBC
-		1 of 1 16
+		1 of 16
 			for-input if
 				switch-cbc-in
 			else
@@ -934,7 +898,7 @@ hexb| 0000 | \ List terminator.
 		endof
 
 		\ AES-256/CBC
-		2 of 1 32
+		2 of 32
 			for-input if
 				switch-cbc-in
 			else
@@ -969,10 +933,10 @@ hexb| 0000 | \ List terminator.
 			then
 		endof
 
-		\ Now we only have AES/CCM suites (6 to 9). Since the
-		\ input is between 0 and 15, and we checked values 0 to 5,
-		\ we only need to reject values larger than 9.
-		dup 9 > if
+		\ Now we only have AES/CCM suites (6 to 9). We checked
+		\ values 1 to 5, so we need to reject 0 (also obtained
+		\ for an unknown suite) and values larger than 9.
+		dup 6 < over 9 > or if
 			ERR_BAD_PARAM fail
 		then
 
@@ -997,30 +961,28 @@ hexb| 0000 | \ List terminator.
 	endcase
 	;
 
-cc: switch-cbc-out ( is_client prf_id mac_id aes cipher_key_len -- ) {
-	int is_client, prf_id, mac_id, aes;
+cc: switch-cbc-out ( is_client prf_id mac_id cipher_key_len -- ) {
+	int is_client, prf_id, mac_id;
 	unsigned cipher_key_len;
 
 	cipher_key_len = T0_POP();
-	aes = T0_POP();
 	mac_id = T0_POP();
 	prf_id = T0_POP();
 	is_client = T0_POP();
 	br_ssl_engine_switch_cbc_out(ENG, is_client, prf_id, mac_id,
-		aes ? ENG->iaes_cbcenc : ENG->ides_cbcenc, cipher_key_len);
+		ENG->iaes_cbcenc, cipher_key_len);
 }
 
-cc: switch-cbc-in ( is_client prf_id mac_id aes cipher_key_len -- ) {
-	int is_client, prf_id, mac_id, aes;
+cc: switch-cbc-in ( is_client prf_id mac_id cipher_key_len -- ) {
+	int is_client, prf_id, mac_id;
 	unsigned cipher_key_len;
 
 	cipher_key_len = T0_POP();
-	aes = T0_POP();
 	mac_id = T0_POP();
 	prf_id = T0_POP();
 	is_client = T0_POP();
 	br_ssl_engine_switch_cbc_in(ENG, is_client, prf_id, mac_id,
-		aes ? ENG->iaes_cbcdec : ENG->ides_cbcdec, cipher_key_len);
+		ENG->iaes_cbcdec, cipher_key_len);
 }
 
 cc: switch-aesgcm-out ( is_client prf_id cipher_key_len -- ) {
@@ -1116,13 +1078,7 @@ cc: compute-Finished-inner ( from_client prf_id -- ) {
 
 	br_tls_prf_impl prf = br_ssl_engine_get_PRF(ENG, prf_id);
 	seed.data = tmp;
-	if (ENG->session.version >= BR_TLS12) {
-		seed.len = br_multihash_out(&ENG->mhash, prf_id, tmp);
-	} else {
-		br_multihash_out(&ENG->mhash, br_md5_ID, tmp);
-		br_multihash_out(&ENG->mhash, br_sha1_ID, tmp + 16);
-		seed.len = 36;
-	}
+	seed.len = br_multihash_out(&ENG->mhash, prf_id, tmp);
 	prf(ENG->pad, 12, ENG->session.master_secret,
 		sizeof ENG->session.master_secret,
 		from_client ? "client finished" : "server finished",
@@ -1170,14 +1126,15 @@ cc: compute-Finished-inner ( from_client prf_id -- ) {
 		\ If hash is 0x08 then this is a "new algorithm" identifier,
 		\ and we set the corresponding bit if it is in the 0..15
 		\ range. Otherwise, we keep the value only if the signature
-		\ is either 1 (RSA) or 3 (ECDSA), and the hash is one of the
-		\ SHA-* functions (2 to 6). Note that we reject MD5.
+		\ is either 1 (RSA) or 3 (ECDSA), and the hash is SHA-256,
+		\ SHA-384 or SHA-512 (4 to 6). Note that we ignore MD5,
+		\ SHA-1 and SHA-224.
 		hash 8 = if
 			sign 15 <= if
 				1 sign 16 + << hashes or >hashes
 			then
 		else
-			hash 2 >= hash 6 <= and
+			hash 4 >= hash 6 <= and
 			sign 1 = sign 3 = or
 			and if
 				hashes 1 sign 1- 2 << hash + << or >hashes
@@ -1186,6 +1143,44 @@ cc: compute-Finished-inner ( from_client prf_id -- ) {
 	repeat
 	close-elt
 	hashes ;
+
+\ Read a TLS 1.3 Certificate message (RFC 8446, section 4.4.2): request
+\ context (must be empty: no post-handshake authentication), then
+\ entries made of a certificate and its extensions (ignored: we do not
+\ request any). Parameter and returned value as for read-Certificate,
+\ except that an empty chain is an error.
+\ Same as read-Certificate13, once the message header has been read
+\ ('lim' is the message length).
+: read-Certificate13-body ( by_client lim -- key-type-usages )
+	read8 if ERR_BAD_PARAM fail then
+	swap x509-start-chain
+	read24 open-elt
+	dup ifnot ERR_BAD_PARAM fail then
+	begin
+		dup while
+		read24 open-elt
+		dup ifnot ERR_BAD_PARAM fail then
+		dup x509-start-cert
+		begin
+			dup while
+			dup 256 > if 256 else dup then { len }
+			addr-pad len read-blob
+			len x509-append
+		repeat
+		close-elt
+		x509-end-cert
+		read-ignore-16
+	repeat
+	close-elt
+	close-elt
+	x509-end-chain
+	dup if neg ret then drop
+	get-key-type-usages ;
+
+: read-Certificate13 ( by_client -- key-type-usages )
+	read-handshake-header 11 = ifnot ERR_UNEXPECTED fail then
+	read-Certificate13-body ;
+
 
 \ =======================================================================
 

@@ -1,0 +1,48 @@
+# Fuzzing (fuzz/README.md): build the libFuzzer harnesses with ASan and
+# UBSan, record the TLS 1.3 seeds from OpenSSL 3.5 (Debian trixie), then
+# fuzz/run.sh: every harness replays its seeds and fuzzes. On push: 30
+# seconds per harness. Nightly: 5 minutes per harness, from the corpus
+# of the previous runs (cache). Crashes are kept as an artifact. The
+# runner has 2 CPUs: the 8 harnesses run in 4 rounds of 2 (about 20
+# minutes nightly).
+name: Fuzz
+
+on:
+  push:
+  pull_request:
+  schedule:
+    - cron: '43 2 * * *'
+  workflow_dispatch:
+
+jobs:
+  fuzz:
+    name: Fuzz, ${{ github.event_name == 'schedule' && 'nightly' || 'smoke' }}
+    runs-on: ubuntu-24.04
+    container: debian:trixie
+    timeout-minutes: 30
+    steps:
+      - name: Install packages
+        run: |
+          apt-get update -q
+          apt-get install -y -q --no-install-recommends build-essential \
+            clang libclang-rt-dev openssl python3 perl git ca-certificates
+      - uses: actions/checkout@v7
+      - name: Corpus of the previous runs
+        uses: actions/cache@v6
+        with:
+          path: build/fuzz/corpus
+          key: fuzz-corpus-${{ github.run_id }}
+          restore-keys: fuzz-corpus-
+      - name: Build the harnesses and the seeds
+        run: CC=clang sh fuzz/build.sh
+      - name: Fuzz
+        run: |
+          sh fuzz/run.sh ${{ github.event_name == 'schedule' && 300 || 30 }}
+      - name: Keep the crashes
+        if: failure()
+        uses: actions/upload-artifact@v7
+        with:
+          name: fuzz-crashes
+          path: |
+            build/fuzz/crashes
+            build/fuzz/logs

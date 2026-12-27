@@ -72,11 +72,9 @@ usage_twrch(void)
 	fprintf(stderr,
 "   -anon_ok        request but do not require a client certificate\n");
 	fprintf(stderr,
-"   -nostaticecdh   prohibit full-static ECDH (client only)\n");
-	fprintf(stderr,
 "   -list           list supported names (protocols, algorithms...)\n");
 	fprintf(stderr,
-"   -vmin name      set minimum supported version (default: TLS-1.0)\n");
+"   -vmin name      set minimum supported version (default: TLS-1.2)\n");
 	fprintf(stderr,
 "   -vmax name      set maximum supported version (default: TLS-1.2)\n");
 	fprintf(stderr,
@@ -250,9 +248,7 @@ do_twrch(int argc, char *argv[])
 	unsigned hfuns;
 	br_x509_certificate *chain;
 	size_t chain_len;
-	int cert_signer_algo;
 	private_key *sk;
-	int nostaticecdh;
 	anchor_list anchors = VEC_INIT;
 	VECTOR(char *) alpn_names = VEC_INIT;
 	br_x509_minimal_context xc;
@@ -285,9 +281,7 @@ do_twrch(int argc, char *argv[])
 	hfuns = 0;
 	chain = NULL;
 	chain_len = 0;
-	cert_signer_algo = 0;
 	sk = NULL;
-	nostaticecdh = 0;
 	iobuf = NULL;
 	iobuf_len = 0;
 	cache = NULL;
@@ -415,8 +409,6 @@ do_twrch(int argc, char *argv[])
 			}
 		} else if (eqstr(arg, "-anon_ok")) {
 			flags |= BR_OPT_TOLERATE_NO_CLIENT_AUTH;
-		} else if (eqstr(arg, "-nostaticecdh")) {
-			nostaticecdh = 1;
 		} else if (eqstr(arg, "-list")) {
 			list_names();
 			goto twrch_exit;
@@ -561,7 +553,7 @@ do_twrch(int argc, char *argv[])
 	}
 
 	if (vmin == 0) {
-		vmin = BR_TLS10;
+		vmin = BR_TLS12;
 	}
 	if (vmax == 0) {
 		vmax = BR_TLS12;
@@ -644,12 +636,6 @@ do_twrch(int argc, char *argv[])
 			goto twrch_exit_error;
 		}
 	}
-	if (chain != NULL) {
-		cert_signer_algo = get_cert_signer_algo(chain);
-		if (cert_signer_algo == 0) {
-			goto twrch_exit_error;
-		}
-	}
 	if (iobuf_len == 0) {
 		if (bidi) {
 			iobuf_len = BR_SSL_BUFSIZE_BIDI;
@@ -680,16 +666,6 @@ do_twrch(int argc, char *argv[])
 	suite_ids = xmalloc(num_suites * sizeof *suite_ids);
 	br_ssl_engine_set_versions(&cc.eng, vmin, vmax);
 	br_ssl_engine_set_all_flags(&cc.eng, flags);
-	if (vmin <= BR_TLS11) {
-		if (!(hfuns & (1 << br_md5_ID))) {
-			fprintf(stderr, "ERROR: TLS 1.0 and 1.1 need MD5\n");
-			goto twrch_exit_error;
-		}
-		if (!(hfuns & (1 << br_sha1_ID))) {
-			fprintf(stderr, "ERROR: TLS 1.0 and 1.1 need SHA-1\n");
-			goto twrch_exit_error;
-		}
-	}
 	for (u = 0; u < num_suites; u ++) {
 		unsigned req;
 
@@ -732,17 +708,8 @@ do_twrch(int argc, char *argv[])
 		if ((req & REQ_CHAPOL) != 0) {
 			br_ssl_engine_set_default_chapol(&cc.eng);
 		}
-		if ((req & REQ_3DESCBC) != 0) {
-			br_ssl_engine_set_default_des_cbc(&cc.eng);
-		}
-		if (is_client && (req & REQ_RSAKEYX) != 0) {
-			br_ssl_client_set_default_rsapub(&cc.cnt);
-		}
 		if (is_client && (req & REQ_ECDHE_RSA) != 0) {
 			br_ssl_engine_set_default_rsavrfy(&cc.eng);
-		}
-		if (is_client && (req & REQ_ECDH) != 0) {
-			br_ssl_engine_set_default_ec(&cc.eng);
 		}
 		if ((req & (REQ_ECDHE_RSA | REQ_ECDHE_ECDSA)) != 0) {
 			br_ssl_engine_set_default_ec(&cc.eng);
@@ -761,9 +728,6 @@ do_twrch(int argc, char *argv[])
 			dnhash = hc;
 			br_ssl_engine_set_hash(&cc.eng, id, hc);
 		}
-	}
-	if (vmin <= BR_TLS11) {
-		br_ssl_engine_set_prf10(&cc.eng, &br_tls10_prf);
 	}
 	if (vmax >= BR_TLS12) {
 		if ((hfuns & ((unsigned)1 << br_sha256_ID)) != 0) {
@@ -798,15 +762,13 @@ do_twrch(int argc, char *argv[])
 		case BR_KEYTYPE_RSA:
 			br_ssl_server_set_single_rsa(&cc.srv,
 				chain, chain_len, &sk->key.rsa,
-				BR_KEYTYPE_KEYX | BR_KEYTYPE_SIGN,
-				br_rsa_private_get_default(),
+				BR_KEYTYPE_SIGN, 0,
 				br_rsa_pkcs1_sign_get_default());
 			break;
 		case BR_KEYTYPE_EC:
 			br_ssl_server_set_single_ec(&cc.srv,
 				chain, chain_len, &sk->key.ec,
-				BR_KEYTYPE_KEYX | BR_KEYTYPE_SIGN,
-				cert_signer_algo,
+				BR_KEYTYPE_SIGN, 0,
 				br_ec_get_default(),
 				br_ecdsa_sign_asn1_get_default());
 			break;
@@ -822,23 +784,15 @@ do_twrch(int argc, char *argv[])
 	 */
 	if (is_client && chain != NULL) {
 		switch (sk->key_type) {
-			unsigned usages;
-
 		case BR_KEYTYPE_RSA:
 			br_ssl_client_set_single_rsa(&cc.cnt,
 				chain, chain_len, &sk->key.rsa,
 				br_rsa_pkcs1_sign_get_default());
 			break;
 		case BR_KEYTYPE_EC:
-			if (nostaticecdh) {
-				cert_signer_algo = 0;
-				usages = BR_KEYTYPE_SIGN;
-			} else {
-				usages = BR_KEYTYPE_KEYX | BR_KEYTYPE_SIGN;
-			}
 			br_ssl_client_set_single_ec(&cc.cnt,
 				chain, chain_len, &sk->key.ec,
-				usages, cert_signer_algo,
+				BR_KEYTYPE_SIGN, 0,
 				br_ec_get_default(),
 				br_ecdsa_sign_asn1_get_default());
 			break;

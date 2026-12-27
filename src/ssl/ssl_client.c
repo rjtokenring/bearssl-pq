@@ -45,7 +45,12 @@ br_ssl_client_reset(br_ssl_client_context *cc,
 	size_t n;
 
 	br_ssl_engine_set_buffer(&cc->eng, NULL, 0, 0);
-	cc->eng.version_out = cc->eng.version_min;
+	/*
+	 * Version in the header of the records, until the ServerHello:
+	 * TLS 1.2, also when only TLS 1.3 is supported (RFC 8446, section
+	 * 5.1).
+	 */
+	cc->eng.version_out = BR_TLS12;
 	if (!resume_session) {
 		br_ssl_client_forget_session(cc);
 	}

@@ -37,51 +37,7 @@ preamble {
 #define CTX  ((br_ssl_server_context *)ENG)
 
 /*
- * Decrypt the pre-master secret (RSA key exchange).
- */
-static void
-do_rsa_decrypt(br_ssl_server_context *ctx, int prf_id,
-	unsigned char *epms, size_t len)
-{
-	uint32_t x;
-	unsigned char rpms[48];
-
-	/*
-	 * Decrypt the PMS.
-	 */
-	x = (*ctx->policy_vtable)->do_keyx(ctx->policy_vtable, epms, &len);
-
-	/*
-	 * Set the first two bytes to the maximum supported client
-	 * protocol version. These bytes are used for version rollback
-	 * detection; forceing the two bytes will make the master secret
-	 * wrong if the bytes are not correct. This process is
-	 * recommended by RFC 5246 (section 7.4.7.1).
-	 */
-	br_enc16be(epms, ctx->client_max_version);
-
-	/*
-	 * Make a random PMS and copy it above the decrypted value if the
-	 * decryption failed. Note that we use a constant-time conditional
-	 * copy.
-	 */
-	br_hmac_drbg_generate(&ctx->eng.rng, rpms, sizeof rpms);
-	br_ccopy(x ^ 1, epms, rpms, sizeof rpms);
-
-	/*
-	 * Compute master secret.
-	 */
-	br_ssl_engine_compute_master(&ctx->eng, prf_id, epms, 48);
-
-	/*
-	 * Clear the pre-master secret from RAM: it is normally a buffer
-	 * in the context, hence potentially long-lived.
-	 */
-	memset(epms, 0, len);
-}
-
-/*
- * Common part for ECDH and ECDHE.
+ * Compute the master secret from the result of the ECDHE computation.
  */
 static void
 ecdh_common(br_ssl_server_context *ctx, int prf_id,
@@ -114,52 +70,6 @@ ecdh_common(br_ssl_server_context *ctx, int prf_id,
 	memset(xcoor, 0, xcoor_len);
 }
 
-/*
- * Do the ECDH key exchange (not ECDHE).
- */
-static void
-do_ecdh(br_ssl_server_context *ctx, int prf_id,
-	unsigned char *cpoint, size_t cpoint_len)
-{
-	uint32_t x;
-
-	/*
-	 * Finalise the key exchange.
-	 */
-	x = (*ctx->policy_vtable)->do_keyx(ctx->policy_vtable,
-		cpoint, &cpoint_len);
-	ecdh_common(ctx, prf_id, cpoint, cpoint_len, x);
-}
-
-/*
- * Do the full static ECDH key exchange. When this function is called,
- * it has already been verified that the cipher suite uses ECDH (not ECDHE),
- * and the client's public key (from its certificate) has type EC and is
- * apt for key exchange.
- */
-static void
-do_static_ecdh(br_ssl_server_context *ctx, int prf_id)
-{
-	unsigned char cpoint[133];
-	size_t cpoint_len;
-	const br_x509_class **xc;
-	const br_x509_pkey *pk;
-
-	xc = ctx->eng.x509ctx;
-	pk = (*xc)->get_pkey(xc, NULL);
-	cpoint_len = pk->key.ec.qlen;
-	if (cpoint_len > sizeof cpoint) {
-		/*
-		 * If the point is larger than our buffer then we need to
-		 * restrict it. Length 2 is not a valid point length, so
-		 * the ECDH will fail.
-		 */
-		cpoint_len = 2;
-	}
-	memcpy(cpoint, pk->key.ec.q, cpoint_len);
-	do_ecdh(ctx, prf_id, cpoint, cpoint_len);
-}
-
 static size_t
 hash_data(br_ssl_server_context *ctx,
 	void *dst, int hash_id, const void *src, size_t len)
@@ -167,35 +77,21 @@ hash_data(br_ssl_server_context *ctx,
 	const br_hash_class *hf;
 	br_hash_compat_context hc;
 
-	if (hash_id == 0) {
-		unsigned char tmp[36];
-
-		hf = br_multihash_getimpl(&ctx->eng.mhash, br_md5_ID);
-		if (hf == NULL) {
-			return 0;
-		}
-		hf->init(&hc.vtable);
-		hf->update(&hc.vtable, src, len);
-		hf->out(&hc.vtable, tmp);
-		hf = br_multihash_getimpl(&ctx->eng.mhash, br_sha1_ID);
-		if (hf == NULL) {
-			return 0;
-		}
-		hf->init(&hc.vtable);
-		hf->update(&hc.vtable, src, len);
-		hf->out(&hc.vtable, tmp + 16);
-		memcpy(dst, tmp, 36);
-		return 36;
-	} else {
-		hf = br_multihash_getimpl(&ctx->eng.mhash, hash_id);
-		if (hf == NULL) {
-			return 0;
-		}
-		hf->init(&hc.vtable);
-		hf->update(&hc.vtable, src, len);
-		hf->out(&hc.vtable, dst);
-		return (hf->desc >> BR_HASHDESC_OUT_OFF) & BR_HASHDESC_OUT_MASK;
+	/*
+	 * Only the SHA-* functions (2 to 6): MD5 is not accepted for
+	 * signatures.
+	 */
+	if (hash_id < br_sha1_ID || hash_id > br_sha512_ID) {
+		return 0;
 	}
+	hf = br_multihash_getimpl(&ctx->eng.mhash, hash_id);
+	if (hf == NULL) {
+		return 0;
+	}
+	hf->init(&hc.vtable);
+	hf->update(&hc.vtable, src, len);
+	hf->out(&hc.vtable, dst);
+	return (hf->desc >> BR_HASHDESC_OUT_OFF) & BR_HASHDESC_OUT_MASK;
 }
 
 /*
@@ -208,7 +104,7 @@ hash_data(br_ssl_server_context *ctx,
 static int
 do_ecdhe_part1(br_ssl_server_context *ctx, int curve)
 {
-	unsigned algo_id;
+	unsigned algo_id, hash_id;
 	unsigned mask;
 	const unsigned char *order;
 	size_t olen, glen;
@@ -257,8 +153,17 @@ do_ecdhe_part1(br_ssl_server_context *ctx, int curve)
 		ctx->eng.ecdhe_point, ctx->eng.ecdhe_point_len);
 	hv_len = 64 + 4 + ctx->eng.ecdhe_point_len;
 	algo_id = ctx->sign_hash_id;
+
+	/*
+	 * No signature with MD5, SHA-1 or SHA-224, even if the policy
+	 * handler asks for it.
+	 */
+	hash_id = algo_id >= (unsigned)0xFF00 ? algo_id & 0xFF : algo_id >> 8;
+	if (hash_id < br_sha256_ID) {
+		return -BR_ERR_INVALID_ALGORITHM;
+	}
 	if (algo_id >= (unsigned)0xFF00) {
-		hv_len = hash_data(ctx, ctx->eng.pad, algo_id & 0xFF,
+		hv_len = hash_data(ctx, ctx->eng.pad, hash_id,
 			ctx->eng.pad, hv_len);
 		if (hv_len == 0) {
 			return -BR_ERR_INVALID_ALGORITHM;
@@ -290,6 +195,24 @@ do_ecdhe_part2(br_ssl_server_context *ctx, int prf_id,
 	ctl = ctx->eng.iec->mul(cpoint, cpoint_len,
 		ctx->ecdhe_key, ctx->ecdhe_key_len, curve);
 	xoff = ctx->eng.iec->xoff(curve, &xlen);
+
+	/*
+	 * With X25519, a low-order point from the client yields an
+	 * all-zero shared secret, which must be rejected (RFC 8422,
+	 * section 5.11); the X25519 implementations do not report it.
+	 * As with invalid points, ecdh_common() then uses a random
+	 * premaster secret and the handshake fails on Finished.
+	 */
+	if (curve == BR_EC_curve25519) {
+		size_t u;
+		uint32_t z;
+
+		z = 0;
+		for (u = 0; u < xlen; u ++) {
+			z |= cpoint[xoff + u];
+		}
+		ctl &= NEQ(z, 0);
+	}
 	ecdh_common(ctx, prf_id, cpoint + xoff, xlen, ctl);
 
 	/*
@@ -303,22 +226,14 @@ do_ecdhe_part2(br_ssl_server_context *ctx, int prf_id,
 /*
  * Offset for hash value within the pad (when obtaining all hash values,
  * in preparation for verification of the CertificateVerify message).
- * Order is MD5, SHA-1, SHA-224, SHA-256, SHA-384, SHA-512; last value
- * is used to get the total length.
+ * Order is SHA-256, SHA-384, SHA-512; last value is used to get the
+ * total length.
  */
-static const unsigned char HASH_PAD_OFF[] = { 0, 16, 36, 64, 96, 144, 208 };
+static const unsigned char HASH_PAD_OFF[] = { 0, 32, 80, 144 };
 
 /*
  * OID for hash functions in RSA signatures.
  */
-static const unsigned char HASH_OID_SHA1[] = {
-	0x05, 0x2B, 0x0E, 0x03, 0x02, 0x1A
-};
-
-static const unsigned char HASH_OID_SHA224[] = {
-	0x09, 0x60, 0x86, 0x48, 0x01, 0x65, 0x03, 0x04, 0x02, 0x04
-};
-
 static const unsigned char HASH_OID_SHA256[] = {
 	0x09, 0x60, 0x86, 0x48, 0x01, 0x65, 0x03, 0x04, 0x02, 0x01
 };
@@ -332,8 +247,6 @@ static const unsigned char HASH_OID_SHA512[] = {
 };
 
 static const unsigned char *HASH_OID[] = {
-	HASH_OID_SHA1,
-	HASH_OID_SHA224,
 	HASH_OID_SHA256,
 	HASH_OID_SHA384,
 	HASH_OID_SHA512
@@ -358,18 +271,13 @@ verify_CV_sig(br_ssl_server_context *ctx, size_t sig_len)
 	pk = (*xc)->get_pkey(xc, NULL);
 	if (pk->key_type == BR_KEYTYPE_RSA) {
 		unsigned char tmp[64];
-		const unsigned char *hash_oid;
 
-		if (id == 0) {
-			hash_oid = NULL;
-		} else {
-			hash_oid = HASH_OID[id - 2];
-		}
 		if (ctx->eng.irsavrfy == 0) {
 			return BR_ERR_BAD_SIGNATURE;
 		}
 		if (!ctx->eng.irsavrfy(ctx->eng.pad, sig_len,
-			hash_oid, ctx->hash_CV_len, &pk->key.rsa, tmp)
+			HASH_OID[id - br_sha256_ID], ctx->hash_CV_len,
+			&pk->key.rsa, tmp)
 			|| memcmp(tmp, ctx->hash_CV, ctx->hash_CV_len) != 0)
 		{
 			return BR_ERR_BAD_SIGNATURE;
@@ -725,10 +633,11 @@ cc: save-session ( -- ) {
 	\ Set default values for parameters that may be affected by
 	\ extensions:
 	\ -- server name is empty
-	\ -- client is reputed to know RSA and ECDSA, both with SHA-1
+	\ -- the client supports no signature algorithm (the TLS 1.2 default
+	\    is SHA-1, which we do not use)
 	\ -- the default elliptic curve is P-256 (secp256r1, id = 23)
 	0 addr-server_name set8
-	0x0404 addr-hashes set32
+	0 addr-hashes set32
 	0x800000 addr-curves set32
 
 	\ Process extensions, if any.
@@ -789,7 +698,8 @@ cc: save-session ( -- ) {
 	\ and the maximum version sent by the client. If that is less than
 	\ 0x0300 (SSL-3.0), then fail. Otherwise, we may at least send an
 	\ alert with that version. We still reject versions lower than our
-	\ configured minimum.
+	\ configured minimum, and than TLS 1.2 (TLS 1.0 and 1.1 are not
+	\ implemented).
 	\ As a special case, in case of undue downgrade, we send a specific
 	\ alert (see RFC 7507). Note that this case may happen only if
 	\ we would otherwise accept the client's version.
@@ -800,7 +710,7 @@ cc: save-session ( -- ) {
 	addr-version_max get16
 	dup client-version-max > if drop client-version-max then
 	dup 0x0300 < if ERR_BAD_VERSION fail then
-	client-version-max addr-version_min get16 < if
+	dup 0x0303 < client-version-max addr-version_min get16 < or if
 		70 fail-alert
 	then
 	\ If resuming the session, then enforce the previously negotiated
@@ -814,8 +724,7 @@ cc: save-session ( -- ) {
 	then
 	dup addr-version set16
 	dup addr-version_in set16
-	dup addr-version_out set16
-	0x0303 >= { can-tls12 }
+	addr-version_out set16
 
 	\ If the client sent TLS_EMPTY_RENEGOTIATION_INFO_SCSV, then
 	\ we should mark the client as "supporting secure renegotiation".
@@ -840,8 +749,7 @@ cc: save-session ( -- ) {
 	swap 8 >> 0<> 2 and or 12 << { can-ecdhe }
 
 	\ Filter supported curves. If there is no common curve between
-	\ client and us, then ECDHE suites cannot be used. Note that we
-	\ may still allow ECDH, depending on the EC key handler.
+	\ client and us, then ECDHE suites cannot be used.
 	addr-curves get32 supported-curves and dup addr-curves set32
 	ifnot 0 >can-ecdhe then
 
@@ -864,22 +772,15 @@ cc: save-session ( -- ) {
 	\ suites are filtered out. In particular:
 	\ -- ECDHE suites are removed if there is no common hash function
 	\    (for the relevant signature algorithm) or no common curve.
-	\ -- TLS-1.2-only suites are removed if the negotiated version is
-	\    TLS-1.1 or lower.
 	addr-client_suites dup >css-off
 	begin dup css-max < while
 		dup get16 dup cipher-suite-to-elements
-		dup 12 >> dup 1 = swap 2 = or if
-			dup can-ecdhe and ifnot
-				2drop 0 dup
-			then
+		\ The server does not implement TLS 1.3: drop its suites.
+		dup 12 >> 5 = if
+			2drop 0 dup
 		then
-		can-tls12 ifnot
-			\ Suites compatible with TLS-1.0 and TLS-1.1 are
-			\ exactly the ones that use HMAC/SHA-1.
-			dup 0xF0 and 0x20 <> if
-				2drop 0 dup
-			then
+		dup can-ecdhe and ifnot
+			2drop 0 dup
 		then
 		dup if
 			css-off 2+ set16 css-off set16
@@ -999,10 +900,8 @@ cc: do-ecdhe-part1 ( curve -- len ) {
 	0 begin dup2 >> 1 and 0= while 1+ repeat
 	swap drop ;
 
-\ Write the Server Key Exchange message (if applicable).
+\ Write the Server Key Exchange message.
 : write-ServerKeyExchange ( -- )
-	addr-cipher_suite get16 use-ecdhe? ifnot ret then
-
 	\ We must select an appropriate curve among the curves that
 	\ are supported both by us and the peer. Right now, we apply
 	\ a fixed preference order: Curve25519, P-256, P-384, P-521,
@@ -1024,12 +923,8 @@ cc: do-ecdhe-part1 ( curve -- len ) {
 	\ Compute the signed curve point to send.
 	curve-id do-ecdhe-part1 dup 0< if neg fail then { sig-len }
 
-	\ If using TLS-1.2+, then the hash function and signature
-	\ algorithm are explicitly encoded in the message.
-	addr-version get16 0x0303 >= { tls1.2+ }
-
 	12 write8
-	sig-len addr-ecdhe_point_len get8 + tls1.2+ 2 and + 6 + write24
+	sig-len addr-ecdhe_point_len get8 + 8 + write24
 
 	\ Curve parameters: named curve with 16-bit ID.
 	3 write8 curve-id write16
@@ -1037,20 +932,17 @@ cc: do-ecdhe-part1 ( curve -- len ) {
 	\ Public point.
 	addr-ecdhe_point addr-ecdhe_point_len get8 write-blob-head8
 
-	\ If TLS-1.2+, write hash and signature identifiers.
-	tls1.2+ if
-		\ sign_hash_id contains either a hash identifier,
-		\ or the complete 16-bit value to write.
-		addr-sign_hash_id get16
-		dup 0xFF00 < if
-			write16
-		else
-			0xFF and write8
-			\ 'use-rsa-ecdhe?' returns -1 for RSA, 0 for
-			\ ECDSA. The byte on the wire shall be 1 for RSA,
-			\ 3 for ECDSA.
-			addr-cipher_suite get16 use-rsa-ecdhe? 1 << 3 + write8
-		then
+	\ Hash and signature identifiers. sign_hash_id contains either
+	\ a hash identifier, or the complete 16-bit value to write.
+	addr-sign_hash_id get16
+	dup 0xFF00 < if
+		write16
+	else
+		0xFF and write8
+		\ 'use-rsa-ecdhe?' returns -1 for RSA, 0 for
+		\ ECDSA. The byte on the wire shall be 1 for RSA,
+		\ 3 for ECDSA.
+		addr-cipher_suite get16 use-rsa-ecdhe? 1 << 3 + write8
 	then
 
 	\ Signature.
@@ -1081,9 +973,6 @@ cc: ta-names-total-length ( -- len ) {
 \ supported client authentication methods.
 : write-list-auth ( do_write -- len )
 	0
-	addr-cipher_suite get16 use-ecdh? if
-		2+ over if 65 write8 66 write8 then
-	then
 	supports-rsa-sign? if 1+ over if 1 write8 then then
 	supports-ecdsa? if 1+ over if 64 write8 then then
 	swap drop ;
@@ -1099,22 +988,12 @@ cc: ta-names-total-length ( -- len ) {
 	4 write-signhash-inner2
 	5 write-signhash-inner2
 	6 write-signhash-inner2
-	3 write-signhash-inner2
-	2 write-signhash-inner2
 	-rot 2drop ;
 
 \ Compute length and optionally write the contents of the list of
 \ supported sign+hash algorithms.
 : write-list-signhash ( do_write -- len )
 	0 { len }
-	\ If supporting neither RSA nor ECDSA in the engine, then we
-	\ will do only static ECDH, and thus we claim support for
-	\ everything (for the X.509 validator).
-	supports-rsa-sign? supports-ecdsa? or ifnot
-		1 0x7C write-signhash-inner1 >len
-		3 0x7C write-signhash-inner1 len +
-		swap drop ret
-	then
 	supports-rsa-sign? if
 		1 supported-hash-functions drop
 		write-signhash-inner1 >len
@@ -1169,29 +1048,19 @@ cc: copy-dn-chunk ( -- len ) {
 	\ The list of client authentication types includes:
 	\    rsa_sign (1)
 	\    ecdsa_sign (64)
-	\    rsa_fixed_ecdh (65)
-	\    ecdsa_fixed_ecdh (66)
-	\ rsa_sign and ecdsa_sign require, respectively, RSA and ECDSA
-	\ support. Static ECDH requires that the cipher suite is ECDH.
-	\ When we ask for static ECDH, we always send both rsa_fixed_ecdh
-	\ and ecdsa_fixed_ecdh because what matters there is what the
-	\ X.509 engine may support, and we do not control that.
+	\ which require, respectively, RSA and ECDSA support.
 	\
 	\ With TLS 1.2, we must also send a list of supported signature
 	\ and hash algorithms. That list is supposed to qualify both
 	\ the engine itself, and the X.509 validator, which are separate
-	\ in BearSSL. There again, we use the engine capabilities in that
-	\ list, and resort to a generic all-support list if only
-	\ static ECDH is accepted.
+	\ in BearSSL. We use the engine capabilities in that list.
 	\
 	\ (In practice, client implementations tend to have at most one
 	\ or two certificates, and send the chain regardless of what
 	\ algorithms are used in it.)
 
 	0 write-list-auth
-	addr-version get16 0x0303 >= if
-		2+ 0 write-list-signhash +
-	then
+	2+ 0 write-list-signhash +
 	ta-names-total-length + 3 +
 
 	\ Message header
@@ -1200,10 +1069,8 @@ cc: copy-dn-chunk ( -- len ) {
 	\ List of authentication methods
 	0 write-list-auth write8 1 write-list-auth drop
 
-	\ For TLS 1.2+, list of sign+hash
-	addr-version get16 0x0303 >= if
-		0 write-list-signhash write16 1 write-list-signhash drop
-	then
+	\ List of sign+hash
+	0 write-list-signhash write16 1 write-list-signhash drop
 
 	\ Trust anchor names
 	ta-names-total-length write16
@@ -1221,22 +1088,6 @@ cc: copy-dn-chunk ( -- len ) {
 : write-ServerHelloDone ( -- )
 	14 write8 0 write24 ;
 
-\ Perform RSA decryption of the client-sent pre-master secret. The value
-\ is in the pad, and its length is provided as parameter.
-cc: do-rsa-decrypt ( len prf_id -- ) {
-	int prf_id = T0_POPi();
-	size_t len = T0_POP();
-	do_rsa_decrypt(CTX, prf_id, ENG->pad, len);
-}
-
-\ Perform ECDH (not ECDHE). The point from the client is in the pad, and
-\ its length is provided as parameter.
-cc: do-ecdh ( len prf_id -- ) {
-	int prf_id = T0_POPi();
-	size_t len = T0_POP();
-	do_ecdh(CTX, prf_id, ENG->pad, len);
-}
-
 \ Do the second part of ECDHE.
 cc: do-ecdhe-part2 ( len prf_id -- ) {
 	int prf_id = T0_POPi();
@@ -1244,75 +1095,44 @@ cc: do-ecdhe-part2 ( len prf_id -- ) {
 	do_ecdhe_part2(CTX, prf_id, ENG->pad, len);
 }
 
-\ Perform static ECDH. The point from the client is the public key
-\ extracted from its certificate.
-cc: do-static-ecdh ( prf_id -- ) {
-	do_static_ecdh(CTX, T0_POP());
-}
-
-\ Read a ClientKeyExchange header.
-: read-ClientKeyExchange-header ( -- len )
-	read-handshake-header 16 = ifnot ERR_UNEXPECTED fail then ;
-
-\ Read the Client Key Exchange contents (non-empty case).
-: read-ClientKeyExchange-contents ( lim -- )
-	\ What we should get depends on the cipher suite.
-	addr-cipher_suite get16 use-rsa-keyx? if
-		\ RSA key exchange: we expect a RSA-encrypted value.
-		read16
-		dup 512 > if ERR_LIMIT_EXCEEDED fail then
-		dup { enc-rsa-len }
-		addr-pad swap read-blob
-		enc-rsa-len addr-cipher_suite get16 prf-id do-rsa-decrypt
-	then
-	addr-cipher_suite get16 dup use-ecdhe? swap use-ecdh? { ecdhe ecdh }
-	ecdh ecdhe or if
-		\ ECDH or ECDHE key exchange: we expect an EC point.
-		read8 dup { ec-point-len }
-		addr-pad swap read-blob
-		ec-point-len addr-cipher_suite get16 prf-id
-		ecdhe if do-ecdhe-part2 else do-ecdh then
-	then
-	close-elt ;
-
-\ Read the Client Key Exchange (normal case).
+\ Read the Client Key Exchange.
 : read-ClientKeyExchange ( -- )
-	read-ClientKeyExchange-header
-	read-ClientKeyExchange-contents ;
+	read-handshake-header 16 = ifnot ERR_UNEXPECTED fail then
+
+	\ ECDHE key exchange: we expect an EC point.
+	read8 dup { ec-point-len }
+	addr-pad swap read-blob
+	ec-point-len addr-cipher_suite get16 prf-id do-ecdhe-part2
+	close-elt ;
 
 \ Obtain all possible hash values for handshake messages so far. This
 \ is done because we need the hash value for the CertificateVerify
 \ _before_ knowing which hash function will actually be used, as this
 \ information is obtained from decoding the message header itself.
-\ All hash values are stored in the pad (208 bytes in total).
+\ All hash values are stored in the pad (144 bytes in total).
 cc: compute-hash-CV ( -- ) {
 	int i;
 
-	for (i = 1; i <= 6; i ++) {
+	for (i = br_sha256_ID; i <= br_sha512_ID; i ++) {
 		br_multihash_out(&ENG->mhash, i,
-			ENG->pad + HASH_PAD_OFF[i - 1]);
+			ENG->pad + HASH_PAD_OFF[i - br_sha256_ID]);
 	}
 }
 
 \ Copy the proper hash value from the pad into the dedicated buffer.
 \ Returned value is true (-1) on success, false (0) on error (error
 \ being an unimplemented hash function). The id has already been verified
-\ to be either 0 (for MD5+SHA-1) or one of the SHA-* functions.
+\ to be SHA-256, SHA-384 or SHA-512.
 cc: copy-hash-CV ( hash_id -- bool ) {
 	int id = T0_POP();
 	size_t off, len;
 
-	if (id == 0) {
-		off = 0;
-		len = 36;
-	} else {
-		if (br_multihash_getimpl(&ENG->mhash, id) == 0) {
-			T0_PUSH(0);
-			T0_RET();
-		}
-		off = HASH_PAD_OFF[id - 1];
-		len = HASH_PAD_OFF[id] - off;
+	if (br_multihash_getimpl(&ENG->mhash, id) == 0) {
+		T0_PUSH(0);
+		T0_RET();
 	}
+	off = HASH_PAD_OFF[id - br_sha256_ID];
+	len = HASH_PAD_OFF[id - br_sha256_ID + 1] - off;
 	memcpy(CTX->hash_CV, ENG->pad + off, len);
 	CTX->hash_CV_len = len;
 	CTX->hash_CV_id = id;
@@ -1327,17 +1147,6 @@ cc: verify-CV-sig ( sig-len -- err ) {
 	err = verify_CV_sig(CTX, T0_POP());
 	T0_PUSHi(err);
 }
-
-\ Process static ECDH.
-: process-static-ECDH ( ktu -- )
-	\ Static ECDH is allowed only if the cipher suite uses ECDH, and
-	\ the client's public key has type EC and allows key exchange.
-	\ BR_KEYTYPE_KEYX is 0x10, and BR_KEYTYPE_EC is 2.
-	0x1F and 0x12 = ifnot ERR_WRONG_KEY_USAGE fail then
-	addr-cipher_suite get16
-	dup use-ecdh? ifnot ERR_UNEXPECTED fail then
-	prf-id
-	do-static-ecdh ;
 
 \ Read CertificateVerify header.
 : read-CertificateVerify-header ( -- lim )
@@ -1354,26 +1163,19 @@ cc: verify-CV-sig ( sig-len -- err ) {
 	\ Get header.
 	read-CertificateVerify-header
 
-	\ With TLS 1.2+, there is an explicit hash + signature indication,
-	\ which must be compatible with the key type.
-	addr-version get16 0x0303 >= if
-		\ Get hash function, then signature algorithm. The
-		\ signature algorithm is 1 (RSA) or 3 (ECDSA) while our
-		\ symbolic constants for key types are 1 (RSA) or 2 (EC).
-		read16
-		dup 0xFF and 1+ 1 >> key-type = ifnot
-			ERR_BAD_SIGNATURE fail
-		then
-		8 >>
-
-		\ We support only SHA-1, SHA-224, SHA-256, SHA-384
-		\ and SHA-512. We explicitly reject MD5.
-		dup 2 < over 6 > or if ERR_INVALID_ALGORITHM fail then
-	else
-		\ With TLS 1.0 and 1.1, hash is MD5+SHA-1 (0) for RSA,
-		\ SHA-1 (2) for ECDSA.
-		key-type 0x01 = if 0 else 2 then
+	\ Explicit hash + signature indication, which must be compatible
+	\ with the key type. Get hash function, then signature algorithm.
+	\ The signature algorithm is 1 (RSA) or 3 (ECDSA) while our
+	\ symbolic constants for key types are 1 (RSA) or 2 (EC).
+	read16
+	dup 0xFF and 1+ 1 >> key-type = ifnot
+		ERR_BAD_SIGNATURE fail
 	then
+	8 >>
+
+	\ We support only SHA-256, SHA-384 and SHA-512. We explicitly
+	\ reject MD5, SHA-1 and SHA-224.
+	dup 4 < over 6 > or if ERR_INVALID_ALGORITHM fail then
 	copy-hash-CV ifnot ERR_INVALID_ALGORITHM fail then
 
 	\ Read signature.
@@ -1442,15 +1244,8 @@ cc: verify-CV-sig ( sig-len -- err ) {
 				enduf
 
 				\ Client certificate was validated.
-				read-ClientKeyExchange-header
-				dup ifnot
-					\ Empty ClientKeyExchange.
-					drop
-					process-static-ECDH
-				else
-					read-ClientKeyExchange-contents
-					read-CertificateVerify
-				then
+				read-ClientKeyExchange
+				read-CertificateVerify
 			endchoice
 		else
 			\ No client certificate request, we just expect

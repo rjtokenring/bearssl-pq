@@ -1,0 +1,3 @@
+# .NET restore and build outputs
+/obj/
+/bin/
