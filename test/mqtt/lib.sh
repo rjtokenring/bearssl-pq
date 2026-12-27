@@ -79,7 +79,7 @@ mqtt_session() {
 		print substr($p, 0, $n)' "$id" "$size" > "$WORK/$name.payload"
 	perl "$WORK/packets.pl" "bearssl-pq-ci-$id" "bearssl-pq/ci/$id" \
 		"$WORK/$name.payload" "$MQTT_WAIT" "$user" "$pass" \
-		| limit 20 "$BRSSL" client "$hp" \
+		| limit $((MQTT_WAIT + 20)) "$BRSSL" client "$hp" \
 		"$@" > "$WORK/$name.out" 2> "$WORK/$name.err"
 	status=$?
 	v=$(sed -n 's/^ *version: *//p' "$WORK/$name.err")

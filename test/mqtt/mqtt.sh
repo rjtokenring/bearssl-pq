@@ -33,13 +33,16 @@ fi
 ONLY="$*"
 
 # Mosquitto (OpenSSL): the hybrid key exchange; with a shared I/O buffer
-# the client offers X25519 only; a TLS 1.2-only client.
+# the client offers X25519 only; a TLS 1.2-only client. This broker often
+# takes 6 to 15 seconds to answer, whatever the TLS client.
+MQTT_WAIT=15
 mqtt_case mosquitto-hybrid test.mosquitto.org:8886 "TLS 1.3" X25519MLKEM768 \
 	-CA "$CA_FILE" -vmax tls13
 mqtt_case mosquitto-mono test.mosquitto.org:8886 "TLS 1.3" Curve25519 \
 	-CA "$CA_FILE" -vmax tls13 -mono
 mqtt_case mosquitto-tls12 test.mosquitto.org:8886 "TLS 1.2" - \
 	-CA "$CA_FILE" -vmax tls12
+MQTT_WAIT=3
 # shiftr.io (public credentials): the hybrid key exchange.
 mqtt_case shiftr-hybrid public.cloud.shiftr.io:8883 "TLS 1.3" X25519MLKEM768 \
 	user=public pass=public -CA "$CA_FILE" -vmax tls13
