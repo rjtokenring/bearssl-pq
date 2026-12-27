@@ -1,14 +1,21 @@
 # bearssl-pq
 
-A TLS client library for microcontrollers, with **TLS 1.3** and
-**post-quantum key exchange**.
+**A fork of [BearSSL](https://www.bearssl.org/) that adds TLS 1.3 and
+post-quantum cryptography**, for microcontrollers.
 
-It is a fork of [BearSSL](https://www.bearssl.org/) by Thomas Pornin,
-which has TLS 1.0 to 1.2 only. The fork is for boards that talk to a
-server or an MQTT broker over the network, and whose data must stay
-private for years: traffic recorded today with a classic key exchange
-could be decrypted later with a quantum computer. The hybrid key exchange
-X25519MLKEM768, already deployed on the Internet, protects against that.
+BearSSL, by Thomas Pornin, is a small TLS library that stops at TLS 1.2.
+This fork adds to its client:
+
+- **TLS 1.3** (RFC 8446), with TLS 1.2 still available for older servers;
+- **post-quantum key exchange**: X25519MLKEM768, a hybrid of the classic
+  X25519 and of ML-KEM-768 (FIPS 203), already deployed on the Internet.
+
+It is for boards that talk to a server or an MQTT broker over the network,
+and whose data must stay private for years: traffic recorded today with a
+classic key exchange could be decrypted later with a quantum computer. The
+hybrid key exchange protects against that. Certificates and signatures are
+still the classic ones (ECDSA, RSA): breaking them later does not reveal
+past traffic.
 
 What it keeps from BearSSL:
 
