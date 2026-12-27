@@ -157,6 +157,15 @@ some code is shared):
 `BR_ENABLE_SECP256R1` exists too. Combinations that cannot work do not
 compile. The complete description is in [src/config.h](src/config.h).
 
+**Arduino:** a `bearssl_config.h` in the folder of the sketch is ignored,
+without any warning, because libraries are not compiled with that folder in
+their include path. Put it in a small library of its own
+(`libraries/bearssl_config/`, with a `library.properties` and
+`src/bearssl_config.h`), and write `#include <bearssl_config.h>` in the
+sketch: this is what makes the Arduino builder add it to the include path of
+all the libraries. The `-D` flags work too, for example with `arduino-cli
+compile --build-property`.
+
 Look at the whole certificate chain before removing an algorithm: a server
 with a P-256 key may have a chain that its CA signed with P-384 or RSA.
 

@@ -461,10 +461,21 @@ with TLS 1.3; each would double the number of variants.
 
 ### 7. Arduino (dropped 2026-12-26)
 No new Arduino library: the existing ones (ArduinoBearSSL) will be updated
-to this version. To check then: how `bearssl_config.h` reaches the include
-path of the library in an Arduino build, and the patches of
-[earlephilhower/bearssl-esp8266](https://github.com/earlephilhower/bearssl-esp8266)
-(PROGMEM tables, stack placement) where they apply.
+to this version. What is known for that update:
+
+- `bearssl_config.h` (checked 2026-12-27: ArduinoBearSSL 1.8.0 with the
+  sources of this fork, without ML-KEM, compiled for the Nano RP2040
+  Connect but not run). It works from a library of its own that the sketch
+  includes, before or after `ArduinoBearSSL.h`; `-D` flags work too. The
+  sketch goes from 180768 to 157692 bytes with P-256, AES-GCM and SHA-256
+  only. In the folder of the sketch it is silently ignored. The builder
+  recompiles the library when the file is added or changed.
+- To solve: Arduino compiles every `.c` file under `src/`, but those of
+  mlkem-native must only be compiled through `src/kem/mlkem768.c`. The
+  hybrid needs another layout of these files there.
+- To check: the patches of
+  [earlephilhower/bearssl-esp8266](https://github.com/earlephilhower/bearssl-esp8266)
+  (PROGMEM tables, stack placement), where they apply.
 
 ### Later
 - TLS 1.3 server; PSK resumption.
