@@ -200,4 +200,10 @@ GitHub Actions runs them at every push.
 
 MIT, as BearSSL: see [LICENSE.txt](LICENSE.txt). The ML-KEM code is from
 [mlkem-native](https://github.com/pq-code-package/mlkem-native), used
-under the MIT license.
+under the MIT license: see
+[its license file](src/kem/mlkem-native/LICENSE). A product that contains
+this library, in source or binary form, must include both notices (the
+second one only if it has the post-quantum key exchange).
+
+This is an independent fork: it is not affiliated with, nor endorsed by,
+the author of BearSSL. Product names belong to their owners.
