@@ -11752,6 +11752,88 @@ test_TLS_key_export(void)
 }
 
 /*
+ * TLS 1.2: a handshake message that ends its exchange (HelloRequest,
+ * refused ClientHello) followed by another byte in the same record. The
+ * receiver must fail, not wait for that byte to be read.
+ */
+static void
+test_TLS12_trailing_bytes(void)
+{
+	static const unsigned char dummy_cert[] = { 0x30, 0x00 };
+	static const br_x509_certificate chain = {
+		(unsigned char *)dummy_cert, sizeof dummy_cert
+	};
+	int i;
+
+	printf("Test TLS 1.2 trailing bytes: ");
+	fflush(stdout);
+
+	/*
+	 * Bit 0: sent by the client (else by the server).
+	 * Bit 1: with a trailing byte (else a valid message, refused with
+	 * a warning: the receiver goes on).
+	 */
+	for (i = 0; i < 4; i ++) {
+		br_ssl_engine_context *src, *dst;
+		unsigned char *buf;
+		size_t len, mlen;
+		int err;
+
+		br_ssl_client_init_full(&rn_cc, &rn_xc, NULL, 0);
+		br_x509_knownkey_init_rsa(&rn_kc, &RSA_PK, BR_KEYTYPE_SIGN);
+		br_ssl_engine_set_x509(&rn_cc.eng, &rn_kc.vtable);
+		br_ssl_engine_set_buffer(&rn_cc.eng,
+			rn_cbuf, sizeof rn_cbuf, 1);
+		br_ssl_engine_inject_entropy(&rn_cc.eng, "trail client", 12);
+		br_ssl_engine_add_flags(&rn_cc.eng, BR_OPT_NO_RENEGOTIATION);
+		br_ssl_server_init_full_rsa(&rn_sc, &chain, 1, &RSA_SK);
+		br_ssl_engine_set_buffer(&rn_sc.eng,
+			rn_sbuf, sizeof rn_sbuf, 1);
+		br_ssl_engine_inject_entropy(&rn_sc.eng, "trail server", 12);
+		br_ssl_engine_add_flags(&rn_sc.eng, BR_OPT_NO_RENEGOTIATION);
+		if (!br_ssl_client_reset(&rn_cc, "localhost", 0)
+			|| !br_ssl_server_reset(&rn_sc))
+		{
+			fprintf(stderr, "trailing bytes: reset failed\n");
+			exit(EXIT_FAILURE);
+		}
+		rn_pump();
+		rn_check("trailing bytes");
+
+		/*
+		 * Empty message of type 1 (ClientHello, skipped without
+		 * being decoded) or 0 (HelloRequest).
+		 */
+		src = (i & 1) ? &rn_cc.eng : &rn_sc.eng;
+		dst = (i & 1) ? &rn_sc.eng : &rn_cc.eng;
+		mlen = (i & 2) ? 5 : 4;
+		buf = br_ssl_engine_sendapp_buf(src, &len);
+		memset(buf, 0, mlen);
+		buf[0] = (unsigned char)(i & 1);
+		src->record_type_out = BR_SSL_HANDSHAKE;
+		br_ssl_engine_sendapp_ack(src, mlen);
+		br_ssl_engine_flush(src, 0);
+		src->record_type_out = BR_SSL_APPLICATION_DATA;
+		rn_pump();
+		err = br_ssl_engine_last_error(dst);
+		if (err != ((i & 2) ? BR_ERR_UNEXPECTED : 0)
+			|| (err == 0 && !(br_ssl_engine_current_state(dst)
+				& BR_SSL_SENDAPP)))
+		{
+			fprintf(stderr, "trailing bytes: case %d: err=%d,"
+				" state=%u\n", i, err,
+				br_ssl_engine_current_state(dst));
+			exit(EXIT_FAILURE);
+		}
+		printf(".");
+		fflush(stdout);
+	}
+
+	printf(" done.\n");
+	fflush(stdout);
+}
+
+/*
  * Transport for the br_sslio functions of the client rn_cc, connected to
  * the server rn_sc: it never blocks, and low_read() returns 0 when the
  * server has nothing to send.
@@ -12747,6 +12829,7 @@ static const struct {
 	STU(TLS13_renegotiation),
 	STU(TLS13_fake_session_id),
 	STU(TLS_key_export),
+	STU(TLS12_trailing_bytes),
 	STU(TLS12_client_sign_hash),
 	STU(TLS_no_SHA1_sign),
 	STU(sslio_peek),

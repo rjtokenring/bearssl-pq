@@ -2385,10 +2385,12 @@ cc: tls13-client-sign ( -- scheme sig-len ) {
 
 \ Read a HelloRequest message.
 : read-HelloRequest ( -- )
-	\ A HelloRequest has length 0 and type 0.
+	\ A HelloRequest has length 0 and type 0, and is alone in its record
+	\ (bytes left there would block the engine).
 	read-handshake-header-core
 	if ERR_UNEXPECTED fail then
-	if ERR_BAD_HANDSHAKE fail then ;
+	if ERR_BAD_HANDSHAKE fail then
+	more-incoming-bytes? if ERR_UNEXPECTED fail then ;
 
 \ Entry point.
 : main ( -- ! )

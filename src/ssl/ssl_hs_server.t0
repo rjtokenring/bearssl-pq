@@ -524,7 +524,8 @@ cc: save-session ( -- ) {
 : skip-ClientHello ( -- )
 	read-handshake-header-core
 	1 = ifnot ERR_UNEXPECTED fail then
-	dup skip-blob drop ;
+	dup skip-blob drop
+	more-incoming-bytes? if ERR_UNEXPECTED fail then ;
 
 \ Read ClientHello. If the session is resumed, then -1 is returned.
 : read-ClientHello ( -- resume )

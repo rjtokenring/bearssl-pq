@@ -1052,12 +1052,14 @@ cc: switch-aesccm-in ( is_client prf_id cipher_key_len tag_len -- ) {
 	compute-Finished
 	20 write8 12 write24 addr-pad 12 write-blob ;
 
-\ Read Finished message.
+\ Read Finished message. Nothing may follow it in its record: these bytes
+\ would never be read, and the engine would wait for them to be.
 : read-Finished ( from_client -- )
 	compute-Finished
 	read-handshake-header 20 <> if ERR_UNEXPECTED fail then
 	addr-pad 12 + 12 read-blob
 	close-elt
+	more-incoming-bytes? if ERR_UNEXPECTED fail then
 	addr-pad dup 12 + 12 memcmp ifnot ERR_BAD_FINISHED fail then ;
 
 \ Compute the "Finished" contents (either the value to send, or the
