@@ -1,5 +1,5 @@
 /*
- * Seed generator for fuzz_client and fuzz_server.
+ * Seed generator for fuzz_client, fuzz_server and fuzz_server13.
  *
  * Runs in-memory handshakes between a BearSSL client and a BearSSL
  * server (configurations from tls_common.c) and records each direction:
@@ -7,10 +7,13 @@
  *     to <client_dir>/hs-sN, one file per server flavor N;
  *   - what a client sends to the harness server (flavor 0) is written
  *     to <server_dir>/hs-cN, one file per client flavor N.
+ *   - what the TLS 1.3 clients send to the TLS 1.3 servers, with null
+ *     records, is written to <server13_dir>/hs-sN-cM, for the server
+ *     flavor N (also the first byte of the file) and client flavor M.
  * Since RNGs and time are fixed, replaying a seed in the harness goes
  * through the complete handshake and into application data.
  *
- * Usage: gen_seeds <client_dir> <server_dir>
+ * Usage: gen_seeds <client_dir> <server_dir> <server13_dir>
  */
 
 #include <stdio.h>
@@ -143,6 +146,18 @@ run_pair(fz_client *c, fz_server *s, recbuf *c2s, recbuf *s2c)
 	return 1;
 }
 
+/*
+ * Replay a seed of fuzz_server13 as the harness does: it must reach the
+ * application data, with no error.
+ */
+static int
+replay13(fz_server *s, const recbuf *r)
+{
+	return fz_server13_setup(s, r->buf[0])
+		&& fz_run_engine(&s->sc.eng, r->buf + 1, r->len - 1)
+		&& br_ssl_engine_last_error(&s->sc.eng) == BR_ERR_OK;
+}
+
 static void
 write_file(const char *dir, const char *name, const recbuf *r)
 {
@@ -168,8 +183,9 @@ main(int argc, char *argv[])
 	int f, ok;
 	char name[32];
 
-	if (argc != 3) {
-		fprintf(stderr, "usage: %s client_dir server_dir\n", argv[0]);
+	if (argc != 4) {
+		fprintf(stderr, "usage: %s client_dir server_dir"
+			" server13_dir\n", argv[0]);
 		return EXIT_FAILURE;
 	}
 	ok = 1;
@@ -198,6 +214,32 @@ main(int argc, char *argv[])
 			write_file(argv[2], name, &c2s);
 		} else {
 			fprintf(stderr, "  (client flavor %d)\n", f);
+			ok = 0;
+		}
+		free(c2s.buf);
+		free(s2c.buf);
+	}
+	for (f = 0; f < FZ_SERVER13_FLAVORS * FZ_CLIENT13_FLAVORS; f ++) {
+		recbuf c2s = { 0 }, s2c = { 0 };
+		int sf, cf, hrr;
+		unsigned char h;
+
+		sf = f / FZ_CLIENT13_FLAVORS;
+		cf = f % FZ_CLIENT13_FLAVORS;
+		h = (unsigned char)sf;
+		rec_add(&c2s, &h, 1);
+		fz_client13_setup(&cl, cf, 1);
+		fz_server13_setup(&sv, sf);
+		hrr = (sf & 2) != 0;
+		if (run_pair(&cl, &sv, &c2s, &s2c)
+			&& (cl.sc.tls13_hrr != 0) == hrr
+			&& replay13(&sv, &c2s))
+		{
+			snprintf(name, sizeof name, "hs-s%d-c%d", sf, cf);
+			write_file(argv[3], name, &c2s);
+		} else {
+			fprintf(stderr, "  (TLS 1.3, server flavor %d,"
+				" client flavor %d)\n", sf, cf);
 			ok = 0;
 		}
 		free(c2s.buf);

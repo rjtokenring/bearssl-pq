@@ -47,13 +47,17 @@ int fz_client_setup(fz_client *c, int flavor);
 #define FZ_CLIENT_FLAVORS   8
 
 /*
- * TLS 1.3 client used by fuzz_client13 and by rec_tls13: flavor 0 plus
- * X25519MLKEM768 (key shares for it and for X25519) and the EC sample
- * chain as client certificate, sent when the server asks for one. With
- * 'null_records' set, TLS 1.3 record protection is the null protection
- * of fz_set_null13().
+ * TLS 1.3 client. Flavor 0 is used by fuzz_client13, rec_tls13 and
+ * gen_seeds: flavor 0 of fz_client_setup() plus X25519MLKEM768 (key
+ * shares for it and for X25519) and the EC sample chain as client
+ * certificate, sent when the server asks for one. The others are used
+ * only by gen_seeds, without X25519MLKEM768: 1 is ChaCha20-Poly1305 with
+ * an RSA client certificate, 2 is AES-256-GCM with a small buffer and no
+ * certificate. With 'null_records' set, TLS 1.3 record protection is the
+ * null protection of fz_set_null13().
  */
-int fz_client13_setup(fz_client *c, int null_records);
+int fz_client13_setup(fz_client *c, int flavor, int null_records);
+#define FZ_CLIENT13_FLAVORS   3
 
 /*
  * Null TLS 1.3 record protection, for GCM and ChaCha20 suites alike. A
@@ -74,6 +78,8 @@ void fz_set_null13(br_ssl_engine_context *eng);
  */
 typedef struct {
 	br_ssl_server_context sc;
+	br_x509_minimal_context xc;
+	br_ec_impl ec;
 	br_ssl_session_cache_lru lru;
 	unsigned char lru_buf[4096];
 	unsigned char iobuf[FZ_IOBUF_LEN];
@@ -81,6 +87,17 @@ typedef struct {
 
 int fz_server_setup(fz_server *s, int flavor);
 #define FZ_SERVER_FLAVORS   10
+
+/*
+ * TLS 1.3 server with null records (fz_set_null13()), used by
+ * fuzz_server13 and by gen_seeds. 'flavor' is a set of bits:
+ *   1   EC certificate (else RSA);
+ *   2   only the P-256 group, which the clients do not send a key share
+ *       for: HelloRetryRequest (else all groups and X25519MLKEM768);
+ *   4   request a client certificate, and tolerate its absence.
+ */
+int fz_server13_setup(fz_server *s, int flavor);
+#define FZ_SERVER13_FLAVORS   8
 
 /*
  * Run an engine against a scripted peer: every byte the engine wants to
