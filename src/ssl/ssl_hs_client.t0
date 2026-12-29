@@ -2370,7 +2370,10 @@ cc: tls13-client-sign ( -- scheme sig-len ) {
 		ERR_UNEXPECTED fail
 	endcase ;
 
-\ TLS 1.3: after the handshake, process post-handshake messages.
+\ TLS 1.3: after the handshake, process post-handshake messages. A
+\ record may have several of them (e.g. two session tickets): all are
+\ read before waiting, since the engine takes no other record until this
+\ one is empty.
 \ Renegotiation requests are ignored (br_ssl_engine_renegotiate()
 \ refuses them anyway).
 : tls13-main-loop ( -- ! )
@@ -2378,7 +2381,12 @@ cc: tls13-client-sign ( -- scheme sig-len ) {
 		wait-co
 		0x07 and case
 			0x00 of endof
-			0x01 of tls13-read-post-handshake endof
+			0x01 of
+				begin
+					tls13-read-post-handshake
+					has-input? while
+				repeat
+			endof
 			ERR_UNEXPECTED fail
 		endcase
 	again ;
