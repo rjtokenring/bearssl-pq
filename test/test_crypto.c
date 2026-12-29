@@ -11962,7 +11962,7 @@ test_TLS13_server(void)
 	static const br_ssl_server_policy_class *policy12_ctx = &policy12;
 	static const char *alpn_c[] = { "one", "two" };
 	static const char *alpn_s[] = { "two" };
-	br_ec_impl iec;
+	br_ec_impl iec, iec2;
 	const char *name;
 	size_t u;
 	int ec;
@@ -11993,6 +11993,45 @@ test_TLS13_server(void)
 		printf(".");
 		fflush(stdout);
 	}
+
+	/*
+	 * HelloRetryRequest: the client sends an X25519 key share, the
+	 * server only supports another group.
+	 */
+	for (u = 1; u < sizeof curves / sizeof curves[0]; u ++) {
+		size_t v;
+
+		iec.supported_curves = (uint32_t)1 << curves[u];
+		for (v = 0; v < sizeof suites / sizeof suites[0]; v ++) {
+			s13_init(v & 1, NULL, suites[v]);
+			br_ssl_engine_set_ec(&rn_sc.eng, &iec);
+			s13_start("retry");
+			s13_check("retry", BR_TLS13, curves[u]);
+			if (rn_cc.tls13_hrr == 0) {
+				fprintf(stderr, "no HelloRetryRequest\n");
+				exit(EXIT_FAILURE);
+			}
+		}
+		printf(".");
+		fflush(stdout);
+	}
+
+	/* No common group. */
+	iec.supported_curves = (uint32_t)1 << BR_EC_secp521r1;
+	s13_init(1, &iec, 0);
+	iec2 = iec;
+	iec2.supported_curves = (uint32_t)1 << BR_EC_secp384r1;
+	br_ssl_engine_set_ec(&rn_sc.eng, &iec2);
+	s13_start("no group");
+	if (br_ssl_engine_last_error(&rn_cc.eng)
+		!= BR_ERR_RECV_FATAL_ALERT + 40)
+	{
+		fprintf(stderr, "no common group: client err=%d\n",
+			br_ssl_engine_last_error(&rn_cc.eng));
+		exit(EXIT_FAILURE);
+	}
+	printf(".");
+	fflush(stdout);
 
 	/* Extensions of the EncryptedExtensions message. */
 	s13_init(1, NULL, 0);

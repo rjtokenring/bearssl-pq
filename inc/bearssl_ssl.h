@@ -3583,6 +3583,13 @@ struct br_ssl_server_context_ {
 	unsigned char tls13_ch;
 
 	/*
+	 * TLS 1.3: after a HelloRetryRequest, the group requested and
+	 * the cipher suite selected; the group is 0 before.
+	 */
+	uint16_t tls13_hrr_group;
+	uint16_t tls13_hrr_suite;
+
+	/*
 	 * Trust anchor names for client authentication. "ta_names" and
 	 * "tas" cannot be both non-NULL.
 	 */
