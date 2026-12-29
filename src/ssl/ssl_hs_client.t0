@@ -594,39 +594,6 @@ addr-ctx: tls13_kem
 : ext-frag-length ( -- len )
 	addr-log_max_frag_len get8 14 = if 0 else 5 then ;
 
-\ Number of RSA-PSS schemes (rsa_pss_rsae_sha256/384/512) to advertise:
-\ one per supported hash function among SHA-256, SHA-384 and SHA-512.
-: pss-schemes-count ( -- n )
-	supports-rsa-pss? ifnot 0 ret then
-	supported-hash-functions drop
-	dup 4 >> 1 and over 5 >> 1 and + swap 6 >> 1 and + ;
-
-\ Write the RSA-PSS schemes (0x08 then the hash ID).
-: write-pss-schemes ( -- )
-	supported-hash-functions drop
-	dup 0x10 and if 8 write8 4 write8 then
-	dup 0x20 and if 8 write8 5 write8 then
-	0x40 and if 8 write8 6 write8 then ;
-
-\ Length of Signatures extension.
-: ext-signatures-length ( -- len )
-	supported-hash-functions { num } drop 0
-	supports-rsa-sign? if num + then
-	supports-ecdsa? if num + then
-	pss-schemes-count +
-	dup if 1 << 6 + then ;
-
-\ Write supported hash functions ( sign -- )
-: write-hashes
-	{ sign }
-	supported-hash-functions drop
-	\ We advertise hash functions in the following preference order:
-	\   SHA-256 SHA-384 SHA-512
-	\ (SHA-256 is more efficient on 32-bit architectures).
-	dup 0x10 and if 4 write8 sign write8 then
-	dup 0x20 and if 5 write8 sign write8 then
-	0x40 and if 6 write8 sign write8 then ;
-
 \ Length of Supported Curves extension.
 : ext-supported-curves-length ( -- len )
 	supported-curves dup if
@@ -869,14 +836,7 @@ cc: ext-ALPN-length ( -- len ) {
 			0x0001 write16          \ extension length
 			addr-log_max_frag_len get8 8 - write8
 		then
-		ext-signatures-length if
-			0x000D write16          \ extension type (13)
-			ext-signatures-length 4 - dup write16 \ extension length
-			2 - write16             \ list length
-			supports-ecdsa? if 3 write-hashes then
-			supports-rsa-pss? if write-pss-schemes then
-			supports-rsa-sign? if 1 write-hashes then
-		then
+		ext-signatures-length if write-ext-signatures then
 		\ TODO: add an API to specify preference order for curves.
 		\ Right now we send Curve25519 first, then other curves in
 		\ increasing ID values (hence P-256 in second).
@@ -1844,6 +1804,7 @@ cc: tls13-client-sign ( -- scheme sig-len ) {
 	then
 	11 = ifnot ERR_UNEXPECTED fail then
 	-1 swap read-Certificate13-body
+	dup ifnot ERR_BAD_PARAM fail then
 	dup 0< if neg fail then
 	CX 0 63 { BR_KEYTYPE_SIGN } and ifnot ERR_WRONG_KEY_USAGE fail then
 	0 read-CertificateVerify13
