@@ -31,6 +31,12 @@ limit() {
 	perl -e 'alarm shift; exec @ARGV' "$@"
 }
 
+# The same for a command in the background: it replaces the subshell, so
+# that $! is the command itself, and 'kill' stops it.
+limit_bg() {
+	exec perl -e 'alarm shift; exec @ARGV' "$@"
+}
+
 result() {
 	if [ "$1" = 0 ]; then
 		echo "PASS  $2"
@@ -45,20 +51,37 @@ result() {
 # rsa) certificate, which must succeed or not.
 try() {
 	want=$1; key=$2; sargs=$3
-	port=$((40000 + $(od -An -N2 -tu2 /dev/urandom | tr -d ' ') % 5000))
-	# Before the server starts: the redirection below is done by the
-	# background process, the output of the previous case would be read.
-	rm -f "$WORK/srv"
-	# shellcheck disable=SC2086
-	limit 20 "$OPENSSL" s_server -accept "127.0.0.1:$port" -www \
-		-cert "$S/cert-ee-$key.pem" -key "$S/key-ee-$key.pem" \
-		-cert_chain "$S/cert-ica-$key.pem" $sargs > "$WORK/srv" 2>&1 &
-	spid=$!
-	i=0
-	while ! grep -qs ACCEPT "$WORK/srv" && [ $i -lt 50 ]; do
-		i=$((i + 1))
-		perl -e 'select(undef, undef, undef, 0.1)'
+	# Another port if the server does not start: it may be in use.
+	for t in 1 2 3; do
+		port=$((40000 + $(od -An -N2 -tu2 /dev/urandom | tr -d ' ') % 5000))
+		# Before the server starts: the redirection below is done by
+		# the background process, the output of the previous case
+		# would be read.
+		rm -f "$WORK/srv"
+		# shellcheck disable=SC2086
+		limit_bg 20 "$OPENSSL" s_server -accept "127.0.0.1:$port" -www \
+			-cert "$S/cert-ee-$key.pem" -key "$S/key-ee-$key.pem" \
+			-cert_chain "$S/cert-ica-$key.pem" $sargs \
+			> "$WORK/srv" 2>&1 &
+		spid=$!
+		i=0
+		while ! grep -qs ACCEPT "$WORK/srv" && [ $i -lt 50 ] \
+			&& kill -0 $spid 2>/dev/null; do
+			i=$((i + 1))
+			perl -e 'select(undef, undef, undef, 0.1)'
+		done
+		if grep -qs ACCEPT "$WORK/srv"; then
+			break
+		fi
+		kill $spid 2>/dev/null
+		wait $spid 2>/dev/null
+		spid=
 	done
+	if [ -z "$spid" ]; then
+		result 1 "$name: $key $sargs: server not started"
+		sed 's/^/	/' "$WORK/srv" | tail -8
+		return
+	fi
 	limit 10 "$WORK/$name/client" localhost "$port" \
 		> "$WORK/out" 2> "$WORK/err"
 	kill $spid 2>/dev/null
