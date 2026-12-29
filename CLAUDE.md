@@ -39,11 +39,11 @@ The history must stay clean and reviewable.
   (needs the .NET SDK), check with `--check`. The compiler prints the
   maximum stack depth (`ds`/`rs`), which must stay within 32 (31 for
   `x509_minimal`): `regen.sh` fails otherwise. The TLS client is at
-  `rs=29`.
-- The TLS client handshake is generated in three variants
-  (`ssl_hs_client.c`, `_tls12.c`, `_tls13.c`) from `ssl_hs_client.t0`,
-  with `[ifdef] tls12` / `tls13`; its C preamble uses `#if
-  BR_ENABLE_TLS12` / `TLS13`. `regen.sh` writes all three.
+  `rs=29`, the server at `rs=30`.
+- The TLS client and server handshakes are generated in three variants
+  each (e.g. `ssl_hs_client.c`, `_tls12.c`, `_tls13.c` from
+  `ssl_hs_client.t0`), with `[ifdef] tls12` / `tls13`; the C preambles use
+  `#if BR_ENABLE_TLS12` / `TLS13`. `regen.sh` writes all of them.
 - Compile-time selection (`BR_ENABLE_*`, `src/config.h`): code that
   references an algorithm unconditionally keeps it linked. After such a
   change run `test/config/config.sh [NAME...]`.
@@ -75,14 +75,16 @@ The history must stay clean and reviewable.
   or the stale object is kept.
 - T0 names are global: a local may not reuse a kernel word (`cr` is one).
   `tools/t0comp/regen.sh` stops on compilation errors.
-- Interop tests: `test/tls13/interop.sh` (OpenSSL 3.5+ locally).
+- Interop tests: `test/tls13/interop.sh` (client) and
+  `test/tls13/interop_server.sh` (server), with OpenSSL 3.5+ locally.
   Runs in parallel need separate `PORTS` ranges.
   `openssl s_server -Verify` only logs a client chain that does not
   verify: mTLS cases need `-verify_return_error` too. The
   `tls13-cookie-*` cases need the OpenSSL headers (`libssl-dev`), else
   they are skipped (`NO_SKIP=1`: failed).
-- BoGo: `test/bogo/bogo.sh [PATTERN...]` (needs Go; clones BoringSSL at
-  a pinned commit in `build/bogo/`). Tests that cannot pass are in
+- BoGo: `test/bogo/bogo.sh [PATTERN...]`, client and server, or one of
+  them with `BOGO_SIDE` (needs Go; clones BoringSSL at a pinned commit in
+  `build/bogo/`). Tests that cannot pass are in
   `test/bogo/config.json` with the reason; a known defect starts with
   `BUG`, and its fix removes the entry. `runner.patch` changes the runner
   only where the RFC allows what BearSSL does.
@@ -106,8 +108,8 @@ The history must stay clean and reviewable.
   only on Linux.
 - Fuzzing: `fuzz/build.sh` (clang with libFuzzer; OpenSSL 3.5+ to record
   the TLS 1.3 seeds), then `fuzz/run.sh SECONDS [harness...]`.
-  `fuzz_client13` uses a null TLS 1.3 record protection (`fuzz/null13.c`)
-  so that mutations reach the encrypted handshake messages. `make` does
+  `fuzz_client13` and `fuzz_server13` use a null TLS 1.3 record protection
+  (`fuzz/null13.c`) so that mutations reach the encrypted handshake messages. `make` does
   not track `CFLAGS`: after changing them, remove `build/fuzz/obj/`.
 - Cross-builds and footprint: `TARGET=esp32c3 test/footprint/footprint.sh`
   (targets and tool prefixes in its header; Espressif toolchain version

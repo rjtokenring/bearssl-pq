@@ -105,6 +105,7 @@ TLS 1.2 only, TLS 1.3 only.
 - [x] 4 HelloRetryRequest
 - [x] 5 X25519MLKEM768
 - [x] 6 client certificates
-- [ ] 7 KeyUpdate
-- [ ] 8 variants, profiles, `brssl server`
-- [ ] 9 tests: `openssl s_client`, BoGo, fuzzing, footprint
+- [x] 7 KeyUpdate
+- [x] 8 variants, profiles, `brssl server`
+- [x] 9 tests: `openssl s_client`, BoGo, fuzzing
+- [ ] 10 flash, RAM and time on microcontrollers

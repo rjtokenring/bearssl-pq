@@ -3,9 +3,10 @@
 ## Decisions
 
 - **No PSK in TLS 1.3**: no resumption, no 0-RTT, no external PSK;
-  NewSessionTicket messages are read and ignored. A resumption still redoes
-  the key exchange: it only saves the certificate validation. To
-  reconsider if battery-powered devices that reconnect often need it.
+  the client ignores NewSessionTicket messages, the server sends none. A
+  resumption still redoes the key exchange: it only saves the certificate
+  validation. To reconsider if battery-powered devices that reconnect
+  often need it.
 - **CBC cipher suites are kept** (TLS 1.2, ECDHE only), last in preference
   order, because ArduinoBearSSL uses the full profile. The MAC and padding
   checks are constant-time, and an attacker cannot force CBC when both
@@ -25,7 +26,11 @@
 
 ## Not done
 
-- TLS 1.3 server (the server is TLS 1.2 only).
+- Hardware tests of the TLS 1.3 server: it was tested on computers only,
+  and its flash and time on a microcontroller are not measured.
+- Limits of the TLS 1.3 server, of no consequence for a correct client:
+  repeated extensions or key shares are not detected, and the number of
+  change_cipher_spec records is not limited.
 - ML-DSA (FIPS 204) signatures in certificates: the X.509 buffers
   (`BR_X509_BUFSIZE_KEY` and `_SIG`, 520 and 512 bytes) are too small for
   ML-DSA-65 (1952 and 3309 bytes).
