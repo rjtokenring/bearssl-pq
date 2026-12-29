@@ -402,30 +402,6 @@ tls13_client_sign(br_ssl_client_context *ctx, unsigned *scheme)
 		hash_id, hv_len, eng->pad, sizeof eng->pad);
 }
 
-/*
- * TLS 1.3: after the server Finished, derive the application traffic
- * secrets (transcript up to the server Finished) and switch the input
- * to the server application keys. The client application secret
- * replaces the master secret in session.master_secret until the client
- * Finished is sent.
- */
-static int
-tls13_app_keys_in(br_ssl_client_context *ctx)
-{
-	br_ssl_engine_context *eng;
-
-	eng = &ctx->eng;
-	if (!br_tls13_application_secrets(eng)) {
-		return BR_ERR_BAD_STATE;
-	}
-	if (!br_ssl_engine_tls13_switch_in(eng,
-		eng->session.cipher_suite, eng->tls13_s_secret))
-	{
-		return BR_ERR_BAD_CIPHER_SUITE;
-	}
-	return 0;
-}
-
 #endif
 
 #if BR_ENABLE_TLS12
