@@ -78,7 +78,8 @@ On the Cortex-M0+ these times need `-DBR_LOMUL=1 -DBR_ARMEL_CORTEXM_GCC=1`
 (4.7 KB more code), which the library does not select by itself; without
 them, it takes 1830 and 1882 ms.
 
-More measurements, and how they were made: [PQ-ROADMAP.md](PQ-ROADMAP.md).
+More measurements, and how they were made:
+[docs/measurements.md](docs/measurements.md).
 
 ## Using it
 
