@@ -589,6 +589,42 @@ cc: more-incoming-bytes? ( -- bool ) {
 		wait-for-handshake
 	again ;
 
+\ Read some bytes into the output buffer, at offset 'off'. This is
+\ read-chunk-native with another destination.
+cc: read-to-obuf-chunk ( off len -- off len ) {
+	size_t clen = ENG->hlen_in;
+	if (clen > 0) {
+		uint32_t off, len;
+
+		len = T0_POP();
+		off = T0_POP();
+		if ((size_t)len < clen) {
+			clen = (size_t)len;
+		}
+		memcpy(ENG->obuf + off, ENG->hbuf_in, clen);
+		if (ENG->record_type_in == BR_SSL_HANDSHAKE) {
+			br_multihash_update(&ENG->mhash, ENG->hbuf_in, clen);
+		}
+		T0_PUSH(off + (uint32_t)clen);
+		T0_PUSH(len - (uint32_t)clen);
+		ENG->hbuf_in += clen;
+		ENG->hlen_in -= clen;
+	}
+}
+
+\ Read some bytes into the start of the output buffer. The caller must
+\ have checked that it is idle and large enough
+\ (br_ssl_engine_idle_obuf()).
+: read-to-obuf ( lim len -- lim )
+	{ len }
+	len check-len
+	0 len
+	begin
+		read-to-obuf-chunk
+		dup 0 = if 2drop ret then
+		wait-for-handshake
+	again ;
+
 \ Read some bytes and drop them.
 : skip-blob ( lim len -- lim )
 	swap over check-len swap

@@ -1107,40 +1107,6 @@ cc: tls13-kem-select ( -- ) {
 	CTX->tls13_kem |= 4;
 }
 
-\ Read some bytes of the ML-KEM ciphertext into the output buffer, at
-\ offset 'off'.
-cc: read-mlkem-ct-chunk ( off len -- off len ) {
-	size_t clen = ENG->hlen_in;
-	if (clen > 0) {
-		uint32_t off, len;
-
-		len = T0_POP();
-		off = T0_POP();
-		if ((size_t)len < clen) {
-			clen = (size_t)len;
-		}
-		memcpy(ENG->obuf + off, ENG->hbuf_in, clen);
-		if (ENG->record_type_in == BR_SSL_HANDSHAKE) {
-			br_multihash_update(&ENG->mhash, ENG->hbuf_in, clen);
-		}
-		T0_PUSH(off + (uint32_t)clen);
-		T0_PUSH(len - (uint32_t)clen);
-		ENG->hbuf_in += clen;
-		ENG->hlen_in -= clen;
-	}
-}
-
-\ Read the ML-KEM ciphertext (1088 bytes) into the start of the output
-\ buffer, where it stays until the key schedule.
-: read-mlkem-ct ( lim -- lim )
-	1088 check-len
-	0 1088
-	begin
-		read-mlkem-ct-chunk
-		dup 0 = if 2drop ret then
-		wait-for-handshake
-	again ;
-
 \ Read the Key Share extension of a TLS 1.3 ServerHello: a single
 \ entry, for the group of one of our key shares; the (EC)DHE value goes
 \ to ecdhe_point. For X25519MLKEM768 (1120 bytes: ML-KEM ciphertext,
@@ -1151,7 +1117,8 @@ cc: read-mlkem-ct-chunk ( off len -- off len ) {
 		drop tls13-kem-select
 		0x11EC addr-tls13_group set16
 		read16 1120 = ifnot ERR_INVALID_ALGORITHM fail then
-		read-mlkem-ct
+		\ The ciphertext stays there until the key schedule.
+		1088 read-to-obuf
 		32
 	else
 		addr-ecdhe_curve get8 = ifnot ERR_INVALID_ALGORITHM fail then
