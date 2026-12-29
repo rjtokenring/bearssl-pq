@@ -2472,6 +2472,62 @@ void br_tls13_finished(const br_hash_class *dig, const void *base_key,
 	const void *transcript_hash, void *out);
 
 /*
+ * TLS 1.3 handshake functions, common to the client and the server.
+ *
+ * br_tls13_hrr_random
+ *    Random value of a HelloRetryRequest (32 bytes):
+ *    SHA-256("HelloRetryRequest") (RFC 8446, section 4.1.3).
+ *
+ * br_tls13_suite_hash()
+ *    Hash function of the negotiated cipher suite, and its identifier
+ *    in *hash_id (if not NULL). NULL if it is not available.
+ *
+ * br_tls13_message_hash()
+ *    After a HelloRetryRequest: restart the transcript with the
+ *    message_hash message, made of the hash of the first ClientHello
+ *    (RFC 8446, section 4.4.1).
+ *
+ * br_tls13_handshake_secrets()
+ *    Key schedule from the shared secret of the key exchange up to the
+ *    handshake traffic secrets (tls13_c_secret, tls13_s_secret;
+ *    transcript up to the ServerHello) and the master secret
+ *    (session.master_secret). Returned value is 1 on success, 0 if the
+ *    hash function is not available.
+ *
+ * br_tls13_application_secrets()
+ *    Application traffic secrets (transcript up to the server
+ *    Finished): the server secret goes to tls13_s_secret, the client
+ *    secret replaces the master secret in session.master_secret.
+ *    Returned value as above.
+ *
+ * br_tls13_cv_content()
+ *    Content signed in CertificateVerify (RFC 8446, section 4.4.3) for
+ *    a transcript hash of 'hlen' bytes. Returned value is its length,
+ *    at most BR_TLS13_CV_CONTENT_SIZE.
+ *
+ * br_tls13_verify_cv()
+ *    Verify the peer's CertificateVerify with the public key of its
+ *    certificate. The signature is in the pad; the transcript hash up to
+ *    the Certificate message was saved in ecdhe_point. Accepted schemes
+ *    are the ones we advertise: ECDSA with the curve matching the hash,
+ *    and RSA-PSS (rsae). Returned value is 0 on success, or an error
+ *    code.
+ */
+#define BR_TLS13_CV_CONTENT_SIZE   (64 + 34 + 64)
+extern const unsigned char br_tls13_hrr_random[32];
+const br_hash_class *br_tls13_suite_hash(
+	br_ssl_engine_context *eng, int *hash_id);
+void br_tls13_message_hash(br_ssl_engine_context *eng,
+	const void *ch1_hash, size_t hlen);
+int br_tls13_handshake_secrets(br_ssl_engine_context *eng,
+	const void *ikm, size_t ikm_len);
+int br_tls13_application_secrets(br_ssl_engine_context *eng);
+size_t br_tls13_cv_content(int from_client, const void *th, size_t hlen,
+	unsigned char *dst);
+int br_tls13_verify_cv(br_ssl_engine_context *eng, int from_client,
+	unsigned scheme, size_t sig_len);
+
+/*
  * TLS 1.3 record helpers, shared by the record engines.
  *
  * br_tls13_rec_header() writes the 5-byte outer header of a protected

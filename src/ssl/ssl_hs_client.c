@@ -233,25 +233,16 @@ static int
 tls13_handshake_keys(br_ssl_client_context *ctx)
 {
 	br_ssl_engine_context *eng;
-	const br_hash_class *dig;
-	unsigned char point[133], zeros[48], early[48], tmp[48], hs[48];
-	unsigned char th[64], ss[BR_MLKEM768_SS_SIZE + 32];
+	unsigned char point[133], ss[BR_MLKEM768_SS_SIZE + 32];
 	const unsigned char *ikm;
 	unsigned char *buf;
 	unsigned suite, z;
-	size_t olen, glen, xoff, xlen, hlen, len, u;
-	int curve, hash_id, hybrid;
+	size_t olen, glen, xoff, xlen, len, u;
+	int curve, hybrid;
 	uint32_t r;
 
 	eng = &ctx->eng;
 	suite = eng->session.cipher_suite;
-	dig = br_ssl_engine_tls13_hash(eng, suite);
-	if (dig == NULL) {
-		return BR_ERR_BAD_CIPHER_SUITE;
-	}
-	hlen = br_digest_size(dig);
-	hash_id = (int)((dig->desc >> BR_HASHDESC_ID_OFF)
-		& BR_HASHDESC_ID_MASK);
 
 	/*
 	 * X25519MLKEM768: ML-KEM shared secret, at the start of ss. The
@@ -310,40 +301,17 @@ tls13_handshake_keys(br_ssl_client_context *ctx)
 		xlen = sizeof ss;
 	}
 
-	/*
-	 * Early secret (no PSK), handshake secret, handshake traffic
-	 * secrets (transcript ClientHello..ServerHello), master secret.
-	 */
-	memset(zeros, 0, sizeof zeros);
-	br_tls13_hkdf_extract(dig, NULL, 0, zeros, hlen, early);
-	br_tls13_derive_secret_empty(dig, early, "derived", tmp);
-	br_tls13_hkdf_extract(dig, tmp, hlen, ikm, xlen, hs);
+	r = (uint32_t)br_tls13_handshake_secrets(eng, ikm, xlen);
 	memset(ss, 0, sizeof ss);
-	br_multihash_out(&eng->mhash, hash_id, th);
-	br_tls13_derive_secret(dig, hs, "c hs traffic", th,
-		eng->tls13_c_secret);
-	br_tls13_derive_secret(dig, hs, "s hs traffic", th,
-		eng->tls13_s_secret);
-	br_tls13_derive_secret_empty(dig, hs, "derived", tmp);
-	br_tls13_hkdf_extract(dig, tmp, hlen, zeros, hlen,
-		eng->session.master_secret);
+	if (!r) {
+		return BR_ERR_BAD_CIPHER_SUITE;
+	}
 
 	if (!br_ssl_engine_tls13_switch_in(eng, suite, eng->tls13_s_secret)) {
 		return BR_ERR_BAD_CIPHER_SUITE;
 	}
 	return 0;
 }
-
-/*
- * Random value of a HelloRetryRequest: SHA-256("HelloRetryRequest")
- * (RFC 8446, section 4.1.3).
- */
-static const unsigned char TLS13_HRR_RANDOM[] = {
-	0xCF, 0x21, 0xAD, 0x74, 0xE5, 0x9A, 0x61, 0x11,
-	0xBE, 0x1D, 0x8C, 0x02, 0x1E, 0x65, 0xB8, 0x91,
-	0xC2, 0xA2, 0x11, 0x16, 0x7A, 0xBB, 0x8C, 0x5E,
-	0x07, 0x9E, 0x09, 0xE2, 0xC8, 0xA8, 0x33, 0x9C
-};
 
 /*
  * TLS 1.3 HelloRetryRequest: rebuild the transcript (RFC 8446,
@@ -360,7 +328,7 @@ tls13_hrr_transcript(br_ssl_client_context *ctx, size_t msg_len,
 {
 	br_ssl_engine_context *eng;
 	const br_hash_class *dig;
-	unsigned char buf[80];
+	unsigned char buf[6];
 	size_t hlen;
 	int hash_id;
 
@@ -372,124 +340,21 @@ tls13_hrr_transcript(br_ssl_client_context *ctx, size_t msg_len,
 	hlen = br_digest_size(dig);
 	hash_id = (int)((dig->desc >> BR_HASHDESC_ID_OFF)
 		& BR_HASHDESC_ID_MASK);
-	br_multihash_init(&eng->mhash);
-	buf[0] = 254;
-	buf[1] = 0;
-	buf[2] = 0;
-	buf[3] = (unsigned char)hlen;
-	memcpy(buf + 4, eng->ecdhe_point
+	br_tls13_message_hash(eng, eng->ecdhe_point
 		+ (hash_id == br_sha384_ID ? 32 : 0), hlen);
-	br_multihash_update(&eng->mhash, buf, 4 + hlen);
 	buf[0] = 2;
 	buf[1] = (unsigned char)(msg_len >> 16);
 	buf[2] = (unsigned char)(msg_len >> 8);
 	buf[3] = (unsigned char)msg_len;
 	br_enc16be(buf + 4, 0x0303);
 	br_multihash_update(&eng->mhash, buf, 6);
-	br_multihash_update(&eng->mhash, TLS13_HRR_RANDOM, 32);
+	br_multihash_update(&eng->mhash, br_tls13_hrr_random, 32);
 	buf[0] = eng->session.session_id_len;
 	br_multihash_update(&eng->mhash, buf, 1);
 	br_multihash_update(&eng->mhash, eng->session.session_id,
 		eng->session.session_id_len);
 	br_enc16be(buf, suite);
 	br_multihash_update(&eng->mhash, buf, 2);
-	return 0;
-}
-
-/*
- * TLS 1.3: hash function of the negotiated suite, and its ID.
- */
-static const br_hash_class *
-tls13_suite_hash(br_ssl_engine_context *eng, int *hash_id)
-{
-	const br_hash_class *dig;
-
-	dig = br_ssl_engine_tls13_hash(eng, eng->session.cipher_suite);
-	if (dig != NULL && hash_id != NULL) {
-		*hash_id = (int)((dig->desc >> BR_HASHDESC_ID_OFF)
-			& BR_HASHDESC_ID_MASK);
-	}
-	return dig;
-}
-
-/*
- * TLS 1.3: verify the server CertificateVerify (RFC 8446, section
- * 4.4.3). The signature is in the pad; the transcript hash up to the
- * Certificate message was saved in ecdhe_point. Accepted schemes are
- * the ones we advertise: ECDSA with the curve matching the hash, and
- * RSA-PSS (rsae). Returned value is 0 on success, or an error code.
- */
-static int
-tls13_verify_cv(br_ssl_client_context *ctx, unsigned scheme, size_t sig_len)
-{
-	static const char label[] = "TLS 1.3, server CertificateVerify";
-	br_ssl_engine_context *eng;
-	const br_x509_class **xc;
-	const br_x509_pkey *pk;
-	const br_hash_class *dig, *hf;
-	br_hash_compat_context hc;
-	unsigned char spaces[64], hv[64];
-	size_t hv_len;
-	int hash_id, curve;
-
-	eng = &ctx->eng;
-	dig = tls13_suite_hash(eng, NULL);
-	xc = eng->x509ctx;
-	pk = (*xc)->get_pkey(xc, NULL);
-	if (dig == NULL || pk == NULL) {
-		return BR_ERR_BAD_STATE;
-	}
-	switch (scheme) {
-	case 0x0403: case 0x0503: case 0x0603:
-		hash_id = (int)(scheme >> 8);
-		curve = (hash_id == br_sha256_ID) ? BR_EC_secp256r1
-			: (hash_id == br_sha384_ID) ? BR_EC_secp384r1
-			: BR_EC_secp521r1;
-		if (pk->key_type != BR_KEYTYPE_EC || pk->key.ec.curve != curve
-			|| eng->iecdsa == 0)
-		{
-			return BR_ERR_INVALID_ALGORITHM;
-		}
-		break;
-	case 0x0804: case 0x0805: case 0x0806:
-		hash_id = (int)(scheme & 0xFF);
-		if (pk->key_type != BR_KEYTYPE_RSA || eng->irsapssvrfy == 0) {
-			return BR_ERR_INVALID_ALGORITHM;
-		}
-		break;
-	default:
-		return BR_ERR_INVALID_ALGORITHM;
-	}
-	hf = br_multihash_getimpl(&eng->mhash, hash_id);
-	if (hf == NULL) {
-		return BR_ERR_INVALID_ALGORITHM;
-	}
-
-	/*
-	 * Signed content: 64 spaces, the label, a zero byte, the
-	 * transcript hash.
-	 */
-	memset(spaces, 0x20, sizeof spaces);
-	hf->init(&hc.vtable);
-	hf->update(&hc.vtable, spaces, sizeof spaces);
-	hf->update(&hc.vtable, label, sizeof label);
-	hf->update(&hc.vtable, eng->ecdhe_point, br_digest_size(dig));
-	hf->out(&hc.vtable, hv);
-	hv_len = br_digest_size(hf);
-
-	if (pk->key_type == BR_KEYTYPE_EC) {
-		if (!eng->iecdsa(eng->iec, hv, hv_len, &pk->key.ec,
-			eng->pad, sig_len))
-		{
-			return BR_ERR_BAD_SIGNATURE;
-		}
-	} else {
-		if (!eng->irsapssvrfy(eng->pad, sig_len, hf, hf,
-			hv, hv_len, &pk->key.rsa))
-		{
-			return BR_ERR_BAD_SIGNATURE;
-		}
-	}
 	return 0;
 }
 
@@ -505,27 +370,24 @@ tls13_verify_cv(br_ssl_client_context *ctx, unsigned scheme, size_t sig_len)
 static size_t
 tls13_client_sign(br_ssl_client_context *ctx, unsigned *scheme)
 {
-	static const char label[] = "TLS 1.3, client CertificateVerify";
 	br_ssl_engine_context *eng;
 	const br_hash_class *dig, *hf;
 	br_hash_compat_context hc;
-	unsigned char spaces[64], th[64];
+	unsigned char content[BR_TLS13_CV_CONTENT_SIZE], th[64];
 	int hash_id, suite_hash_id;
-	size_t hv_len;
+	size_t hv_len, len;
 
 	eng = &ctx->eng;
 	hash_id = ctx->hash_id;
-	dig = tls13_suite_hash(eng, &suite_hash_id);
+	dig = br_tls13_suite_hash(eng, &suite_hash_id);
 	hf = br_multihash_getimpl(&eng->mhash, hash_id);
 	if (dig == NULL || hf == NULL || ctx->client_auth_vtable == NULL) {
 		return 0;
 	}
 	br_multihash_out(&eng->mhash, suite_hash_id, th);
-	memset(spaces, 0x20, sizeof spaces);
+	len = br_tls13_cv_content(1, th, br_digest_size(dig), content);
 	hf->init(&hc.vtable);
-	hf->update(&hc.vtable, spaces, sizeof spaces);
-	hf->update(&hc.vtable, label, sizeof label);
-	hf->update(&hc.vtable, th, br_digest_size(dig));
+	hf->update(&hc.vtable, content, len);
 	hf->out(&hc.vtable, eng->pad);
 	hv_len = br_digest_size(hf);
 	if (ctx->auth_type == BR_AUTH_RSA) {
@@ -551,21 +413,11 @@ static int
 tls13_app_keys_in(br_ssl_client_context *ctx)
 {
 	br_ssl_engine_context *eng;
-	const br_hash_class *dig;
-	unsigned char th[64], c_ap[48];
-	int hash_id;
 
 	eng = &ctx->eng;
-	dig = tls13_suite_hash(eng, &hash_id);
-	if (dig == NULL) {
+	if (!br_tls13_application_secrets(eng)) {
 		return BR_ERR_BAD_STATE;
 	}
-	br_multihash_out(&eng->mhash, hash_id, th);
-	br_tls13_derive_secret(dig, eng->session.master_secret,
-		"s ap traffic", th, eng->tls13_s_secret);
-	br_tls13_derive_secret(dig, eng->session.master_secret,
-		"c ap traffic", th, c_ap);
-	memcpy(eng->session.master_secret, c_ap, br_digest_size(dig));
 	if (!br_ssl_engine_tls13_switch_in(eng,
 		eng->session.cipher_suite, eng->tls13_s_secret))
 	{
@@ -1985,7 +1837,7 @@ br_ssl_hs_client_run(void *t0ctx)
 			case 47: {
 				/* hrr-random? */
 
-	T0_PUSHi(-(memcmp(ENG->server_random, TLS13_HRR_RANDOM, 32) == 0));
+	T0_PUSHi(-(memcmp(ENG->server_random, br_tls13_hrr_random, 32) == 0));
 
 				}
 				break;
@@ -2395,7 +2247,7 @@ br_ssl_hs_client_run(void *t0ctx)
 	int hash_id, from_client;
 
 	from_client = T0_POPi();
-	dig = tls13_suite_hash(ENG, &hash_id);
+	dig = br_tls13_suite_hash(ENG, &hash_id);
 	if (dig == NULL) {
 		br_ssl_engine_fail(ENG, BR_ERR_BAD_STATE);
 		T0_CO();
@@ -2506,7 +2358,7 @@ br_ssl_hs_client_run(void *t0ctx)
 
 	int hash_id;
 
-	if (tls13_suite_hash(ENG, &hash_id) == NULL) {
+	if (br_tls13_suite_hash(ENG, &hash_id) == NULL) {
 		br_ssl_engine_fail(ENG, BR_ERR_BAD_STATE);
 		T0_CO();
 	}
@@ -2531,7 +2383,7 @@ br_ssl_hs_client_run(void *t0ctx)
 
 	size_t sig_len = T0_POP();
 	unsigned scheme = T0_POP();
-	int err = tls13_verify_cv(CTX, scheme, sig_len);
+	int err = br_tls13_verify_cv(ENG, 0, scheme, sig_len);
 	if (err != 0) {
 		br_ssl_engine_fail(ENG, err);
 		T0_CO();
