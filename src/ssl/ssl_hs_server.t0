@@ -1090,6 +1090,7 @@ cc: tls13-filter-suites ( -- num ) {
 	[ifdef] tls13
 	addr-version_max get16 0x0304 >= addr-reneg get8 0= and
 	CX 0 1023 { TLS13_CH_ALLOWED } and addr-tls13_ch set16
+	0 addr-tls13_early set16
 	[then]
 
 	\ Process extensions, if any.
@@ -1145,6 +1146,16 @@ cc: tls13-filter-suites ( -- num ) {
 						read-client-versions
 					else
 						read-ignore-16
+					then
+				endof
+
+				\ Early Data (TLS 1.3): not supported. The
+				\ records that the client may have sent are
+				\ dropped; none follow a second ClientHello.
+				0x002A of
+					read-ignore-16
+					addr-tls13_hrr_group get16 ifnot
+						16384 addr-tls13_early set16
 					then
 				endof
 

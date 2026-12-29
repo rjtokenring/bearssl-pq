@@ -971,11 +971,18 @@ typedef struct {
 	 * TLS 1.3 record mode: 'tls13' is set by the handshake code when
 	 * TLS 1.3 is negotiated. Then decrypted records carry their real
 	 * type as last byte, and an unencrypted change_cipher_spec record
-	 * is dropped until the handshake completes ('tls13_skip_ccs' is
-	 * set while such a record is being received).
+	 * is dropped until the handshake completes ('tls13_skip_ccs' is 1
+	 * while such a record is being received, 2 for early data).
 	 */
 	unsigned char tls13;
 	unsigned char tls13_skip_ccs;
+
+	/*
+	 * TLS 1.3 server: size of the early data (0-RTT) records that may
+	 * still be dropped. Set if the client announces early data, 0
+	 * after the first record that decrypts.
+	 */
+	uint16_t tls13_early;
 
 	/*
 	 * TLS 1.3: key exchange group (TLS NamedGroup value), set when

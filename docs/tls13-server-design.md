@@ -13,7 +13,8 @@ engine, the key switches and the key schedule are the same.
 - Server signatures: ECDSA (hash of the curve) and RSA-PSS (rsae).
 - Client certificates, KeyUpdate in both directions.
 - As in the client: no PSK, no session tickets, no 0-RTT. Sessions are
-  resumed in TLS 1.2 only.
+  resumed in TLS 1.2 only. The early data of a client that has a ticket of
+  another server are dropped, up to 16 kB.
 
 ## Version
 

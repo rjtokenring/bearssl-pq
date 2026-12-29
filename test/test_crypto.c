@@ -12011,6 +12011,90 @@ s13_client_auth(const char *banner, int key, int expect_key,
 	fflush(stdout);
 }
 
+/* Send records from 'src' to 'dst', in this direction only. */
+static void
+s13_send(br_ssl_engine_context *src, br_ssl_engine_context *dst)
+{
+	unsigned char *a, *b;
+	size_t alen, blen;
+
+	while ((a = br_ssl_engine_sendrec_buf(src, &alen)) != NULL) {
+		b = br_ssl_engine_recvrec_buf(dst, &blen);
+		if (b == NULL) {
+			break;
+		}
+		if (alen > blen) {
+			alen = blen;
+		}
+		memcpy(b, a, alen);
+		br_ssl_engine_sendrec_ack(src, alen);
+		br_ssl_engine_recvrec_ack(dst, alen);
+	}
+}
+
+/* Give the server a record of 'len' bytes that it cannot decrypt. */
+static void
+s13_early_record(size_t len)
+{
+	unsigned char hdr[5], *buf;
+	size_t u, blen;
+
+	hdr[0] = 23;
+	br_enc16be(hdr + 1, 0x0303);
+	br_enc16be(hdr + 3, (uint32_t)len);
+	for (u = 0; u < len + 5; u += blen) {
+		buf = br_ssl_engine_recvrec_buf(&rn_sc.eng, &blen);
+		if (buf == NULL) {
+			return;
+		}
+		if (u < 5) {
+			blen = blen > 5 - u ? 5 - u : blen;
+			memcpy(buf, hdr + u, blen);
+		} else {
+			blen = blen > len + 5 - u ? len + 5 - u : blen;
+			memset(buf, 0xA5, blen);
+		}
+		br_ssl_engine_recvrec_ack(&rn_sc.eng, blen);
+	}
+}
+
+/*
+ * Early data that the server must drop, before and after it has the
+ * handshake keys. The client of the library sends none: 'max' is what the
+ * server sets when it finds the early_data extension.
+ */
+static void
+s13_early_data(const char *banner, unsigned suite, uint16_t max,
+	int expect_err)
+{
+	s13_init(1, NULL, suite);
+	if (!br_ssl_client_reset(&rn_cc, "localhost", 0)
+		|| !br_ssl_server_reset(&rn_sc))
+	{
+		fprintf(stderr, "%s: reset failed\n", banner);
+		exit(EXIT_FAILURE);
+	}
+	s13_send(&rn_cc.eng, &rn_sc.eng);
+	rn_sc.eng.tls13_early = max;
+	if (max != 0) {
+		s13_early_record(1000);
+	}
+	s13_send(&rn_sc.eng, &rn_cc.eng);
+	s13_early_record(17);
+	s13_early_record(5000);
+	s13_early_record(3);
+	rn_pump();
+	if (expect_err == 0) {
+		s13_check(banner, BR_TLS13, 0);
+	} else if (br_ssl_engine_last_error(&rn_sc.eng) != expect_err) {
+		fprintf(stderr, "%s: server err=%d\n", banner,
+			br_ssl_engine_last_error(&rn_sc.eng));
+		exit(EXIT_FAILURE);
+	}
+	printf(".");
+	fflush(stdout);
+}
+
 /* A policy handler that only knows TLS 1.2, as those written for BearSSL. */
 static const br_ssl_server_policy_class **s13_policy;
 static int s13_calls;
@@ -12178,6 +12262,13 @@ test_TLS13_server(void)
 		BR_ERR_INVALID_ALGORITHM);
 	s13_client_auth("client auth, wrong key", 2, 3, 0, 1,
 		BR_ERR_BAD_SIGNATURE);
+
+	/* Early data: dropped, too long, not announced. */
+	for (u = 0; u < sizeof suites / sizeof suites[0]; u ++) {
+		s13_early_data("early data", suites[u], 6020, 0);
+	}
+	s13_early_data("too much early data", 0, 6000, BR_ERR_BAD_MAC);
+	s13_early_data("early data not announced", 0, 0, BR_ERR_BAD_MAC);
 
 	/* TLS 1.2: client without TLS 1.3, server without TLS 1.3. */
 	s13_init(1, NULL, 0);

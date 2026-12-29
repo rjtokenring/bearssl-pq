@@ -585,11 +585,31 @@ recvrec_buf(const br_ssl_engine_context *rc, size_t *len)
 	return NULL;
 }
 
+#if BR_ENABLE_TLS13
+/*
+ * TLS 1.3 server: test whether the current record, that is not valid,
+ * may be early data (0-RTT), which we do not support: the client sends
+ * it before it knows our answer. It is then dropped (RFC 8446, section
+ * 4.2.10), up to a total size.
+ */
+static int
+is_early_data(br_ssl_engine_context *rc, size_t rlen)
+{
+	if (!rc->tls13 || rc->record_type_in != BR_SSL_APPLICATION_DATA
+		|| rlen > rc->tls13_early)
+	{
+		return 0;
+	}
+	rc->tls13_early -= (uint16_t)rlen;
+	return 1;
+}
+#endif
+
 static void
 recvrec_ack(br_ssl_engine_context *rc, size_t len)
 {
 	unsigned char *pbuf;
-	size_t pbuf_len;
+	size_t pbuf_len, rlen;
 
 	/*
 	 * Adjust state if necessary (for a shared input/output buffer):
@@ -619,7 +639,6 @@ recvrec_ack(br_ssl_engine_context *rc, size_t len)
 	 */
 	if (rc->ixa == 5) {
 		unsigned version;
-		unsigned rlen;
 
 		/*
 		 * Get record type and version. We support only versions
@@ -683,6 +702,24 @@ recvrec_ack(br_ssl_engine_context *rc, size_t len)
 			return;
 		}
 
+#if BR_ENABLE_TLS13
+		/*
+		 * TLS 1.3 early data that cannot be a handshake record: no
+		 * decryption yet (e.g. after a HelloRetryRequest), or a
+		 * length that is not possible.
+		 */
+		if (rc->tls13_early != 0 && rlen != 0 && (!rc->incrypt
+			|| !rc->in.vtable->check_length(&rc->in.vtable, rlen)
+			|| rlen > (rc->ibuf_len - 5))
+			&& is_early_data(rc, rlen))
+		{
+			rc->tls13_skip_ccs = 2;
+			rc->ixa = rc->ixb = 5;
+			rc->ixc = rlen;
+			return;
+		}
+#endif
+
 		if (rc->incrypt) {
 			if (!rc->in.vtable->check_length(
 				&rc->in.vtable, rlen))
@@ -724,9 +761,18 @@ recvrec_ack(br_ssl_engine_context *rc, size_t len)
 	}
 
 	/*
-	 * TLS 1.3 change_cipher_spec record being dropped: check its
-	 * single byte once received, then wait for the next record.
+	 * TLS 1.3 record being dropped. Early data may be longer than the
+	 * buffer. For a change_cipher_spec, check its single byte once
+	 * received. Then wait for the next record.
 	 */
+	if (rc->tls13_skip_ccs == 2) {
+		rc->ixa = rc->ixb = 5;
+		if (rc->ixc == 0) {
+			rc->tls13_skip_ccs = 0;
+			make_ready_in(rc);
+		}
+		return;
+	}
 	if (rc->tls13_skip_ccs) {
 		if (rc->ixc != 0) {
 			return;
@@ -762,13 +808,29 @@ recvrec_ack(br_ssl_engine_context *rc, size_t len)
 	/*
 	 * We got the full record. Decrypt it.
 	 */
-	pbuf_len = rc->ixa - 5;
+	rlen = rc->ixa - 5;
+	pbuf_len = rlen;
 	pbuf = rc->in.vtable->decrypt(&rc->in.vtable,
 		rc->record_type_in, rc->version_in, rc->ibuf + 5, &pbuf_len);
 	if (pbuf == 0) {
+#if BR_ENABLE_TLS13
+		/*
+		 * TLS 1.3 early data: the first record of the client
+		 * handshake keys is still to come. Set them again, since
+		 * the sequence number has changed.
+		 */
+		if (rc->tls13_early != 0 && is_early_data(rc, rlen)
+			&& br_ssl_engine_tls13_switch_in(rc,
+				rc->session.cipher_suite, rc->tls13_c_secret))
+		{
+			make_ready_in(rc);
+			return;
+		}
+#endif
 		br_ssl_engine_fail(rc, BR_ERR_BAD_MAC);
 		return;
 	}
+	rc->tls13_early = 0;
 
 	/*
 	 * TLS 1.3: the record engine returns the content followed by
@@ -1373,6 +1435,7 @@ br_ssl_engine_hs_reset(br_ssl_engine_context *cc,
 	cc->alert = 0;
 	cc->tls13 = 0;
 	cc->tls13_skip_ccs = 0;
+	cc->tls13_early = 0;
 	jump_handshake(cc, 0);
 }
 
