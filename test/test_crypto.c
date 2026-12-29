@@ -11541,6 +11541,7 @@ test_TLS13_renegotiation(void)
 	br_ssl_engine_inject_entropy(&rn_cc.eng, "reneg client", 12);
 
 	br_ssl_server_init_full_rsa(&rn_sc, &chain, 1, &RSA_SK);
+	br_ssl_engine_set_versions(&rn_sc.eng, BR_TLS12, BR_TLS12);
 	br_ssl_engine_set_buffer(&rn_sc.eng, rn_sbuf, sizeof rn_sbuf, 1);
 	br_ssl_engine_inject_entropy(&rn_sc.eng, "reneg server", 12);
 
@@ -11652,6 +11653,7 @@ test_TLS13_fake_session_id(void)
 	br_ssl_engine_set_buffer(&rn_cc.eng, rn_cbuf, sizeof rn_cbuf, 1);
 	br_ssl_engine_inject_entropy(&rn_cc.eng, "fake ID client", 14);
 	br_ssl_server_init_full_rsa(&rn_sc, &chain, 1, &RSA_SK);
+	br_ssl_engine_set_versions(&rn_sc.eng, BR_TLS12, BR_TLS12);
 	br_ssl_engine_set_buffer(&rn_sc.eng, rn_sbuf, sizeof rn_sbuf, 1);
 	br_ssl_engine_inject_entropy(&rn_sc.eng, "fake ID server", 14);
 	if (!br_ssl_client_reset(&rn_cc, "first.example", 0)
@@ -11717,6 +11719,7 @@ test_TLS_key_export(void)
 	br_ssl_engine_set_buffer(&rn_cc.eng, rn_cbuf, sizeof rn_cbuf, 1);
 	br_ssl_engine_inject_entropy(&rn_cc.eng, "export client", 13);
 	br_ssl_server_init_full_rsa(&rn_sc, &chain, 1, &RSA_SK);
+	br_ssl_engine_set_versions(&rn_sc.eng, BR_TLS12, BR_TLS12);
 	br_ssl_engine_set_buffer(&rn_sc.eng, rn_sbuf, sizeof rn_sbuf, 1);
 	br_ssl_engine_inject_entropy(&rn_sc.eng, "export server", 13);
 	if (!br_ssl_client_reset(&rn_cc, "localhost", 0)
@@ -11796,8 +11799,8 @@ test_TLS_version_alert(void)
 
 /*
  * TLS 1.3 server, with the client of this library. The server has the
- * full TLS 1.2 profile for its key, plus TLS 1.3 (all suites). The groups
- * and suites are restricted on the client side.
+ * full profile for its key. The groups and suites are restricted on the
+ * client side.
  */
 static void
 s13_init(int ec, const br_ec_impl *client_ec, unsigned suite)
@@ -11806,13 +11809,7 @@ s13_init(int ec, const br_ec_impl *client_ec, unsigned suite)
 	static const br_x509_certificate chain = {
 		(unsigned char *)dummy_cert, sizeof dummy_cert
 	};
-	static const uint16_t suites13[] = {
-		BR_TLS_CHACHA20_POLY1305_SHA256,
-		BR_TLS_AES_128_GCM_SHA256,
-		BR_TLS_AES_256_GCM_SHA384
-	};
-	uint16_t suites[BR_MAX_CIPHER_SUITES];
-	size_t num;
+	uint16_t suites[1];
 
 	br_ssl_client_init_full(&rn_cc, &rn_xc, NULL, 0);
 	if (ec) {
@@ -11835,15 +11832,6 @@ s13_init(int ec, const br_ec_impl *client_ec, unsigned suite)
 	br_ssl_engine_set_buffer(&rn_cc.eng, rn_cbuf, sizeof rn_cbuf, 1);
 	br_ssl_engine_inject_entropy(&rn_cc.eng, "s13 client", 10);
 
-	num = rn_sc.eng.suites_num;
-	memcpy(suites, suites13, sizeof suites13);
-	memcpy(suites + 3, rn_sc.eng.suites_buf, num * sizeof suites[0]);
-	br_ssl_engine_set_suites(&rn_sc.eng, suites, num + 3);
-	br_ssl_engine_set_versions(&rn_sc.eng, BR_TLS12, BR_TLS13);
-	br_ssl_engine_set_gcm13(&rn_sc.eng,
-		&br_sslrec_in_gcm13_vtable, &br_sslrec_out_gcm13_vtable);
-	br_ssl_engine_set_chapol13(&rn_sc.eng,
-		&br_sslrec_in_chapol13_vtable, &br_sslrec_out_chapol13_vtable);
 	br_ssl_engine_set_buffer(&rn_sc.eng, rn_sbuf, sizeof rn_sbuf, 1);
 	br_ssl_engine_inject_entropy(&rn_sc.eng, "s13 server", 10);
 }
@@ -12321,6 +12309,7 @@ test_TLS12_trailing_bytes(void)
 		br_ssl_engine_inject_entropy(&rn_cc.eng, "trail client", 12);
 		br_ssl_engine_add_flags(&rn_cc.eng, BR_OPT_NO_RENEGOTIATION);
 		br_ssl_server_init_full_rsa(&rn_sc, &chain, 1, &RSA_SK);
+		br_ssl_engine_set_versions(&rn_sc.eng, BR_TLS12, BR_TLS12);
 		br_ssl_engine_set_buffer(&rn_sc.eng,
 			rn_sbuf, sizeof rn_sbuf, 1);
 		br_ssl_engine_inject_entropy(&rn_sc.eng, "trail server", 12);
@@ -12455,6 +12444,7 @@ test_sslio_peek(void)
 	br_ssl_engine_set_buffer(&rn_cc.eng, rn_cbuf, sizeof rn_cbuf, 1);
 	br_ssl_engine_inject_entropy(&rn_cc.eng, "peek client", 11);
 	br_ssl_server_init_full_rsa(&rn_sc, &chain, 1, &RSA_SK);
+	br_ssl_engine_set_versions(&rn_sc.eng, BR_TLS12, BR_TLS12);
 	br_ssl_engine_set_buffer(&rn_sc.eng, rn_sbuf, sizeof rn_sbuf, 1);
 	br_ssl_engine_inject_entropy(&rn_sc.eng, "peek server", 11);
 	if (!br_ssl_client_reset(&rn_cc, "localhost", 0)

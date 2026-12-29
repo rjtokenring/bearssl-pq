@@ -43,6 +43,12 @@ br_ssl_server_init_full_rsa(br_ssl_server_context *cc,
 	 *    strong enough, and AES-256 is 40% more expensive).
 	 */
 	static const uint16_t suites[] = {
+#if BR_ENABLE_TLS13
+		BR_TLS_CHACHA20_POLY1305_SHA256,
+		BR_TLS_AES_128_GCM_SHA256,
+		BR_TLS_AES_256_GCM_SHA384,
+#endif
+#if BR_ENABLE_TLS12
 		BR_TLS_ECDHE_RSA_WITH_CHACHA20_POLY1305_SHA256,
 		BR_TLS_ECDHE_RSA_WITH_AES_128_GCM_SHA256,
 		BR_TLS_ECDHE_RSA_WITH_AES_256_GCM_SHA384,
@@ -50,6 +56,7 @@ br_ssl_server_init_full_rsa(br_ssl_server_context *cc,
 		BR_TLS_ECDHE_RSA_WITH_AES_256_CBC_SHA384,
 		BR_TLS_ECDHE_RSA_WITH_AES_128_CBC_SHA,
 		BR_TLS_ECDHE_RSA_WITH_AES_256_CBC_SHA
+#endif
 	};
 
 	/*
@@ -64,10 +71,13 @@ br_ssl_server_init_full_rsa(br_ssl_server_context *cc,
 	int id;
 
 	/*
-	 * Reset server context and set the supported version: TLS-1.2.
+	 * Reset server context and set the supported versions: TLS 1.2 and
+	 * TLS 1.3, unless disabled at compile time (config.h).
 	 */
 	br_ssl_server_zero(cc);
-	br_ssl_engine_set_versions(&cc->eng, BR_TLS12, BR_TLS12);
+	br_ssl_engine_set_versions(&cc->eng,
+		BR_ENABLE_TLS12 ? BR_TLS12 : BR_TLS13,
+		BR_ENABLE_TLS13 ? BR_TLS13 : BR_TLS12);
 
 	/*
 	 * Set suites and elliptic curve implementation (for ECDHE).
@@ -109,4 +119,14 @@ br_ssl_server_init_full_rsa(br_ssl_server_context *cc,
 	br_ssl_engine_set_default_aes_cbc(&cc->eng);
 	br_ssl_engine_set_default_aes_gcm(&cc->eng);
 	br_ssl_engine_set_default_chapol(&cc->eng);
+
+	/*
+	 * TLS 1.3 record protection, with the same implementations.
+	 */
+#if BR_ENABLE_TLS13
+	br_ssl_engine_set_gcm13(&cc->eng,
+		&br_sslrec_in_gcm13_vtable, &br_sslrec_out_gcm13_vtable);
+	br_ssl_engine_set_chapol13(&cc->eng,
+		&br_sslrec_in_chapol13_vtable, &br_sslrec_out_chapol13_vtable);
+#endif
 }

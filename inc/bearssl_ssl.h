@@ -3645,7 +3645,8 @@ struct br_ssl_server_context_ {
  *
  * This function initialises the provided SSL server context with
  * all supported algorithms and cipher suites that rely on a RSA
- * key pair. The protocol version is TLS 1.2.
+ * key pair, for TLS 1.2 and TLS 1.3. The hybrid key exchange
+ * X25519MLKEM768 is enabled with `br_ssl_server_set_mlkem768()`.
  *
  * \param cc          server context to initialise.
  * \param chain       server certificate chain.
@@ -3661,7 +3662,8 @@ void br_ssl_server_init_full_rsa(br_ssl_server_context *cc,
  *
  * This function initialises the provided SSL server context with
  * all supported algorithms and cipher suites that rely on an EC
- * key pair. The protocol version is TLS 1.2.
+ * key pair, for TLS 1.2 and TLS 1.3. The hybrid key exchange
+ * X25519MLKEM768 is enabled with `br_ssl_server_set_mlkem768()`.
  *
  * `cert_issuer_key_type` is not used: there is no static ECDH key
  * exchange.

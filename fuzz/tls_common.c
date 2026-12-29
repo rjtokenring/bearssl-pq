@@ -163,6 +163,7 @@ fz_server_setup(fz_server *s, int flavor)
 		break;
 	}
 	eng = &s->sc.eng;
+	br_ssl_engine_set_versions(eng, BR_TLS12, BR_TLS12);
 	fixed_rng(eng, server_seed);
 	br_ssl_engine_set_protocol_names(eng,
 		(const char **)server_alpn, 2);
