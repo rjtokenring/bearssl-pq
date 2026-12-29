@@ -11,7 +11,6 @@
     "SecondHelloRetryRequest-TLS13": "BUG: after a HelloRetryRequest, change_cipher_spec is not sent before the second ClientHello",
     "HelloRetryRequestCurveMismatch-TLS13": "BUG: after a HelloRetryRequest, change_cipher_spec is not sent before the second ClientHello",
     "HelloRetryRequestVersionMismatch-TLS13": "BUG: after a HelloRetryRequest, change_cipher_spec is not sent before the second ClientHello",
-    "SendEmptySessionTicket-TLS13": "BUG: malformed tickets are skipped",
     "*TLS1": "TLS 1.0 is not implemented",
     "*TLS1-*": "TLS 1.0 is not implemented",
     "*TLS11*": "TLS 1.1 is not implemented",

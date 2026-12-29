@@ -2359,13 +2359,23 @@ cc: tls13-client-sign ( -- scheme sig-len ) {
 		23 addr-record_type_out set8
 	then ;
 
+\ TLS 1.3 NewSessionTicket (RFC 8446, section 4.6.1): not used (no PSK
+\ support), only its structure is checked. Lifetime and age_add, nonce,
+\ ticket (not empty), extensions.
+: tls13-read-NewSessionTicket ( lim -- )
+	8 skip-blob
+	read8 skip-blob
+	read16 dup ifnot ERR_BAD_PARAM fail then skip-blob
+	read-ignore-16
+	close-elt ;
+
 \ TLS 1.3 post-handshake message from the server. NewSessionTicket is
-\ read and ignored (no PSK support); anything else (CertificateRequest:
+\ read and ignored; anything else (CertificateRequest:
 \ we never offer post-handshake authentication) is an error.
 : tls13-read-post-handshake ( -- )
 	read-handshake-header-core
 	case
-		4 of dup skip-blob close-elt endof
+		4 of tls13-read-NewSessionTicket endof
 		24 of tls13-read-KeyUpdate endof
 		ERR_UNEXPECTED fail
 	endcase ;
