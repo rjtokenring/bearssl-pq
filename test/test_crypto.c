@@ -11795,6 +11795,303 @@ test_TLS_version_alert(void)
 }
 
 /*
+ * TLS 1.3 server, with the client of this library. The server has the
+ * full TLS 1.2 profile for its key, plus TLS 1.3 (all suites). The groups
+ * and suites are restricted on the client side.
+ */
+static void
+s13_init(int ec, const br_ec_impl *client_ec, unsigned suite)
+{
+	static const unsigned char dummy_cert[] = { 0x30, 0x00 };
+	static const br_x509_certificate chain = {
+		(unsigned char *)dummy_cert, sizeof dummy_cert
+	};
+	static const uint16_t suites13[] = {
+		BR_TLS_CHACHA20_POLY1305_SHA256,
+		BR_TLS_AES_128_GCM_SHA256,
+		BR_TLS_AES_256_GCM_SHA384
+	};
+	uint16_t suites[BR_MAX_CIPHER_SUITES];
+	size_t num;
+
+	br_ssl_client_init_full(&rn_cc, &rn_xc, NULL, 0);
+	if (ec) {
+		br_x509_knownkey_init_ec(&rn_kc, &EC_P256_PUB,
+			BR_KEYTYPE_SIGN);
+		br_ssl_server_init_full_ec(&rn_sc, &chain, 1,
+			BR_KEYTYPE_EC, &EC_P256_PRIV);
+	} else {
+		br_x509_knownkey_init_rsa(&rn_kc, &RSA_PK, BR_KEYTYPE_SIGN);
+		br_ssl_server_init_full_rsa(&rn_sc, &chain, 1, &RSA_SK);
+	}
+	br_ssl_engine_set_x509(&rn_cc.eng, &rn_kc.vtable);
+	if (client_ec != NULL) {
+		br_ssl_engine_set_ec(&rn_cc.eng, client_ec);
+	}
+	if (suite != 0) {
+		suites[0] = (uint16_t)suite;
+		br_ssl_engine_set_suites(&rn_cc.eng, suites, 1);
+	}
+	br_ssl_engine_set_buffer(&rn_cc.eng, rn_cbuf, sizeof rn_cbuf, 1);
+	br_ssl_engine_inject_entropy(&rn_cc.eng, "s13 client", 10);
+
+	num = rn_sc.eng.suites_num;
+	memcpy(suites, suites13, sizeof suites13);
+	memcpy(suites + 3, rn_sc.eng.suites_buf, num * sizeof suites[0]);
+	br_ssl_engine_set_suites(&rn_sc.eng, suites, num + 3);
+	br_ssl_engine_set_versions(&rn_sc.eng, BR_TLS12, BR_TLS13);
+	br_ssl_engine_set_gcm13(&rn_sc.eng,
+		&br_sslrec_in_gcm13_vtable, &br_sslrec_out_gcm13_vtable);
+	br_ssl_engine_set_chapol13(&rn_sc.eng,
+		&br_sslrec_in_chapol13_vtable, &br_sslrec_out_chapol13_vtable);
+	br_ssl_engine_set_buffer(&rn_sc.eng, rn_sbuf, sizeof rn_sbuf, 1);
+	br_ssl_engine_inject_entropy(&rn_sc.eng, "s13 server", 10);
+}
+
+static void
+s13_start(const char *banner)
+{
+	if (!br_ssl_client_reset(&rn_cc, "localhost", 0)
+		|| !br_ssl_server_reset(&rn_sc))
+	{
+		fprintf(stderr, "%s: reset failed\n", banner);
+		exit(EXIT_FAILURE);
+	}
+	rn_pump();
+}
+
+/* Send some bytes and check that they arrive. */
+static void
+s13_data(const char *banner, br_ssl_engine_context *src,
+	br_ssl_engine_context *dst)
+{
+	unsigned char *buf;
+	size_t len;
+
+	buf = br_ssl_engine_sendapp_buf(src, &len);
+	if (buf == NULL || len < 10) {
+		fprintf(stderr, "%s: cannot send\n", banner);
+		exit(EXIT_FAILURE);
+	}
+	memcpy(buf, "0123456789", 10);
+	br_ssl_engine_sendapp_ack(src, 10);
+	br_ssl_engine_flush(src, 0);
+	rn_pump();
+	buf = br_ssl_engine_recvapp_buf(dst, &len);
+	if (buf == NULL || len != 10 || memcmp(buf, "0123456789", 10) != 0) {
+		fprintf(stderr, "%s: data not received (err=%d, %d)\n", banner,
+			br_ssl_engine_last_error(src),
+			br_ssl_engine_last_error(dst));
+		exit(EXIT_FAILURE);
+	}
+	br_ssl_engine_recvapp_ack(dst, len);
+}
+
+static void
+s13_check(const char *banner, unsigned version, int group)
+{
+	const br_ssl_engine_context *ce, *se;
+
+	ce = &rn_cc.eng;
+	se = &rn_sc.eng;
+	if (br_ssl_engine_last_error(ce) != 0
+		|| br_ssl_engine_last_error(se) != 0
+		|| !(br_ssl_engine_current_state(ce) & BR_SSL_SENDAPP)
+		|| !(br_ssl_engine_current_state(se) & BR_SSL_SENDAPP)
+		|| br_ssl_engine_get_version(ce) != version
+		|| br_ssl_engine_get_version(se) != version
+		|| ce->session.cipher_suite != se->session.cipher_suite
+		|| (group != 0 && (se->tls13_group != group
+		|| ce->tls13_group != group)))
+	{
+		fprintf(stderr, "%s: client err=%d version=%04X group=%d,"
+			" server err=%d version=%04X group=%d\n", banner,
+			br_ssl_engine_last_error(ce),
+			br_ssl_engine_get_version(ce), ce->tls13_group,
+			br_ssl_engine_last_error(se),
+			br_ssl_engine_get_version(se), se->tls13_group);
+		exit(EXIT_FAILURE);
+	}
+	s13_data(banner, &rn_cc.eng, &rn_sc.eng);
+	s13_data(banner, &rn_sc.eng, &rn_cc.eng);
+}
+
+/* A policy handler that only knows TLS 1.2, as those written for BearSSL. */
+static const br_ssl_server_policy_class **s13_policy;
+static int s13_calls;
+
+static int
+s13_choose12(const br_ssl_server_policy_class **pctx,
+	const br_ssl_server_context *cc, br_ssl_server_choices *choices)
+{
+	const br_suite_translated *st;
+	size_t num;
+
+	(void)pctx;
+	s13_calls ++;
+	st = br_ssl_server_get_client_suites(cc, &num);
+	if (num == 0 || (st[0][1] >> 12) == BR_SSLKEYX_TLS13) {
+		return 0;
+	}
+	return (*s13_policy)->choose(s13_policy, cc, choices);
+}
+
+static size_t
+s13_do_sign(const br_ssl_server_policy_class **pctx,
+	unsigned algo_id, unsigned char *data, size_t hv_len, size_t len)
+{
+	(void)pctx;
+	return (*s13_policy)->do_sign(s13_policy, algo_id, data, hv_len, len);
+}
+
+static void
+test_TLS13_server(void)
+{
+	static const unsigned suites[] = {
+		BR_TLS_CHACHA20_POLY1305_SHA256,
+		BR_TLS_AES_128_GCM_SHA256,
+		BR_TLS_AES_256_GCM_SHA384
+	};
+	static const int curves[] = {
+		BR_EC_curve25519, BR_EC_secp256r1,
+		BR_EC_secp384r1, BR_EC_secp521r1
+	};
+	static const br_ssl_server_policy_class policy12 = {
+		sizeof(void *), s13_choose12, 0, s13_do_sign
+	};
+	static const br_ssl_server_policy_class *policy12_ctx = &policy12;
+	static const char *alpn_c[] = { "one", "two" };
+	static const char *alpn_s[] = { "two" };
+	br_ec_impl iec;
+	const char *name;
+	size_t u;
+	int ec;
+
+	printf("Test TLS 1.3 server: ");
+	fflush(stdout);
+
+	/* Suites and keys, then groups. */
+	for (ec = 0; ec < 2; ec ++) {
+		for (u = 0; u < sizeof suites / sizeof suites[0]; u ++) {
+			s13_init(ec, NULL, suites[u]);
+			s13_start("suites");
+			s13_check("suites", BR_TLS13, BR_EC_curve25519);
+			if (rn_sc.eng.session.cipher_suite != suites[u]) {
+				fprintf(stderr, "wrong cipher suite\n");
+				exit(EXIT_FAILURE);
+			}
+			printf(".");
+			fflush(stdout);
+		}
+	}
+	iec = *br_ec_get_default();
+	for (u = 0; u < sizeof curves / sizeof curves[0]; u ++) {
+		iec.supported_curves = (uint32_t)1 << curves[u];
+		s13_init(0, &iec, 0);
+		s13_start("groups");
+		s13_check("groups", BR_TLS13, curves[u]);
+		printf(".");
+		fflush(stdout);
+	}
+
+	/* Extensions of the EncryptedExtensions message. */
+	s13_init(1, NULL, 0);
+	br_ssl_engine_set_protocol_names(&rn_cc.eng, alpn_c, 2);
+	br_ssl_engine_set_protocol_names(&rn_sc.eng, alpn_s, 1);
+	br_ssl_engine_set_buffer(&rn_cc.eng, rn_cbuf, 2048, 0);
+	s13_start("extensions");
+	s13_check("extensions", BR_TLS13, 0);
+	name = br_ssl_engine_get_selected_protocol(&rn_cc.eng);
+	if (name == NULL || strcmp(name, "two") != 0
+		|| rn_sc.eng.max_frag_len > 1024
+		|| strcmp(br_ssl_engine_get_server_name(&rn_sc.eng),
+			"localhost") != 0)
+	{
+		fprintf(stderr, "wrong extensions\n");
+		exit(EXIT_FAILURE);
+	}
+	printf(".");
+	fflush(stdout);
+
+	/* TLS 1.2: client without TLS 1.3, server without TLS 1.3. */
+	s13_init(1, NULL, 0);
+	br_ssl_engine_set_versions(&rn_cc.eng, BR_TLS12, BR_TLS12);
+	s13_start("client 1.2");
+	s13_check("client 1.2", BR_TLS12, 0);
+	if (memcmp(rn_cc.eng.server_random + 24, "DOWNGRD\x01", 8) != 0) {
+		fprintf(stderr, "no downgrade sentinel\n");
+		exit(EXIT_FAILURE);
+	}
+	s13_init(0, NULL, 0);
+	br_ssl_engine_set_versions(&rn_sc.eng, BR_TLS12, BR_TLS12);
+	s13_start("server 1.2");
+	s13_check("server 1.2", BR_TLS12, 0);
+	printf(".");
+	fflush(stdout);
+
+	/*
+	 * No common version. A TLS 1.2 server answers in TLS 1.2, and
+	 * the client refuses; a TLS 1.3 server refuses.
+	 */
+	s13_init(1, NULL, 0);
+	br_ssl_engine_set_versions(&rn_cc.eng, BR_TLS13, BR_TLS13);
+	br_ssl_engine_set_versions(&rn_sc.eng, BR_TLS12, BR_TLS12);
+	s13_start("versions");
+	if (br_ssl_engine_last_error(&rn_cc.eng) == 0) {
+		fprintf(stderr, "TLS 1.2 server accepted\n");
+		exit(EXIT_FAILURE);
+	}
+	s13_init(1, NULL, 0);
+	br_ssl_engine_set_versions(&rn_cc.eng, BR_TLS12, BR_TLS12);
+	br_ssl_engine_set_versions(&rn_sc.eng, BR_TLS13, BR_TLS13);
+	s13_start("versions");
+	if (br_ssl_engine_last_error(&rn_sc.eng)
+		!= BR_ERR_SEND_FATAL_ALERT + 70)
+	{
+		fprintf(stderr, "TLS 1.2 client accepted\n");
+		exit(EXIT_FAILURE);
+	}
+	printf(".");
+	fflush(stdout);
+
+	/*
+	 * TLS 1.2 instead of TLS 1.3: RSA key without RSA-PSS, policy
+	 * handler that does not know TLS 1.3.
+	 */
+	s13_init(0, NULL, 0);
+	br_ssl_server_set_single_rsa_pss(&rn_sc, 0);
+	s13_start("no PSS");
+	s13_check("no PSS", BR_TLS12, 0);
+	s13_init(1, NULL, 0);
+	s13_policy = rn_sc.policy_vtable;
+	s13_calls = 0;
+	br_ssl_server_set_policy(&rn_sc,
+		(const br_ssl_server_policy_class **)&policy12_ctx);
+	s13_start("old policy");
+	s13_check("old policy", BR_TLS12, 0);
+	if (s13_calls != 2) {
+		fprintf(stderr, "policy handler called %d times\n", s13_calls);
+		exit(EXIT_FAILURE);
+	}
+	printf(".");
+	fflush(stdout);
+
+	/* No renegotiation. */
+	s13_init(1, NULL, 0);
+	s13_start("no renegotiation");
+	if (br_ssl_engine_renegotiate(&rn_sc.eng)) {
+		fprintf(stderr, "TLS 1.3 renegotiation accepted\n");
+		exit(EXIT_FAILURE);
+	}
+	s13_check("no renegotiation", BR_TLS13, 0);
+	printf(".");
+	fflush(stdout);
+
+	printf(" done.\n");
+	fflush(stdout);
+}
+
+/*
  * TLS 1.2: a handshake message that ends its exchange (HelloRequest,
  * refused ClientHello) followed by another byte in the same record. The
  * receiver must fail, not wait for that byte to be read.
@@ -12874,6 +13171,7 @@ static const struct {
 	STU(TLS13_fake_session_id),
 	STU(TLS_key_export),
 	STU(TLS_version_alert),
+	STU(TLS13_server),
 	STU(TLS12_trailing_bytes),
 	STU(TLS12_client_sign_hash),
 	STU(TLS_no_SHA1_sign),

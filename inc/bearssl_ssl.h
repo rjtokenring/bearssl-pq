@@ -3570,10 +3570,17 @@ struct br_ssl_server_context_ {
 	} chain_handler;
 
 	/*
-	 * Buffer for the ECDHE private key.
+	 * Buffer for the ECDHE private key (TLS 1.2), or for the shared
+	 * secret until the ServerHello is sent (TLS 1.3).
 	 */
 	unsigned char ecdhe_key[70];
 	size_t ecdhe_key_len;
+
+	/*
+	 * TLS 1.3: what the ClientHello contained (TLS13_CH_* flags in
+	 * ssl_hs_server.t0).
+	 */
+	unsigned char tls13_ch;
 
 	/*
 	 * Trust anchor names for client authentication. "ta_names" and
