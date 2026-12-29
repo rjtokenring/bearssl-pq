@@ -43,8 +43,9 @@ mqtt_case mosquitto-mono test.mosquitto.org:8886 "TLS 1.3" Curve25519 \
 mqtt_case mosquitto-tls12 test.mosquitto.org:8886 "TLS 1.2" - \
 	-CA "$CA_FILE" -vmax tls12
 MQTT_WAIT=3
-# shiftr.io (public credentials): the hybrid key exchange.
-mqtt_case shiftr-hybrid public.cloud.shiftr.io:8883 "TLS 1.3" X25519MLKEM768 \
+# shiftr.io (public credentials): X25519; it has refused X25519MLKEM768
+# since 2026-12-29.
+mqtt_case shiftr-x25519 public.cloud.shiftr.io:8883 "TLS 1.3" Curve25519 \
 	user=public pass=public -CA "$CA_FILE" -vmax tls13
 # EMQX (Erlang/OTP): TLS 1.3; it prefers X25519 when the client also
 # sends an X25519 key share.
