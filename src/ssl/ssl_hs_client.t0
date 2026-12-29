@@ -2261,6 +2261,10 @@ cc: tls13-client-sign ( -- scheme sig-len ) {
 	\ ServerHello (read-ServerHello rejects a second retry request).
 	addr-tls13_hrr get8 if
 		drop
+		\ The server must wait for the second ClientHello. With a
+		\ shared buffer, unread bytes would prevent us from sending
+		\ it.
+		more-incoming-bytes? if ERR_UNEXPECTED fail then
 		2 addr-tls13_hrr set8
 		write-ClientHello
 		flush-record

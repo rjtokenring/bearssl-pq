@@ -1,6 +1,5 @@
 {
   "DisabledTests": {
-    "PartialServerHelloWithHelloRetryRequest": "BUG: bytes after a HelloRetryRequest in its record are accepted",
     "CheckLeafCurve-TLS13": "BUG: TLS 1.3 is offered without a key share for P-384 or P-521 alone",
     "CurveTest-Client-P-384-*": "BUG: TLS 1.3 is offered without a key share for P-384 or P-521 alone",
     "CurveTest-Client-P-521-*": "BUG: TLS 1.3 is offered without a key share for P-384 or P-521 alone",
