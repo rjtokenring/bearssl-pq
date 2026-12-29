@@ -1,6 +1,5 @@
 {
   "DisabledTests": {
-    "Client-Sign*-RSA_PKCS1_SHA256_LEGACY-TLS13": "BUG: CertificateRequest with unknown signature algorithms only",
     "CheckLeafCurve-TLS13": "BUG: TLS 1.3 is offered without a key share for P-384 or P-521 alone",
     "CurveTest-Client-P-384-*": "BUG: TLS 1.3 is offered without a key share for P-384 or P-521 alone",
     "CurveTest-Client-P-521-*": "BUG: TLS 1.3 is offered without a key share for P-384 or P-521 alone",
@@ -32,6 +31,7 @@
     "Client-Sign*-RSA_PSS_*-TLS12": "RSA client certificates sign with PKCS#1 v1.5 in TLS 1.2",
     "Client-Sign-Negotiate-*": "the library has its own order of preference for the client signature",
     "Client-VerifyDefault-ECDSA_P521_SHA512-*": "P-521 is enabled by default, BoringSSL disables it",
+    "Client-Sign-RSA_PKCS1_SHA256_LEGACY-TLS13": "PKCS#1 v1.5 signatures for old smart cards are not implemented",
     "NoCommonAlgorithms": "without a usable signature algorithm, the client sends an empty certificate",
     "NoCommonAlgorithms-TLS13": "without a usable signature algorithm, the client sends an empty certificate",
     "CheckClientCertificateTypes": "TLS 1.2 certificate types are taken from the signature algorithms",

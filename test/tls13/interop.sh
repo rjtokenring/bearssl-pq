@@ -361,6 +361,11 @@ run_case tls13-mtls-rsa-pss384 'Client certificate' \
 run_case tls13-mtls-optional-none 'Protocol +: TLSv1\.3' \
 	"$EC_SRV $T13 -verify 2 $VFY -CAfile $S/cert-root-ec.pem" \
 	"$EC_CA -vmax tls13"
+# Same with a client certificate, but the server only wants signatures
+# that the client cannot make.
+run_case tls13-mtls-optional-sigalg 'Protocol +: TLSv1\.3' \
+	"$EC_SRV $T13 -verify 2 $VFY -CAfile $S/cert-root-ec.pem -client_sigalgs mldsa65" \
+	"$EC_CA -vmax tls13 $EC_CLI"
 # Client certificate after a HelloRetryRequest (transcript check).
 run_case tls13-mtls-hrr 'Client certificate' \
 	"$EC_SRV $T13 -groups P-256 -Verify 2 $VFY -CAfile $S/cert-root-ec.pem" \

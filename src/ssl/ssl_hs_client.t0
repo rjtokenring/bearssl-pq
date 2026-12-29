@@ -2070,17 +2070,20 @@ cc: tls13-key-update ( for-input -- ) {
 \ signature_algorithms (required), certificate_authorities (passed to
 \ the client certificate handler), others ignored. Then the client
 \ chain is chosen. Allowed authentication types: RSA-PSS (rsae) and
-\ ECDSA, with SHA-256, SHA-384 or SHA-512, if we support the hash.
+\ ECDSA, with SHA-256, SHA-384 or SHA-512, if we support the hash. If
+\ the server wants none of these, the client certificate is empty.
 : read-contents-CertificateRequest13 ( lim -- )
 	read8 if ERR_BAD_PARAM fail then
+	\ Bit 31 of 'hashes' is set once signature_algorithms is found.
 	0 { hashes }
 	read16 open-elt
 	begin dup while
 		read16
 		case
 			0x000D of
-				read16 open-elt
-				read-list-sign-algos >hashes
+				read16 dup 4 < if ERR_BAD_PARAM fail then
+				open-elt
+				read-list-sign-algos 1 31 << or >hashes
 				close-elt
 			endof
 			0x002F of
