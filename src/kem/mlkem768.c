@@ -49,12 +49,12 @@ struct br_mlkem768_work {
 
 static int
 mlkem_work_init(struct br_mlkem768_work *w,
-	void *tmp_work_buffer, size_t tmp_work_len)
+	void *tmp_work_buffer, size_t tmp_work_len, size_t min_len)
 {
 	unsigned char *buf;
 	size_t skip;
 
-	if (tmp_work_len < BR_MLKEM768_TMP_WORK_BUFFER_SIZE) {
+	if (tmp_work_len < min_len) {
 		return 0;
 	}
 	buf = tmp_work_buffer;
@@ -128,7 +128,9 @@ mlkem_work_result(const struct br_mlkem768_work *w, int r,
 
 /* The buffer holds the largest operation, plus room for the alignment. */
 typedef char br_mlkem768_work_size_check[
-	BR_MLKEM768_TMP_WORK_BUFFER_SIZE >= MLK_TOTAL_ALLOC_768 + 31 ? 1 : -1];
+	BR_MLKEM768_TMP_WORK_BUFFER_SIZE >= MLK_TOTAL_ALLOC_768 + 31
+	&& BR_MLKEM768_TMP_WORK_BUFFER_ENCAPS_SIZE
+		>= MLK_TOTAL_ALLOC_768_ENCAPS + 31 ? 1 : -1];
 
 #define MLK768(name)   br_mlkem768_impl_ ## name
 
@@ -139,7 +141,9 @@ br_mlkem768_keygen(void *ek, void *dk, const void *seed,
 {
 	struct br_mlkem768_work w;
 
-	if (!mlkem_work_init(&w, tmp_work_buffer, tmp_work_len)) {
+	if (!mlkem_work_init(&w, tmp_work_buffer, tmp_work_len,
+		BR_MLKEM768_TMP_WORK_BUFFER_SIZE))
+	{
 		return 0;
 	}
 	return mlkem_work_result(&w,
@@ -154,7 +158,9 @@ br_mlkem768_encaps(void *ct, void *ss, const void *ek, const void *rnd,
 {
 	struct br_mlkem768_work w;
 
-	if (!mlkem_work_init(&w, tmp_work_buffer, tmp_work_len)) {
+	if (!mlkem_work_init(&w, tmp_work_buffer, tmp_work_len,
+		BR_MLKEM768_TMP_WORK_BUFFER_ENCAPS_SIZE))
+	{
 		return 0;
 	}
 	return mlkem_work_result(&w,
@@ -169,7 +175,9 @@ br_mlkem768_decaps(void *ss, const void *ct, const void *dk,
 {
 	struct br_mlkem768_work w;
 
-	if (!mlkem_work_init(&w, tmp_work_buffer, tmp_work_len)) {
+	if (!mlkem_work_init(&w, tmp_work_buffer, tmp_work_len,
+		BR_MLKEM768_TMP_WORK_BUFFER_SIZE))
+	{
 		return 0;
 	}
 	return mlkem_work_result(&w, MLK768(dec)(ss, ct, dk, &w),

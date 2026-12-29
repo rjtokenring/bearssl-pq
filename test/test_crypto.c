@@ -12666,25 +12666,27 @@ test_MLKEM768_work_buffer(void)
 
 			for (op = 0; op < 3; op ++) {
 				uint32_t r;
+				size_t wlen;
+
+				wlen = op == 1
+					? BR_MLKEM768_TMP_WORK_BUFFER_ENCAPS_SIZE
+					: BR_MLKEM768_TMP_WORK_BUFFER_SIZE;
 
 				/* Guard bytes around, initial content inside. */
 				memset(area, 0xA5, sizeof area);
-				memset(w, fill ? 0xFF : 0x00,
-					BR_MLKEM768_TMP_WORK_BUFFER_SIZE);
+				memset(w, fill ? 0xFF : 0x00, wlen);
 				switch (op) {
 				case 0:
 					r = br_mlkem768_keygen(ek, dk, seed,
-						w,
-						BR_MLKEM768_TMP_WORK_BUFFER_SIZE);
+						w, wlen);
 					break;
 				case 1:
 					r = br_mlkem768_encaps(ct, k, ek, m,
-						w,
-						BR_MLKEM768_TMP_WORK_BUFFER_SIZE);
+						w, wlen);
 					break;
 				default:
 					r = br_mlkem768_decaps(k_dec, ct, dk,
-						w, BR_MLKEM768_TMP_WORK_BUFFER_SIZE);
+						w, wlen);
 					break;
 				}
 				if (!r) {
@@ -12695,8 +12697,7 @@ test_MLKEM768_work_buffer(void)
 				}
 				for (u = 0; u < sizeof area; u ++) {
 					unsigned char x = area[u];
-					int inside = u >= off && u < off
-						+ BR_MLKEM768_TMP_WORK_BUFFER_SIZE;
+					int inside = u >= off && u < off + wlen;
 
 					if (inside ? (x != 0 && x != 0xFF)
 						|| (!fill && x != 0) : x != 0xA5)
@@ -12741,7 +12742,7 @@ test_MLKEM768_work_buffer(void)
 			break;
 		case 1:
 			r = br_mlkem768_encaps(ct, k, ek_ref, m,
-				w, BR_MLKEM768_TMP_WORK_BUFFER_SIZE - 1);
+				w, BR_MLKEM768_TMP_WORK_BUFFER_ENCAPS_SIZE - 1);
 			break;
 		default:
 			r = br_mlkem768_decaps(k, ct_ref, dk_ref,

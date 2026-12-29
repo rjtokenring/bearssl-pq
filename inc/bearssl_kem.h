@@ -114,6 +114,13 @@ extern "C" {
 #define BR_MLKEM768_TMP_WORK_BUFFER_SIZE   14368
 
 /**
+ * \brief Size of the work buffer of `br_mlkem768_encaps()` (in bytes).
+ *
+ * Encapsulation alone needs less: 13248 bytes, plus the alignment.
+ */
+#define BR_MLKEM768_TMP_WORK_BUFFER_ENCAPS_SIZE   13280
+
+/**
  * \brief ML-KEM-768 key pair generation from a seed.
  *
  * \param ek     destination for the encapsulation key
@@ -142,7 +149,7 @@ uint32_t br_mlkem768_keygen(void *ek, void *dk, const void *seed,
  * \param rnd   random bytes `m` (`BR_MLKEM768_RAND_SIZE` bytes).
  * \param tmp_work_buffer   work buffer.
  * \param tmp_work_len      work buffer length (in bytes), at least
- *                          `BR_MLKEM768_TMP_WORK_BUFFER_SIZE`.
+ *                          `BR_MLKEM768_TMP_WORK_BUFFER_ENCAPS_SIZE`.
  * \return  1 on success, 0 if the encapsulation key is invalid or the
  *          work buffer too short (`ct` and `ss` are then not written),
  *          or on an internal error (`ct` and `ss` are then cleared).
