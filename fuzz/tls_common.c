@@ -110,16 +110,39 @@ fz_client_setup(fz_client *c, int flavor)
 }
 
 int
-fz_client13_setup(fz_client *c, int null_records)
+fz_client13_setup(fz_client *c, int flavor, int null_records)
 {
+	static const uint16_t s_chapol[] = {
+		BR_TLS_CHACHA20_POLY1305_SHA256
+	};
+	static const uint16_t s_gcm256[] = {
+		BR_TLS_AES_256_GCM_SHA384
+	};
 	const char *sni;
 
-	sni = client_config(c, 0);
-	br_ssl_client_set_mlkem768(&c->sc, &br_mlkem768_portable,
-		c->mlkem_dk, sizeof c->mlkem_dk);
-	br_ssl_client_set_single_ec(&c->sc, fz_ec_chain, fz_ec_chain_len,
-		fz_ec_key, BR_KEYTYPE_SIGN, BR_KEYTYPE_EC,
-		br_ec_get_default(), br_ecdsa_sign_asn1_get_default());
+	/* TLS 1.2 flavor 7: small buffer. */
+	sni = client_config(c, flavor == 2 ? 7 : 0);
+	switch (flavor) {
+	case 1:
+		br_ssl_engine_set_suites(&c->sc.eng, s_chapol, 1);
+		br_ssl_client_set_single_rsa(&c->sc,
+			fz_rsa_chain, fz_rsa_chain_len, fz_rsa_key,
+			br_rsa_pkcs1_sign_get_default());
+		br_ssl_client_set_single_rsa_pss(&c->sc,
+			br_rsa_pss_sign_get_default());
+		break;
+	case 2:
+		br_ssl_engine_set_suites(&c->sc.eng, s_gcm256, 1);
+		break;
+	default:
+		br_ssl_client_set_mlkem768(&c->sc, &br_mlkem768_portable,
+			c->mlkem_dk, sizeof c->mlkem_dk);
+		br_ssl_client_set_single_ec(&c->sc,
+			fz_ec_chain, fz_ec_chain_len, fz_ec_key,
+			BR_KEYTYPE_SIGN, BR_KEYTYPE_EC, br_ec_get_default(),
+			br_ecdsa_sign_asn1_get_default());
+		break;
+	}
 	if (null_records) {
 		fz_set_null13(&c->sc.eng);
 	}
@@ -163,6 +186,7 @@ fz_server_setup(fz_server *s, int flavor)
 		break;
 	}
 	eng = &s->sc.eng;
+	br_ssl_engine_set_versions(eng, BR_TLS12, BR_TLS12);
 	fixed_rng(eng, server_seed);
 	br_ssl_engine_set_protocol_names(eng,
 		(const char **)server_alpn, 2);
@@ -199,6 +223,57 @@ fz_server_setup(fz_server *s, int flavor)
 		break;
 	}
 
+	br_ssl_engine_set_buffer(eng, s->iobuf, sizeof s->iobuf, 1);
+	return br_ssl_server_reset(&s->sc);
+}
+
+int
+fz_server13_setup(fz_server *s, int flavor)
+{
+	br_ssl_engine_context *eng;
+	int id;
+
+	if (flavor & 1) {
+		br_ssl_server_init_full_ec(&s->sc, fz_ec_chain,
+			fz_ec_chain_len, BR_KEYTYPE_EC, fz_ec_key);
+	} else {
+		br_ssl_server_init_full_rsa(&s->sc, fz_rsa_chain,
+			fz_rsa_chain_len, fz_rsa_key);
+	}
+	eng = &s->sc.eng;
+	br_ssl_engine_set_versions(eng, BR_TLS13, BR_TLS13);
+	fixed_rng(eng, server_seed);
+	br_ssl_engine_set_protocol_names(eng,
+		(const char **)server_alpn, 2);
+	if (flavor & 4) {
+		br_x509_minimal_init(&s->xc, &br_sha256_vtable,
+			fz_tas, FZ_TAS_NUM);
+		for (id = br_sha256_ID; id <= br_sha512_ID; id ++) {
+			br_x509_minimal_set_hash(&s->xc, id,
+				br_ssl_engine_get_hash(eng, id));
+		}
+		br_ssl_engine_set_default_rsavrfy(eng);
+		br_ssl_engine_set_rsapssvrfy(eng,
+			br_rsa_pss_vrfy_get_default());
+		br_ssl_engine_set_default_ecdsa(eng);
+		br_x509_minimal_set_rsa(&s->xc, br_ssl_engine_get_rsavrfy(eng));
+		br_x509_minimal_set_ecdsa(&s->xc, br_ec_get_default(),
+			br_ssl_engine_get_ecdsa(eng));
+		br_x509_minimal_set_time(&s->xc, FZ_DAYS, FZ_SECONDS);
+		br_ssl_engine_set_x509(eng, &s->xc.vtable);
+		br_ssl_server_set_trust_anchor_names_alt(&s->sc,
+			fz_tas, FZ_TAS_NUM);
+		br_ssl_engine_add_flags(eng, BR_OPT_TOLERATE_NO_CLIENT_AUTH);
+	}
+	if (flavor & 2) {
+		/* After br_ssl_engine_set_default_ecdsa(). */
+		s->ec = *br_ec_get_default();
+		s->ec.supported_curves = (uint32_t)1 << BR_EC_secp256r1;
+		br_ssl_engine_set_ec(eng, &s->ec);
+	} else {
+		br_ssl_server_set_mlkem768(&s->sc, &br_mlkem768_portable);
+	}
+	fz_set_null13(eng);
 	br_ssl_engine_set_buffer(eng, s->iobuf, sizeof s->iobuf, 1);
 	return br_ssl_server_reset(&s->sc);
 }

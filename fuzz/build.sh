@@ -55,8 +55,9 @@ python3 fuzz/mkseeds.py "$ROOT" "$OUT/seeds" >/dev/null
 if [ -f fuzz/gen_seeds.c ]; then
 	$CC $CFLAGS -Iinc -o "$OUT/gen_seeds" fuzz/gen_seeds.c $COMMON \
 		"$OUT/libbearssl.a"
-	mkdir -p "$OUT/seeds/client" "$OUT/seeds/server"
-	"$OUT/gen_seeds" "$OUT/seeds/client" "$OUT/seeds/server" >/dev/null
+	mkdir -p "$OUT/seeds/client" "$OUT/seeds/server" "$OUT/seeds/server13"
+	"$OUT/gen_seeds" "$OUT/seeds/client" "$OUT/seeds/server" \
+		"$OUT/seeds/server13" >/dev/null
 fi
 
 # TLS 1.3 seeds for fuzz_client13: handshakes recorded from OpenSSL

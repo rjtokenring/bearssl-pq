@@ -177,6 +177,7 @@ addr-eng: close_received
 addr-eng: protocol_names_num
 addr-eng: selected_protocol
 addr-eng: tls13
+addr-eng: tls13_early
 addr-eng: tls13_kx_priv
 addr-eng: tls13_group
 addr-eng: tls13_c_secret
@@ -585,6 +586,42 @@ cc: more-incoming-bytes? ( -- bool ) {
 	addr len
 	begin
 		read-chunk-native
+		dup 0 = if 2drop ret then
+		wait-for-handshake
+	again ;
+
+\ Read some bytes into the output buffer, at offset 'off'. This is
+\ read-chunk-native with another destination.
+cc: read-to-obuf-chunk ( off len -- off len ) {
+	size_t clen = ENG->hlen_in;
+	if (clen > 0) {
+		uint32_t off, len;
+
+		len = T0_POP();
+		off = T0_POP();
+		if ((size_t)len < clen) {
+			clen = (size_t)len;
+		}
+		memcpy(ENG->obuf + off, ENG->hbuf_in, clen);
+		if (ENG->record_type_in == BR_SSL_HANDSHAKE) {
+			br_multihash_update(&ENG->mhash, ENG->hbuf_in, clen);
+		}
+		T0_PUSH(off + (uint32_t)clen);
+		T0_PUSH(len - (uint32_t)clen);
+		ENG->hbuf_in += clen;
+		ENG->hlen_in -= clen;
+	}
+}
+
+\ Read some bytes into the start of the output buffer. The caller must
+\ have checked that it is idle and large enough
+\ (br_ssl_engine_idle_obuf()).
+: read-to-obuf ( lim len -- lim )
+	{ len }
+	len check-len
+	0 len
+	begin
+		read-to-obuf-chunk
 		dup 0 = if 2drop ret then
 		wait-for-handshake
 	again ;
@@ -1052,12 +1089,14 @@ cc: switch-aesccm-in ( is_client prf_id cipher_key_len tag_len -- ) {
 	compute-Finished
 	20 write8 12 write24 addr-pad 12 write-blob ;
 
-\ Read Finished message.
+\ Read Finished message. Nothing may follow it in its record: these bytes
+\ would never be read, and the engine would wait for them to be.
 : read-Finished ( from_client -- )
 	compute-Finished
 	read-handshake-header 20 <> if ERR_UNEXPECTED fail then
 	addr-pad 12 + 12 read-blob
 	close-elt
+	more-incoming-bytes? if ERR_UNEXPECTED fail then
 	addr-pad dup 12 + 12 memcmp ifnot ERR_BAD_FINISHED fail then ;
 
 \ Compute the "Finished" contents (either the value to send, or the
@@ -1144,15 +1183,64 @@ cc: compute-Finished-inner ( from_client prf_id -- ) {
 	close-elt
 	hashes ;
 
+\ Number of RSA-PSS schemes (rsa_pss_rsae_sha256/384/512) to advertise:
+\ one per supported hash function among SHA-256, SHA-384 and SHA-512.
+: pss-schemes-count ( -- n )
+	supports-rsa-pss? ifnot 0 ret then
+	supported-hash-functions drop
+	dup 4 >> 1 and over 5 >> 1 and + swap 6 >> 1 and + ;
+
+\ Write the RSA-PSS schemes (0x08 then the hash ID).
+: write-pss-schemes ( -- )
+	supported-hash-functions drop
+	dup 0x10 and if 8 write8 4 write8 then
+	dup 0x20 and if 8 write8 5 write8 then
+	0x40 and if 8 write8 6 write8 then ;
+
+\ Length of Signatures extension.
+: ext-signatures-length ( -- len )
+	supported-hash-functions { num } drop 0
+	supports-rsa-sign? if num + then
+	supports-ecdsa? if num + then
+	pss-schemes-count +
+	dup if 1 << 6 + then ;
+
+\ Write supported hash functions ( sign -- )
+: write-hashes
+	{ sign }
+	supported-hash-functions drop
+	\ We advertise hash functions in the following preference order:
+	\   SHA-256 SHA-384 SHA-512
+	\ (SHA-256 is more efficient on 32-bit architectures).
+	dup 0x10 and if 4 write8 sign write8 then
+	dup 0x20 and if 5 write8 sign write8 then
+	0x40 and if 6 write8 sign write8 then ;
+
+\ Write the Signatures extension (not empty).
+: write-ext-signatures ( -- )
+	0x000D write16                          \ extension type (13)
+	ext-signatures-length 4 - dup write16   \ extension length
+	2 - write16                             \ list length
+	supports-ecdsa? if 3 write-hashes then
+	supports-rsa-pss? if write-pss-schemes then
+	supports-rsa-sign? if 1 write-hashes then ;
+
 \ Read a TLS 1.3 Certificate message (RFC 8446, section 4.4.2): request
 \ context (must be empty: no post-handshake authentication), then
-\ entries made of a certificate and its extensions (ignored: we do not
-\ request any). Parameter and returned value as for read-Certificate,
-\ except that an empty chain is an error.
+\ entries made of a certificate and its extensions (none allowed: they
+\ would answer extensions that we did not send). Parameter and returned
+\ value as for read-Certificate.
 \ Same as read-Certificate13, once the message header has been read
 \ ('lim' is the message length).
 : read-Certificate13-body ( by_client lim -- key-type-usages )
 	read8 if ERR_BAD_PARAM fail then
+
+	\ Empty chain: the message ends with a list of length 0.
+	dup 3 = if
+		read24 if ERR_BAD_PARAM fail then
+		swap drop ret
+	then
+
 	swap x509-start-chain
 	read24 open-elt
 	dup ifnot ERR_BAD_PARAM fail then
@@ -1169,7 +1257,7 @@ cc: compute-Finished-inner ( from_client prf_id -- ) {
 		repeat
 		close-elt
 		x509-end-cert
-		read-ignore-16
+		read16 if ERR_EXTRA_EXTENSION fail then
 	repeat
 	close-elt
 	close-elt
@@ -1375,3 +1463,235 @@ cc: test-protocol-name ( len -- n ) {
 	}
 	T0_PUSHi(-1);
 }
+
+\ =======================================================================
+
+\ TLS 1.3 handshake, words common to the client and the server. The
+\ 'from-client' and 'is-client' values are booleans.
+
+\ Save the transcript hash (suite hash) in ecdhe_point, for the
+\ CertificateVerify that follows.
+cc: tls13-save-transcript ( -- ) {
+	int hash_id;
+
+	if (br_tls13_suite_hash(ENG, &hash_id) == NULL) {
+		br_ssl_engine_fail(ENG, BR_ERR_BAD_STATE);
+		T0_CO();
+	}
+	br_multihash_out(&ENG->mhash, hash_id, ENG->ecdhe_point);
+}
+
+\ Verify the signature of the peer's CertificateVerify (in the pad).
+cc: tls13-verify-cv ( from-client scheme sig-len -- ) {
+	size_t sig_len = T0_POP();
+	unsigned scheme = T0_POP();
+	int from_client = T0_POPi();
+	int err = br_tls13_verify_cv(ENG, from_client, scheme, sig_len);
+	if (err != 0) {
+		br_ssl_engine_fail(ENG, err);
+		T0_CO();
+	}
+}
+
+\ Compute a Finished verify_data (into the pad) with the client or
+\ server handshake traffic secret and the current transcript; push its
+\ length.
+cc: tls13-compute-finished ( from-client -- len ) {
+	const br_hash_class *dig;
+	unsigned char th[64];
+	int hash_id, from_client;
+
+	from_client = T0_POPi();
+	dig = br_tls13_suite_hash(ENG, &hash_id);
+	if (dig == NULL) {
+		br_ssl_engine_fail(ENG, BR_ERR_BAD_STATE);
+		T0_CO();
+	}
+	br_multihash_out(&ENG->mhash, hash_id, th);
+	br_tls13_finished(dig, from_client
+		? ENG->tls13_c_secret : ENG->tls13_s_secret, th, ENG->pad);
+	T0_PUSH(br_digest_size(dig));
+}
+
+\ Application traffic secrets, once the server Finished is in the
+\ transcript. The client secret waits in session.master_secret: the
+\ client handshake secret is still in use.
+cc: tls13-app-secrets ( -- ) {
+	if (!br_tls13_application_secrets(ENG)) {
+		br_ssl_engine_fail(ENG, BR_ERR_BAD_STATE);
+		T0_CO();
+	}
+}
+
+\ After the client Finished: the client application secret replaces the
+\ client handshake secret.
+cc: tls13-client-app-secret ( -- ) {
+	memcpy(ENG->tls13_c_secret, ENG->session.master_secret,
+		sizeof ENG->tls13_c_secret);
+	memset(ENG->session.master_secret, 0,
+		sizeof ENG->session.master_secret);
+}
+
+\ Change the record keys, input or output side, to those of the current
+\ traffic secret of the client or of the server. For the output side, it
+\ must follow flush-record, with no wait in between: the limits of the
+\ output buffer are computed with the keys in place when the pending
+\ record has been sent.
+cc: tls13-switch-keys ( client-secret for-input -- ) {
+	int for_input = T0_POPi();
+	int client_secret = T0_POPi();
+	unsigned char *secret;
+	unsigned suite;
+
+	suite = ENG->session.cipher_suite;
+	secret = client_secret ? ENG->tls13_c_secret : ENG->tls13_s_secret;
+	if (!(for_input ? br_ssl_engine_tls13_switch_in(ENG, suite, secret)
+		: br_ssl_engine_tls13_switch_out(ENG, suite, secret)))
+	{
+		br_ssl_engine_fail(ENG, BR_ERR_BAD_CIPHER_SUITE);
+		T0_CO();
+	}
+}
+
+\ KeyUpdate: next traffic secret (of the client or of the server), then
+\ record keys as above.
+: tls13-key-update ( client-secret for-input -- )
+	over tls13-next-secret tls13-switch-keys ;
+
+cc: tls13-next-secret ( client-secret -- ) {
+	int client_secret = T0_POPi();
+
+	if (!br_ssl_engine_tls13_update_secret(ENG,
+		ENG->session.cipher_suite,
+		client_secret ? ENG->tls13_c_secret : ENG->tls13_s_secret))
+	{
+		br_ssl_engine_fail(ENG, BR_ERR_BAD_CIPHER_SUITE);
+		T0_CO();
+	}
+}
+
+\ Length of the chain in a TLS 1.3 Certificate message: each entry has
+\ a 3-byte length and an empty 2-byte extension list.
+cc: total-chain-length13 ( -- len ) {
+	size_t u;
+	uint32_t total;
+
+	total = 0;
+	for (u = 0; u < ENG->chain_len; u ++) {
+		total += 5 + (uint32_t)ENG->chain[u].data_len;
+	}
+	T0_PUSH(total);
+}
+
+\ Write a Certificate (TLS 1.3 format, empty request context).
+\ Returned value is true if the chain is not empty.
+: write-Certificate13 ( -- bool )
+	11 write8
+	total-chain-length13 { total }
+	total 4 + write24
+	0 write8
+	total write24
+	begin
+		begin-cert
+		dup 0< if drop total 0<> ret then
+		write24
+		begin copy-cert-chunk dup while
+			addr-pad swap write-blob
+		repeat
+		drop
+		0 write16
+	again ;
+
+\ Read the peer's CertificateVerify.
+: read-CertificateVerify13 ( from-client -- )
+	tls13-save-transcript
+	read-handshake-header 15 = ifnot ERR_UNEXPECTED fail then
+	read16 { scheme }
+	read16 dup 512 > if ERR_LIMIT_EXCEEDED fail then { sig-len }
+	addr-pad sig-len read-blob
+	close-elt
+	scheme sig-len tls13-verify-cv ;
+
+\ Read and check the peer's Finished. It must end the record: the
+\ input keys change right after it.
+: read-Finished13 ( from-client -- )
+	tls13-compute-finished { len }
+	read-handshake-header 20 = ifnot ERR_UNEXPECTED fail then
+	dup len <> if ERR_BAD_FINISHED fail then
+	addr-pad 64 + len read-blob
+	close-elt
+	addr-pad dup 64 + len memcmp ifnot ERR_BAD_FINISHED fail then
+	more-incoming-bytes? if ERR_UNEXPECTED fail then ;
+
+\ Write our Finished.
+: write-Finished13 ( from-client -- )
+	tls13-compute-finished { len }
+	20 write8 len write24 addr-pad len write-blob ;
+
+\ TLS 1.3 KeyUpdate from the peer (RFC 8446, section 4.6.3). The
+\ message must end its record. The input keys change; if the peer
+\ requests it, we send a KeyUpdate (update_not_requested) under the
+\ current output keys, then change them.
+: tls13-read-KeyUpdate ( is-client lim -- )
+	dup 1 <> if ERR_BAD_HANDSHAKE fail then
+	read8 { request }
+	close-elt
+	request 1 > if ERR_BAD_PARAM fail then
+	more-incoming-bytes? if ERR_UNEXPECTED fail then
+	{ is-client }
+	is-client not -1 tls13-key-update
+	request if
+		22 wait-rectype-out
+		24 write8 1 write24 0 write8
+		flush-record
+		is-client 0 tls13-key-update
+		23 addr-record_type_out set8
+	then ;
+
+\ TLS 1.3 NewSessionTicket (RFC 8446, section 4.6.1): not used (no PSK
+\ support), only its structure is checked. Lifetime and age_add, nonce,
+\ ticket (not empty), extensions.
+: tls13-read-NewSessionTicket ( lim -- )
+	8 skip-blob
+	read8 skip-blob
+	read16 dup ifnot ERR_BAD_PARAM fail then skip-blob
+	read-ignore-16
+	close-elt ;
+
+\ TLS 1.3 post-handshake message. NewSessionTicket (from a server) is
+\ read and ignored; anything else (CertificateRequest: we never offer
+\ post-handshake authentication) is an error.
+: tls13-read-post-handshake ( is-client -- )
+	dup { is-client }
+	read-handshake-header-core
+	case
+		4 of
+			is-client ifnot ERR_UNEXPECTED fail then
+			tls13-read-NewSessionTicket
+			drop
+		endof
+		24 of tls13-read-KeyUpdate endof
+		ERR_UNEXPECTED fail
+	endcase ;
+
+\ TLS 1.3: after the handshake, process post-handshake messages. A
+\ record may have several of them (e.g. two session tickets): all are
+\ read before waiting, since the engine takes no other record until this
+\ one is empty.
+\ Renegotiation requests are ignored (br_ssl_engine_renegotiate()
+\ refuses them anyway).
+: tls13-main-loop ( is-client -- ! )
+	{ is-client }
+	begin
+		wait-co
+		0x07 and case
+			0x00 of endof
+			0x01 of
+				begin
+					is-client tls13-read-post-handshake
+					has-input? while
+				repeat
+			endof
+			ERR_UNEXPECTED fail
+		endcase
+	again ;

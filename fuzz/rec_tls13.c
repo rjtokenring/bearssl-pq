@@ -287,7 +287,7 @@ main(int argc, char *argv[])
 	signal(SIGPIPE, SIG_IGN);
 
 	/* Record, with the real record protection. */
-	if (!fz_client13_setup(&cl, 0)) {
+	if (!fz_client13_setup(&cl, 0, 0)) {
 		fprintf(stderr, "client setup failed\n");
 		return EXIT_FAILURE;
 	}
@@ -316,7 +316,7 @@ main(int argc, char *argv[])
 
 	/* Null protection, and replay as in the harness. */
 	nprot = convert(&seed);
-	if (!fz_client13_setup(&cl, 1)) {
+	if (!fz_client13_setup(&cl, 0, 1)) {
 		fprintf(stderr, "client setup failed\n");
 		return EXIT_FAILURE;
 	}

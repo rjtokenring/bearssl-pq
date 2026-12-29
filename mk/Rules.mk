@@ -217,6 +217,8 @@ OBJ = $(OBJSETTINGS) \
  $(OBJDIR)$Pssl_hs_client_tls12$O \
  $(OBJDIR)$Pssl_hs_client_tls13$O \
  $(OBJDIR)$Pssl_hs_server$O \
+ $(OBJDIR)$Pssl_hs_server_tls12$O \
+ $(OBJDIR)$Pssl_hs_server_tls13$O \
  $(OBJDIR)$Pssl_io$O \
  $(OBJDIR)$Pssl_keyexport$O \
  $(OBJDIR)$Pssl_lru$O \
@@ -235,6 +237,7 @@ OBJ = $(OBJSETTINGS) \
  $(OBJDIR)$Pssl_server_mine2g$O \
  $(OBJDIR)$Pssl_server_minf2c$O \
  $(OBJDIR)$Pssl_server_minf2g$O \
+ $(OBJDIR)$Ptls13_handshake$O \
  $(OBJDIR)$Ptls13_kdf$O \
  $(OBJDIR)$Paes_big_cbcdec$O \
  $(OBJDIR)$Paes_big_cbcenc$O \
@@ -344,10 +347,12 @@ T0: kT0
 
 kT0: $(T0COMP) src$Pssl$Pssl_hs_common.t0 src$Pssl$Pssl_hs_client.t0 src$Pssl$Pssl_hs_server.t0 src$Px509$Pasn1.t0 src$Px509$Pskey_decoder.t0 src$Px509$Px509_decoder.t0 src$Px509$Px509_minimal.t0
 	$(RUNT0COMP) -o src$Pcodec$Ppemdec -r br_pem_decoder src$Pcodec$Ppemdec.t0
-	$(RUNT0COMP) -o src$Pssl$Pssl_hs_client -r br_ssl_hs_client -d tls12 -d tls13 -g BR_HS_CLIENT_TLS12_TLS13 src$Pssl$Pssl_hs_common.t0 src$Pssl$Pssl_hs_client.t0
-	$(RUNT0COMP) -o src$Pssl$Pssl_hs_client_tls12 -r br_ssl_hs_client -d tls12 -g BR_HS_CLIENT_TLS12 src$Pssl$Pssl_hs_common.t0 src$Pssl$Pssl_hs_client.t0
-	$(RUNT0COMP) -o src$Pssl$Pssl_hs_client_tls13 -r br_ssl_hs_client -d tls13 -g BR_HS_CLIENT_TLS13 src$Pssl$Pssl_hs_common.t0 src$Pssl$Pssl_hs_client.t0
-	$(RUNT0COMP) -o src$Pssl$Pssl_hs_server -r br_ssl_hs_server src$Pssl$Pssl_hs_common.t0 src$Pssl$Pssl_hs_server.t0
+	$(RUNT0COMP) -o src$Pssl$Pssl_hs_client -r br_ssl_hs_client -d tls12 -d tls13 -g BR_HS_TLS12_TLS13 src$Pssl$Pssl_hs_common.t0 src$Pssl$Pssl_hs_client.t0
+	$(RUNT0COMP) -o src$Pssl$Pssl_hs_client_tls12 -r br_ssl_hs_client -d tls12 -g BR_HS_TLS12 src$Pssl$Pssl_hs_common.t0 src$Pssl$Pssl_hs_client.t0
+	$(RUNT0COMP) -o src$Pssl$Pssl_hs_client_tls13 -r br_ssl_hs_client -d tls13 -g BR_HS_TLS13 src$Pssl$Pssl_hs_common.t0 src$Pssl$Pssl_hs_client.t0
+	$(RUNT0COMP) -o src$Pssl$Pssl_hs_server -r br_ssl_hs_server -d tls12 -d tls13 -g BR_HS_TLS12_TLS13 src$Pssl$Pssl_hs_common.t0 src$Pssl$Pssl_hs_server.t0
+	$(RUNT0COMP) -o src$Pssl$Pssl_hs_server_tls12 -r br_ssl_hs_server -d tls12 -g BR_HS_TLS12 src$Pssl$Pssl_hs_common.t0 src$Pssl$Pssl_hs_server.t0
+	$(RUNT0COMP) -o src$Pssl$Pssl_hs_server_tls13 -r br_ssl_hs_server -d tls13 -g BR_HS_TLS13 src$Pssl$Pssl_hs_common.t0 src$Pssl$Pssl_hs_server.t0
 	$(RUNT0COMP) -o src$Px509$Pskey_decoder -r br_skey_decoder src$Px509$Pasn1.t0 src$Px509$Pskey_decoder.t0
 	$(RUNT0COMP) -o src$Px509$Px509_decoder -r br_x509_decoder src$Px509$Pasn1.t0 src$Px509$Px509_decoder.t0
 	$(RUNT0COMP) -o src$Px509$Px509_minimal -r br_x509_minimal src$Px509$Pasn1.t0 src$Px509$Px509_minimal.t0
@@ -1023,6 +1028,12 @@ $(OBJDIR)$Pssl_hs_client_tls13$O: src$Pssl$Pssl_hs_client_tls13.c $(HEADERSPRIV)
 $(OBJDIR)$Pssl_hs_server$O: src$Pssl$Pssl_hs_server.c $(HEADERSPRIV) $(OBJSETTINGS)
 	$(CC) $(CFLAGS) $(INCFLAGS) $(CCOUT)$(OBJDIR)$Pssl_hs_server$O src$Pssl$Pssl_hs_server.c
 
+$(OBJDIR)$Pssl_hs_server_tls12$O: src$Pssl$Pssl_hs_server_tls12.c $(HEADERSPRIV) $(OBJSETTINGS)
+	$(CC) $(CFLAGS) $(INCFLAGS) $(CCOUT)$(OBJDIR)$Pssl_hs_server_tls12$O src$Pssl$Pssl_hs_server_tls12.c
+
+$(OBJDIR)$Pssl_hs_server_tls13$O: src$Pssl$Pssl_hs_server_tls13.c $(HEADERSPRIV) $(OBJSETTINGS)
+	$(CC) $(CFLAGS) $(INCFLAGS) $(CCOUT)$(OBJDIR)$Pssl_hs_server_tls13$O src$Pssl$Pssl_hs_server_tls13.c
+
 $(OBJDIR)$Pssl_io$O: src$Pssl$Pssl_io.c $(HEADERSPRIV) $(OBJSETTINGS)
 	$(CC) $(CFLAGS) $(INCFLAGS) $(CCOUT)$(OBJDIR)$Pssl_io$O src$Pssl$Pssl_io.c
 
@@ -1076,6 +1087,9 @@ $(OBJDIR)$Pssl_server_minf2c$O: src$Pssl$Pssl_server_minf2c.c $(HEADERSPRIV) $(O
 
 $(OBJDIR)$Pssl_server_minf2g$O: src$Pssl$Pssl_server_minf2g.c $(HEADERSPRIV) $(OBJSETTINGS)
 	$(CC) $(CFLAGS) $(INCFLAGS) $(CCOUT)$(OBJDIR)$Pssl_server_minf2g$O src$Pssl$Pssl_server_minf2g.c
+
+$(OBJDIR)$Ptls13_handshake$O: src$Pssl$Ptls13_handshake.c $(HEADERSPRIV) $(OBJSETTINGS)
+	$(CC) $(CFLAGS) $(INCFLAGS) $(CCOUT)$(OBJDIR)$Ptls13_handshake$O src$Pssl$Ptls13_handshake.c
 
 $(OBJDIR)$Ptls13_kdf$O: src$Pssl$Ptls13_kdf.c $(HEADERSPRIV) $(OBJSETTINGS)
 	$(CC) $(CFLAGS) $(INCFLAGS) $(CCOUT)$(OBJDIR)$Ptls13_kdf$O src$Pssl$Ptls13_kdf.c

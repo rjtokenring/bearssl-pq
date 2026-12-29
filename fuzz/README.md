@@ -13,6 +13,7 @@ built with AddressSanitizer and UndefinedBehaviorSanitizer.
 | `fuzz_client` | "server" bytes to a TLS client (full profile) after its ClientHello | sanitizers |
 | `fuzz_server` | "client" bytes to a TLS server (full RSA profile, session cache, ALPN; no CCM suite, which needs an EC key) | sanitizers |
 | `fuzz_client13` | "server" bytes to the TLS 1.3 client (X25519MLKEM768 and EC groups, EC client certificate) after its ClientHello, with null record protection | sanitizers |
+| `fuzz_server13` | "client" bytes to the TLS 1.3 server, with null record protection; the first byte selects the configuration (RSA or EC certificate, X25519MLKEM768 or HelloRetryRequest to P-256, client certificate request) | sanitizers |
 
 The TLS harnesses use a fixed RNG seed and a fixed date, so their behaviour
 depends only on the input. `gen_seeds` records in-memory handshakes between
@@ -29,13 +30,15 @@ Real TLS 1.3 records are encrypted from the first message after
 ServerHello: a mutated record fails its tag check, and the fuzzer would
 never reach the parsers of EncryptedExtensions, Certificate,
 CertificateVerify, Finished or the post-handshake messages.
-`fuzz_client13` therefore installs a null record protection
-(`null13.c`): the payload of an application_data record is the plaintext
+`fuzz_client13` and `fuzz_server13` therefore install a null record
+protection (`null13.c`): the payload of an application_data record is the plaintext
 TLSInnerPlaintext (content, type byte, optional zero padding) followed
 by 16 bytes that stand for the tag and are ignored. The key schedule,
 the Finished MACs and the signatures are still computed and checked.
 
-Its seeds are recorded from OpenSSL servers (`tls13_seeds.sh`, OpenSSL
+The seeds of `fuzz_server13` are handshakes with BearSSL clients, written
+by `gen_seeds` in the null format, for every configuration of the server.
+Those of `fuzz_client13` are recorded from OpenSSL servers (`tls13_seeds.sh`, OpenSSL
 3.5 or later): `rec_tls13` runs the harness client against
 `openssl s_server` over a socket, logs the plaintext of every decrypted
 record, and rewrites the server's encrypted records in the null format.

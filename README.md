@@ -4,11 +4,18 @@
 post-quantum cryptography**, for microcontrollers.
 
 BearSSL, by Thomas Pornin, is a small TLS library that stops at TLS 1.2.
-This fork adds to its client:
+This fork adds, for clients and servers:
 
-- **TLS 1.3** (RFC 8446), with TLS 1.2 still available for older servers;
+- **TLS 1.3** (RFC 8446), with TLS 1.2 still available for older peers;
 - **post-quantum key exchange**: X25519MLKEM768, a hybrid of the classic
   X25519 and of ML-KEM-768 (FIPS 203), already deployed on the Internet.
+
+It is a **drop-in replacement** for BearSSL: same headers, same API.
+Recompile, and a client that uses `br_ssl_client_init_full()`, or a server
+that uses `br_ssl_server_init_full_rsa()` or `_full_ec()`, gets TLS 1.3
+without any change to its code; one more call adds the post-quantum key
+exchange. The exceptions are the
+[obsolete parts that were removed](#replacing-bearssl).
 
 It is for boards that talk to a server or an MQTT broker over the network,
 and whose data must stay private for years: traffic recorded today with a
@@ -35,13 +42,12 @@ What it keeps from BearSSL:
 
 | | |
 |---|---|
-| Protocol | TLS 1.3 and TLS 1.2 client; TLS 1.2 server |
+| Protocol | TLS 1.3 and TLS 1.2, client and server |
 | Key exchange | X25519MLKEM768 (TLS 1.3), X25519, P-256, P-384, P-521 |
 | Certificates | ECDSA (P-256, P-384, P-521) and RSA, also for client authentication (mTLS) |
 | Ciphers | AES-GCM, ChaCha20-Poly1305; with TLS 1.2, also AES-CCM and AES-CBC |
 
-Not supported: TLS 1.3 server, session resumption with TLS 1.3 (PSK,
-0-RTT), post-quantum certificates (ML-DSA). The fork removed the obsolete
+Not supported: session resumption with TLS 1.3 (PSK, 0-RTT), post-quantum certificates (ML-DSA). The fork removed the obsolete
 parts of BearSSL: TLS 1.0 and 1.1, 3DES cipher suites, RSA and static ECDH
 key exchange, MD5 and SHA-1 signatures.
 
@@ -72,7 +78,8 @@ On the Cortex-M0+ these times need `-DBR_LOMUL=1 -DBR_ARMEL_CORTEXM_GCC=1`
 (4.7 KB more code), which the library does not select by itself; without
 them, it takes 1830 and 1882 ms.
 
-More measurements, and how they were made: [PQ-ROADMAP.md](PQ-ROADMAP.md).
+More measurements, and how they were made:
+[docs/measurements.md](docs/measurements.md).
 
 ## Using it
 
@@ -113,6 +120,43 @@ The rest (reading and writing with `br_sslio_*`) is in
 [samples/client_basic.c](samples/client_basic.c). Certificates have
 validity dates: a board without a clock must set the current time with
 `br_x509_minimal_set_time()`.
+
+A server ([samples/server_basic.c](samples/server_basic.c)) needs one call
+too, and no buffer for the key:
+
+```c
+br_ssl_server_init_full_ec(&sc, CHAIN, CHAIN_LEN, BR_KEYTYPE_EC, &SKEY);
+
+/* Optional: post-quantum key exchange. */
+br_ssl_server_set_mlkem768(&sc, &br_mlkem768_portable);
+```
+
+On both sides, the post-quantum key exchange needs separate input and
+output buffers (`BR_SSL_BUFSIZE_BIDI`), or it is not used.
+
+### Replacing BearSSL
+
+Replace both the library and the headers, and recompile the application:
+the size of the contexts is different. Then:
+
+- **Client with `br_ssl_client_init_full()`**: nothing to change. It
+  offers TLS 1.3 and 1.2. It no longer connects to servers that only have
+  what the fork removed (see [What it supports](#what-it-supports)).
+- **Client with its own profile**: it stays on the versions and cipher
+  suites that it selects, with TLS 1.2 as the minimum. Remove the calls to
+  the functions that no longer exist: `br_ssl_client_set_rsapub()`,
+  `br_ssl_client_set_default_rsapub()`, `br_ssl_client_get_server_curve()`,
+  `br_ssl_engine_set_prf10()`, `br_ssl_engine_set_des_cbc()` and
+  `br_ssl_engine_set_default_des_cbc()`.
+- **Server with `br_ssl_server_init_full_rsa()` or `_full_ec()`**: nothing
+  to change. It accepts TLS 1.3 and 1.2. A server with its own policy
+  handler stays on TLS 1.2, unless the handler knows TLS 1.3.
+- **Server with a minimal profile**: TLS 1.2 only. The profiles
+  `br_ssl_server_init_minr2g()`, `_minu2g()` and `_minv2g()` no longer
+  exist: use one with ECDHE, such as `br_ssl_server_init_mine2g()`.
+
+Outside of TLS, `br_rsa_ssl_decrypt()`, `br_tls10_prf()` and the
+`br_md5sha1_*` functions are gone too. MD5, SHA-1 and DES are still there.
 
 ## Choosing the algorithms
 
@@ -182,6 +226,8 @@ more to have room for the application too.
 |---|---|
 | `build/testcrypto all`, `build/testx509` | cryptography, TLS internals, certificates |
 | `test/tls13/interop.sh` | connections to OpenSSL 3.5 |
+| `test/tls13/interop_server.sh` | connections from OpenSSL 3.5 |
+| `test/bogo/bogo.sh` | the client and the server against BoGo, the TLS test suite of BoringSSL |
 | `test/config/config.sh` | the library with some algorithms removed |
 | `test/mqtt/mosquitto.sh` | connections to Mosquitto (Docker) |
 | `fuzz/run.sh` | malformed input |
@@ -190,10 +236,12 @@ GitHub Actions runs them at every push.
 
 ## Documents
 
-- [PQ-ROADMAP.md](PQ-ROADMAP.md): goals, decisions, measurements, what is
-  left to do.
+- [docs/notes.md](docs/notes.md): design decisions, what is left to do.
+- [docs/measurements.md](docs/measurements.md): time, stack, flash and RAM.
 - [docs/tls13-client-design.md](docs/tls13-client-design.md): how the TLS
   1.3 client works.
+- [docs/tls13-server-design.md](docs/tls13-server-design.md): how the TLS
+  1.3 server works.
 - [README.txt](README.txt): the original README of BearSSL.
 
 ## License

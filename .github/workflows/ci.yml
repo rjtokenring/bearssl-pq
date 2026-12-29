@@ -3,10 +3,13 @@
 #   ASan and UBSan) and macOS; no compiler warning on Linux;
 # - t0: the generated C files match the .t0 sources, and the T0 stack
 #   depths fit the contexts (tools/t0comp/regen.sh --check);
-# - interop: test/tls13/interop.sh against OpenSSL 3.5 (Debian trixie;
-#   the Ubuntu runners have OpenSSL 3.0), plain and with sanitizers;
+# - interop: test/tls13/interop.sh and interop_server.sh against OpenSSL
+#   3.5 (Debian trixie; the Ubuntu runners have OpenSSL 3.0), plain and
+#   with sanitizers;
 #   also test/config/config.sh: the library built without some of the
 #   algorithms (BR_ENABLE_* flags);
+# - bogo: the TLS test suite of BoringSSL against the client and the
+#   server, with sanitizers (test/bogo/bogo.sh);
 # - footprint: the library cross-built for every target family
 #   (Cortex-M0+ and M33, ESP32-C3, ESP32, ESP32-S3) with no warning,
 #   and the flash and RAM of the minimal client, with the change from
@@ -104,9 +107,33 @@ jobs:
           openssl version
           NO_SKIP=1 BRSSL=build/brssl sh test/sanrun.sh \
             sh test/tls13/interop.sh
+          BRSSL=build/brssl sh test/sanrun.sh \
+            sh test/tls13/interop_server.sh
       - name: Compile-time configurations
         if: matrix.conf == 'Unix'
         run: sh test/config/config.sh
+
+  bogo:
+    name: BoGo (BoringSSL test suite)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    # The shim does not free its certificates and keys.
+    env:
+      ASAN_OPTIONS: detect_leaks=0
+      CC: clang
+      CONF: UnixSan
+      BUILD: bsan
+      CFLAGS: >-
+        -fsanitize=address,undefined -fno-sanitize=function
+        -DBR_LE_UNALIGNED=0 -DBR_BE_UNALIGNED=0
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-go@v7
+        with:
+          go-version: '1.27.x'
+          cache: false
+      - name: BoGo, client and server
+        run: sh test/sanrun.sh sh test/bogo/bogo.sh
 
   footprint:
     name: Cross-builds and footprint

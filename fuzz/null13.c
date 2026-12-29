@@ -18,7 +18,7 @@ static int
 null13_check_length(const null13_context *cc, size_t rlen)
 {
 	(void)cc;
-	return rlen >= 17 && rlen <= (16384 + 256);
+	return rlen >= 17 && rlen <= (16384 + 17);
 }
 
 static unsigned char *

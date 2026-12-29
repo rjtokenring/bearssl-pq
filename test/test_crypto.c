@@ -9980,8 +9980,8 @@ tls13_record_edge_cases(const char *name,
 
 	/* Length limits. */
 	if ((*ic)->check_length(ic, 16) || !(*ic)->check_length(ic, 17)
-		|| !(*ic)->check_length(ic, 16384 + 256)
-		|| (*ic)->check_length(ic, 16384 + 257))
+		|| !(*ic)->check_length(ic, 16384 + 17)
+		|| (*ic)->check_length(ic, 16384 + 18))
 	{
 		fprintf(stderr, "%s: wrong length limits\n", name);
 		exit(EXIT_FAILURE);
@@ -11541,6 +11541,7 @@ test_TLS13_renegotiation(void)
 	br_ssl_engine_inject_entropy(&rn_cc.eng, "reneg client", 12);
 
 	br_ssl_server_init_full_rsa(&rn_sc, &chain, 1, &RSA_SK);
+	br_ssl_engine_set_versions(&rn_sc.eng, BR_TLS12, BR_TLS12);
 	br_ssl_engine_set_buffer(&rn_sc.eng, rn_sbuf, sizeof rn_sbuf, 1);
 	br_ssl_engine_inject_entropy(&rn_sc.eng, "reneg server", 12);
 
@@ -11652,6 +11653,7 @@ test_TLS13_fake_session_id(void)
 	br_ssl_engine_set_buffer(&rn_cc.eng, rn_cbuf, sizeof rn_cbuf, 1);
 	br_ssl_engine_inject_entropy(&rn_cc.eng, "fake ID client", 14);
 	br_ssl_server_init_full_rsa(&rn_sc, &chain, 1, &RSA_SK);
+	br_ssl_engine_set_versions(&rn_sc.eng, BR_TLS12, BR_TLS12);
 	br_ssl_engine_set_buffer(&rn_sc.eng, rn_sbuf, sizeof rn_sbuf, 1);
 	br_ssl_engine_inject_entropy(&rn_sc.eng, "fake ID server", 14);
 	if (!br_ssl_client_reset(&rn_cc, "first.example", 0)
@@ -11717,6 +11719,7 @@ test_TLS_key_export(void)
 	br_ssl_engine_set_buffer(&rn_cc.eng, rn_cbuf, sizeof rn_cbuf, 1);
 	br_ssl_engine_inject_entropy(&rn_cc.eng, "export client", 13);
 	br_ssl_server_init_full_rsa(&rn_sc, &chain, 1, &RSA_SK);
+	br_ssl_engine_set_versions(&rn_sc.eng, BR_TLS12, BR_TLS12);
 	br_ssl_engine_set_buffer(&rn_sc.eng, rn_sbuf, sizeof rn_sbuf, 1);
 	br_ssl_engine_inject_entropy(&rn_sc.eng, "export server", 13);
 	if (!br_ssl_client_reset(&rn_cc, "localhost", 0)
@@ -11746,6 +11749,734 @@ test_TLS_key_export(void)
 	}
 	printf(".");
 	fflush(stdout);
+
+	printf(" done.\n");
+	fflush(stdout);
+}
+
+/*
+ * A server that refuses the version of the client says so with an alert
+ * in a record that the client can read.
+ */
+static void
+test_TLS_version_alert(void)
+{
+	static const unsigned char dummy_cert[] = { 0x30, 0x00 };
+	static const br_x509_certificate chain = {
+		(unsigned char *)dummy_cert, sizeof dummy_cert
+	};
+
+	printf("Test TLS version alert: ");
+	fflush(stdout);
+	br_ssl_client_init_full(&rn_cc, &rn_xc, NULL, 0);
+	br_ssl_engine_set_versions(&rn_cc.eng, BR_TLS12, BR_TLS12);
+	br_ssl_engine_set_buffer(&rn_cc.eng, rn_cbuf, sizeof rn_cbuf, 1);
+	br_ssl_engine_inject_entropy(&rn_cc.eng, "alert client", 12);
+	br_ssl_server_init_full_rsa(&rn_sc, &chain, 1, &RSA_SK);
+	br_ssl_engine_set_versions(&rn_sc.eng, BR_TLS13, BR_TLS13);
+	br_ssl_engine_set_buffer(&rn_sc.eng, rn_sbuf, sizeof rn_sbuf, 1);
+	br_ssl_engine_inject_entropy(&rn_sc.eng, "alert server", 12);
+	if (!br_ssl_client_reset(&rn_cc, "localhost", 0)
+		|| !br_ssl_server_reset(&rn_sc))
+	{
+		fprintf(stderr, "reset failed\n");
+		exit(EXIT_FAILURE);
+	}
+	rn_pump();
+	if (br_ssl_engine_last_error(&rn_cc.eng)
+		!= BR_ERR_RECV_FATAL_ALERT + 70
+		|| br_ssl_engine_last_error(&rn_sc.eng)
+		!= BR_ERR_SEND_FATAL_ALERT + 70)
+	{
+		fprintf(stderr, "client err=%d, server err=%d\n",
+			br_ssl_engine_last_error(&rn_cc.eng),
+			br_ssl_engine_last_error(&rn_sc.eng));
+		exit(EXIT_FAILURE);
+	}
+	printf("done.\n");
+	fflush(stdout);
+}
+
+/*
+ * TLS 1.3 server, with the client of this library. The server has the
+ * full profile for its key. The groups and suites are restricted on the
+ * client side.
+ */
+static void
+s13_init(int ec, const br_ec_impl *client_ec, unsigned suite)
+{
+	static const unsigned char dummy_cert[] = { 0x30, 0x00 };
+	static const br_x509_certificate chain = {
+		(unsigned char *)dummy_cert, sizeof dummy_cert
+	};
+	uint16_t suites[1];
+
+	br_ssl_client_init_full(&rn_cc, &rn_xc, NULL, 0);
+	if (ec) {
+		br_x509_knownkey_init_ec(&rn_kc, &EC_P256_PUB,
+			BR_KEYTYPE_SIGN);
+		br_ssl_server_init_full_ec(&rn_sc, &chain, 1,
+			BR_KEYTYPE_EC, &EC_P256_PRIV);
+	} else {
+		br_x509_knownkey_init_rsa(&rn_kc, &RSA_PK, BR_KEYTYPE_SIGN);
+		br_ssl_server_init_full_rsa(&rn_sc, &chain, 1, &RSA_SK);
+	}
+	br_ssl_engine_set_x509(&rn_cc.eng, &rn_kc.vtable);
+	if (client_ec != NULL) {
+		br_ssl_engine_set_ec(&rn_cc.eng, client_ec);
+	}
+	if (suite != 0) {
+		suites[0] = (uint16_t)suite;
+		br_ssl_engine_set_suites(&rn_cc.eng, suites, 1);
+	}
+	br_ssl_engine_set_buffer(&rn_cc.eng, rn_cbuf, sizeof rn_cbuf, 1);
+	br_ssl_engine_inject_entropy(&rn_cc.eng, "s13 client", 10);
+
+	br_ssl_engine_set_buffer(&rn_sc.eng, rn_sbuf, sizeof rn_sbuf, 1);
+	br_ssl_engine_inject_entropy(&rn_sc.eng, "s13 server", 10);
+}
+
+static void
+s13_start(const char *banner)
+{
+	if (!br_ssl_client_reset(&rn_cc, "localhost", 0)
+		|| !br_ssl_server_reset(&rn_sc))
+	{
+		fprintf(stderr, "%s: reset failed\n", banner);
+		exit(EXIT_FAILURE);
+	}
+	rn_pump();
+}
+
+/* Send some bytes and check that they arrive. */
+static void
+s13_data(const char *banner, br_ssl_engine_context *src,
+	br_ssl_engine_context *dst)
+{
+	unsigned char *buf;
+	size_t len;
+
+	buf = br_ssl_engine_sendapp_buf(src, &len);
+	if (buf == NULL || len < 10) {
+		fprintf(stderr, "%s: cannot send\n", banner);
+		exit(EXIT_FAILURE);
+	}
+	memcpy(buf, "0123456789", 10);
+	br_ssl_engine_sendapp_ack(src, 10);
+	br_ssl_engine_flush(src, 0);
+	rn_pump();
+	buf = br_ssl_engine_recvapp_buf(dst, &len);
+	if (buf == NULL || len != 10 || memcmp(buf, "0123456789", 10) != 0) {
+		fprintf(stderr, "%s: data not received (err=%d, %d)\n", banner,
+			br_ssl_engine_last_error(src),
+			br_ssl_engine_last_error(dst));
+		exit(EXIT_FAILURE);
+	}
+	br_ssl_engine_recvapp_ack(dst, len);
+}
+
+static void
+s13_check(const char *banner, unsigned version, int group)
+{
+	const br_ssl_engine_context *ce, *se;
+
+	ce = &rn_cc.eng;
+	se = &rn_sc.eng;
+	if (br_ssl_engine_last_error(ce) != 0
+		|| br_ssl_engine_last_error(se) != 0
+		|| !(br_ssl_engine_current_state(ce) & BR_SSL_SENDAPP)
+		|| !(br_ssl_engine_current_state(se) & BR_SSL_SENDAPP)
+		|| br_ssl_engine_get_version(ce) != version
+		|| br_ssl_engine_get_version(se) != version
+		|| ce->session.cipher_suite != se->session.cipher_suite
+		|| (group != 0 && (se->tls13_group != group
+		|| ce->tls13_group != group)))
+	{
+		fprintf(stderr, "%s: client err=%d version=%04X group=%d,"
+			" server err=%d version=%04X group=%d\n", banner,
+			br_ssl_engine_last_error(ce),
+			br_ssl_engine_get_version(ce), ce->tls13_group,
+			br_ssl_engine_last_error(se),
+			br_ssl_engine_get_version(se), se->tls13_group);
+		exit(EXIT_FAILURE);
+	}
+	s13_data(banner, &rn_cc.eng, &rn_sc.eng);
+	s13_data(banner, &rn_sc.eng, &rn_cc.eng);
+}
+
+/*
+ * X25519MLKEM768: the input buffer of the client has 'cilen' bytes, the
+ * server output buffer 'solen' bytes, or it is shared with the input
+ * buffer if 'solen' is 0. The expected group is 'group'.
+ */
+static void
+s13_hybrid(const char *banner, unsigned suite,
+	size_t cilen, size_t solen, int group)
+{
+	s13_init(1, NULL, suite);
+	br_ssl_client_set_mlkem768(&rn_cc, &br_mlkem768_portable,
+		mh_dk, BR_MLKEM768_DK_SIZE);
+	br_ssl_engine_set_buffers_bidi(&rn_cc.eng, rn_cbuf, cilen,
+		rn_cbuf + cilen, sizeof rn_cbuf - cilen);
+	br_ssl_server_set_mlkem768(&rn_sc, &br_mlkem768_portable);
+	if (solen == 0) {
+		br_ssl_engine_set_buffer(&rn_sc.eng,
+			rn_sbuf, BR_SSL_BUFSIZE_MONO, 0);
+	} else {
+		br_ssl_engine_set_buffers_bidi(&rn_sc.eng,
+			rn_sbuf, BR_SSL_BUFSIZE_INPUT,
+			rn_sbuf + BR_SSL_BUFSIZE_INPUT, solen);
+	}
+	s13_start(banner);
+	s13_check(banner, BR_TLS13, group);
+	printf(".");
+	fflush(stdout);
+}
+
+/*
+ * Client authentication. The client has an RSA key (key = 1), an EC key
+ * (key = 2), or no certificate (key = 0); the server expects 'expect_key',
+ * where 3 is another EC key. The validation of the chain returns
+ * s13_x509_err.
+ */
+static br_x509_knownkey_context s13_ckc;
+static br_x509_class s13_cclass;
+static unsigned s13_x509_err;
+
+static unsigned
+s13_end_chain(const br_x509_class **ctx)
+{
+	(void)ctx;
+	return s13_x509_err;
+}
+
+static void
+s13_client_auth(const char *banner, int key, int expect_key,
+	unsigned x509_err, int tolerate, int expect_err)
+{
+	static const unsigned char dummy_cert[] = { 0x30, 0x00 };
+	static const br_x509_certificate chain = {
+		(unsigned char *)dummy_cert, sizeof dummy_cert
+	};
+	static const unsigned char dn[] = { 0x30, 0x00 };
+	static const br_x500_name ta_names[] = {
+		{ (unsigned char *)dn, sizeof dn },
+		{ (unsigned char *)dn, sizeof dn }
+	};
+
+	s13_init(1, NULL, 0);
+	if (key == 1) {
+		br_ssl_client_set_single_rsa(&rn_cc, &chain, 1, &RSA_SK,
+			br_rsa_pkcs1_sign_get_default());
+		br_ssl_client_set_single_rsa_pss(&rn_cc,
+			br_rsa_pss_sign_get_default());
+	} else if (key == 2) {
+		br_ssl_client_set_single_ec(&rn_cc, &chain, 1, &EC_P256_PRIV,
+			BR_KEYTYPE_SIGN, 0, br_ec_get_default(),
+			br_ecdsa_sign_asn1_get_default());
+	}
+	if (expect_key == 1) {
+		br_x509_knownkey_init_rsa(&s13_ckc, &RSA_PK, BR_KEYTYPE_SIGN);
+	} else {
+		br_x509_knownkey_init_ec(&s13_ckc, &EC_P256_PUB,
+			BR_KEYTYPE_SIGN);
+	}
+	if (expect_key == 3) {
+		s13_ckc.pkey.key.ec.q = (unsigned char *)
+			br_ec_get_default()->generator(BR_EC_secp256r1,
+				&s13_ckc.pkey.key.ec.qlen);
+	}
+	s13_cclass = br_x509_knownkey_vtable;
+	s13_cclass.end_chain = &s13_end_chain;
+	s13_x509_err = x509_err;
+	s13_ckc.vtable = &s13_cclass;
+	br_ssl_engine_set_x509(&rn_sc.eng, &s13_ckc.vtable);
+	br_ssl_engine_set_default_ecdsa(&rn_sc.eng);
+	br_ssl_engine_set_rsapssvrfy(&rn_sc.eng,
+		br_rsa_pss_vrfy_get_default());
+	br_ssl_server_set_trust_anchor_names(&rn_sc, ta_names, 2);
+	if (tolerate) {
+		br_ssl_engine_add_flags(&rn_sc.eng,
+			BR_OPT_TOLERATE_NO_CLIENT_AUTH);
+	}
+	s13_start(banner);
+	if (expect_err == 0) {
+		s13_check(banner, BR_TLS13, 0);
+	} else if (br_ssl_engine_last_error(&rn_sc.eng) != expect_err) {
+		fprintf(stderr, "%s: server err=%d\n", banner,
+			br_ssl_engine_last_error(&rn_sc.eng));
+		exit(EXIT_FAILURE);
+	}
+	printf(".");
+	fflush(stdout);
+}
+
+/* Send records from 'src' to 'dst', in this direction only. */
+static void
+s13_send(br_ssl_engine_context *src, br_ssl_engine_context *dst)
+{
+	unsigned char *a, *b;
+	size_t alen, blen;
+
+	while ((a = br_ssl_engine_sendrec_buf(src, &alen)) != NULL) {
+		b = br_ssl_engine_recvrec_buf(dst, &blen);
+		if (b == NULL) {
+			break;
+		}
+		if (alen > blen) {
+			alen = blen;
+		}
+		memcpy(b, a, alen);
+		br_ssl_engine_sendrec_ack(src, alen);
+		br_ssl_engine_recvrec_ack(dst, alen);
+	}
+}
+
+/* Give the server a record of 'len' bytes that it cannot decrypt. */
+static void
+s13_early_record(size_t len)
+{
+	unsigned char hdr[5], *buf;
+	size_t u, blen;
+
+	hdr[0] = 23;
+	br_enc16be(hdr + 1, 0x0303);
+	br_enc16be(hdr + 3, (uint32_t)len);
+	for (u = 0; u < len + 5; u += blen) {
+		buf = br_ssl_engine_recvrec_buf(&rn_sc.eng, &blen);
+		if (buf == NULL) {
+			return;
+		}
+		if (u < 5) {
+			blen = blen > 5 - u ? 5 - u : blen;
+			memcpy(buf, hdr + u, blen);
+		} else {
+			blen = blen > len + 5 - u ? len + 5 - u : blen;
+			memset(buf, 0xA5, blen);
+		}
+		br_ssl_engine_recvrec_ack(&rn_sc.eng, blen);
+	}
+}
+
+/*
+ * Early data that the server must drop, before and after it has the
+ * handshake keys. The client of the library sends none: 'max' is what the
+ * server sets when it finds the early_data extension.
+ */
+static void
+s13_early_data(const char *banner, unsigned suite, uint16_t max,
+	int expect_err)
+{
+	s13_init(1, NULL, suite);
+	if (!br_ssl_client_reset(&rn_cc, "localhost", 0)
+		|| !br_ssl_server_reset(&rn_sc))
+	{
+		fprintf(stderr, "%s: reset failed\n", banner);
+		exit(EXIT_FAILURE);
+	}
+	s13_send(&rn_cc.eng, &rn_sc.eng);
+	rn_sc.eng.tls13_early = max;
+	if (max != 0) {
+		s13_early_record(1000);
+	}
+	s13_send(&rn_sc.eng, &rn_cc.eng);
+	s13_early_record(17);
+	s13_early_record(5000);
+	s13_early_record(3);
+	rn_pump();
+	if (expect_err == 0) {
+		s13_check(banner, BR_TLS13, 0);
+	} else if (br_ssl_engine_last_error(&rn_sc.eng) != expect_err) {
+		fprintf(stderr, "%s: server err=%d\n", banner,
+			br_ssl_engine_last_error(&rn_sc.eng));
+		exit(EXIT_FAILURE);
+	}
+	printf(".");
+	fflush(stdout);
+}
+
+/* A policy handler that only knows TLS 1.2, as those written for BearSSL. */
+static const br_ssl_server_policy_class **s13_policy;
+static int s13_calls;
+
+static int
+s13_choose12(const br_ssl_server_policy_class **pctx,
+	const br_ssl_server_context *cc, br_ssl_server_choices *choices)
+{
+	const br_suite_translated *st;
+	size_t num;
+
+	(void)pctx;
+	s13_calls ++;
+	st = br_ssl_server_get_client_suites(cc, &num);
+	if (num == 0 || (st[0][1] >> 12) == BR_SSLKEYX_TLS13) {
+		return 0;
+	}
+	return (*s13_policy)->choose(s13_policy, cc, choices);
+}
+
+static size_t
+s13_do_sign(const br_ssl_server_policy_class **pctx,
+	unsigned algo_id, unsigned char *data, size_t hv_len, size_t len)
+{
+	(void)pctx;
+	return (*s13_policy)->do_sign(s13_policy, algo_id, data, hv_len, len);
+}
+
+static void
+test_TLS13_server(void)
+{
+	static const unsigned suites[] = {
+		BR_TLS_CHACHA20_POLY1305_SHA256,
+		BR_TLS_AES_128_GCM_SHA256,
+		BR_TLS_AES_256_GCM_SHA384
+	};
+	static const int curves[] = {
+		BR_EC_curve25519, BR_EC_secp256r1,
+		BR_EC_secp384r1, BR_EC_secp521r1
+	};
+	static const br_ssl_server_policy_class policy12 = {
+		sizeof(void *), s13_choose12, 0, s13_do_sign
+	};
+	static const br_ssl_server_policy_class *policy12_ctx = &policy12;
+	static const char *alpn_c[] = { "one", "two" };
+	static const char *alpn_s[] = { "two" };
+	br_ec_impl iec, iec2;
+	const char *name;
+	size_t u;
+	int ec;
+
+	printf("Test TLS 1.3 server: ");
+	fflush(stdout);
+
+	/* Suites and keys, then groups. */
+	for (ec = 0; ec < 2; ec ++) {
+		for (u = 0; u < sizeof suites / sizeof suites[0]; u ++) {
+			s13_init(ec, NULL, suites[u]);
+			s13_start("suites");
+			s13_check("suites", BR_TLS13, BR_EC_curve25519);
+			if (rn_sc.eng.session.cipher_suite != suites[u]) {
+				fprintf(stderr, "wrong cipher suite\n");
+				exit(EXIT_FAILURE);
+			}
+			printf(".");
+			fflush(stdout);
+		}
+	}
+	iec = *br_ec_get_default();
+	for (u = 0; u < sizeof curves / sizeof curves[0]; u ++) {
+		iec.supported_curves = (uint32_t)1 << curves[u];
+		s13_init(0, &iec, 0);
+		s13_start("groups");
+		s13_check("groups", BR_TLS13, curves[u]);
+		printf(".");
+		fflush(stdout);
+	}
+
+	/*
+	 * HelloRetryRequest: the client sends an X25519 key share, the
+	 * server only supports another group.
+	 */
+	for (u = 1; u < sizeof curves / sizeof curves[0]; u ++) {
+		size_t v;
+
+		iec.supported_curves = (uint32_t)1 << curves[u];
+		for (v = 0; v < sizeof suites / sizeof suites[0]; v ++) {
+			s13_init(v & 1, NULL, suites[v]);
+			br_ssl_engine_set_ec(&rn_sc.eng, &iec);
+			s13_start("retry");
+			s13_check("retry", BR_TLS13, curves[u]);
+			if (rn_cc.tls13_hrr == 0) {
+				fprintf(stderr, "no HelloRetryRequest\n");
+				exit(EXIT_FAILURE);
+			}
+		}
+		printf(".");
+		fflush(stdout);
+	}
+
+	/* No common group. */
+	iec.supported_curves = (uint32_t)1 << BR_EC_secp521r1;
+	s13_init(1, &iec, 0);
+	iec2 = iec;
+	iec2.supported_curves = (uint32_t)1 << BR_EC_secp384r1;
+	br_ssl_engine_set_ec(&rn_sc.eng, &iec2);
+	s13_start("no group");
+	if (br_ssl_engine_last_error(&rn_cc.eng)
+		!= BR_ERR_RECV_FATAL_ALERT + 40)
+	{
+		fprintf(stderr, "no common group: client err=%d\n",
+			br_ssl_engine_last_error(&rn_cc.eng));
+		exit(EXIT_FAILURE);
+	}
+	printf(".");
+	fflush(stdout);
+
+	/*
+	 * X25519MLKEM768: all suites, smallest output buffer, small
+	 * records; then X25519 if the output buffer is not suitable.
+	 */
+	for (u = 0; u < sizeof suites / sizeof suites[0]; u ++) {
+		s13_hybrid("hybrid", suites[u], BR_SSL_BUFSIZE_INPUT,
+			BR_SSL_BUFSIZE_OUTPUT, BR_TLS_GROUP_X25519MLKEM768);
+	}
+	s13_hybrid("hybrid, small buffer", 0, BR_SSL_BUFSIZE_INPUT,
+		BR_SSL_TLS13_MLKEM768_OBUF_SIZE, BR_TLS_GROUP_X25519MLKEM768);
+	s13_hybrid("hybrid, small records", 0, 512 + 325,
+		BR_SSL_TLS13_MLKEM768_OBUF_SIZE, BR_TLS_GROUP_X25519MLKEM768);
+	s13_hybrid("hybrid, short buffer", 0, BR_SSL_BUFSIZE_INPUT,
+		BR_SSL_TLS13_MLKEM768_OBUF_SIZE - 1, BR_EC_curve25519);
+	s13_hybrid("hybrid, shared buffer", 0, BR_SSL_BUFSIZE_INPUT,
+		0, BR_EC_curve25519);
+
+	/* Extensions of the EncryptedExtensions message. */
+	s13_init(1, NULL, 0);
+	br_ssl_engine_set_protocol_names(&rn_cc.eng, alpn_c, 2);
+	br_ssl_engine_set_protocol_names(&rn_sc.eng, alpn_s, 1);
+	br_ssl_engine_set_buffer(&rn_cc.eng, rn_cbuf, 2048, 0);
+	s13_start("extensions");
+	s13_check("extensions", BR_TLS13, 0);
+	name = br_ssl_engine_get_selected_protocol(&rn_cc.eng);
+	if (name == NULL || strcmp(name, "two") != 0
+		|| rn_sc.eng.max_frag_len > 1024
+		|| strcmp(br_ssl_engine_get_server_name(&rn_sc.eng),
+			"localhost") != 0)
+	{
+		fprintf(stderr, "wrong extensions\n");
+		exit(EXIT_FAILURE);
+	}
+	printf(".");
+	fflush(stdout);
+
+	/* Client certificates: valid, missing, not trusted, wrong key. */
+	s13_client_auth("client auth, RSA", 1, 1, 0, 0, 0);
+	s13_client_auth("client auth, EC", 2, 2, 0, 0, 0);
+	s13_client_auth("client auth, none", 0, 1, 0, 0,
+		BR_ERR_NO_CLIENT_AUTH);
+	s13_client_auth("client auth, none tolerated", 0, 1, 0, 1, 0);
+	s13_client_auth("client auth, not trusted", 2, 2,
+		BR_ERR_X509_NOT_TRUSTED, 0, BR_ERR_X509_NOT_TRUSTED);
+	s13_client_auth("client auth, not trusted, tolerated", 2, 2,
+		BR_ERR_X509_NOT_TRUSTED, 1, 0);
+	s13_client_auth("client auth, wrong key type", 1, 2, 0, 1,
+		BR_ERR_INVALID_ALGORITHM);
+	s13_client_auth("client auth, wrong key", 2, 3, 0, 1,
+		BR_ERR_BAD_SIGNATURE);
+
+	/* Early data: dropped, too long, not announced. */
+	for (u = 0; u < sizeof suites / sizeof suites[0]; u ++) {
+		s13_early_data("early data", suites[u], 6020, 0);
+	}
+	s13_early_data("too much early data", 0, 6000, BR_ERR_BAD_MAC);
+	s13_early_data("early data not announced", 0, 0, BR_ERR_BAD_MAC);
+
+	/* TLS 1.2: client without TLS 1.3, server without TLS 1.3. */
+	s13_init(1, NULL, 0);
+	br_ssl_engine_set_versions(&rn_cc.eng, BR_TLS12, BR_TLS12);
+	s13_start("client 1.2");
+	s13_check("client 1.2", BR_TLS12, 0);
+	if (memcmp(rn_cc.eng.server_random + 24, "DOWNGRD\x01", 8) != 0) {
+		fprintf(stderr, "no downgrade sentinel\n");
+		exit(EXIT_FAILURE);
+	}
+	s13_init(0, NULL, 0);
+	br_ssl_engine_set_versions(&rn_sc.eng, BR_TLS12, BR_TLS12);
+	s13_start("server 1.2");
+	s13_check("server 1.2", BR_TLS12, 0);
+	printf(".");
+	fflush(stdout);
+
+	/*
+	 * No common version. A TLS 1.2 server answers in TLS 1.2, and
+	 * the client refuses; a TLS 1.3 server refuses.
+	 */
+	s13_init(1, NULL, 0);
+	br_ssl_engine_set_versions(&rn_cc.eng, BR_TLS13, BR_TLS13);
+	br_ssl_engine_set_versions(&rn_sc.eng, BR_TLS12, BR_TLS12);
+	s13_start("versions");
+	if (br_ssl_engine_last_error(&rn_cc.eng) == 0) {
+		fprintf(stderr, "TLS 1.2 server accepted\n");
+		exit(EXIT_FAILURE);
+	}
+	s13_init(1, NULL, 0);
+	br_ssl_engine_set_versions(&rn_cc.eng, BR_TLS12, BR_TLS12);
+	br_ssl_engine_set_versions(&rn_sc.eng, BR_TLS13, BR_TLS13);
+	s13_start("versions");
+	if (br_ssl_engine_last_error(&rn_sc.eng)
+		!= BR_ERR_SEND_FATAL_ALERT + 70)
+	{
+		fprintf(stderr, "TLS 1.2 client accepted\n");
+		exit(EXIT_FAILURE);
+	}
+	printf(".");
+	fflush(stdout);
+
+	/*
+	 * TLS 1.2 instead of TLS 1.3: RSA key without RSA-PSS, policy
+	 * handler that does not know TLS 1.3.
+	 */
+	s13_init(0, NULL, 0);
+	br_ssl_server_set_single_rsa_pss(&rn_sc, 0);
+	s13_start("no PSS");
+	s13_check("no PSS", BR_TLS12, 0);
+	s13_init(1, NULL, 0);
+	s13_policy = rn_sc.policy_vtable;
+	s13_calls = 0;
+	br_ssl_server_set_policy(&rn_sc,
+		(const br_ssl_server_policy_class **)&policy12_ctx);
+	s13_start("old policy");
+	s13_check("old policy", BR_TLS12, 0);
+	if (s13_calls != 2) {
+		fprintf(stderr, "policy handler called %d times\n", s13_calls);
+		exit(EXIT_FAILURE);
+	}
+	printf(".");
+	fflush(stdout);
+
+	/*
+	 * TLS 1.2 or TLS 1.1 in supported_versions, the other one in the
+	 * header, which does not count.
+	 */
+	for (u = 0; u < 2; u ++) {
+		unsigned char ch[SCRIPTED_CH_LEN + 7];
+		int err;
+
+		scripted_client_hello(ch, u == 0 ? 0x0302 : BR_TLS12,
+			BR_TLS_ECDHE_ECDSA_WITH_AES_128_GCM_SHA256);
+		br_enc16be(ch + 3, sizeof ch - 5);
+		ch[8] = sizeof ch - 9;
+		br_enc16be(ch + 50, 17);
+		br_enc16be(ch + SCRIPTED_CH_LEN, 0x002B);
+		br_enc16be(ch + SCRIPTED_CH_LEN + 2, 3);
+		ch[SCRIPTED_CH_LEN + 4] = 2;
+		br_enc16be(ch + SCRIPTED_CH_LEN + 5,
+			u == 0 ? BR_TLS12 : 0x0302);
+		s13_init(1, NULL, 0);
+		if (!br_ssl_server_reset(&rn_sc)) {
+			fprintf(stderr, "supported_versions: reset failed\n");
+			exit(EXIT_FAILURE);
+		}
+		err = feed_records(&rn_sc.eng, ch, sizeof ch);
+		if (err != (u == 0 ? 0 : BR_ERR_SEND_FATAL_ALERT + 70)
+			|| (u == 0 && br_ssl_engine_get_version(&rn_sc.eng)
+			!= BR_TLS12))
+		{
+			fprintf(stderr, "supported_versions: error %d\n", err);
+			exit(EXIT_FAILURE);
+		}
+	}
+	printf(".");
+	fflush(stdout);
+
+	/* Same server context, first in TLS 1.3, then in TLS 1.2. */
+	s13_init(1, NULL, 0);
+	s13_start("reset");
+	s13_check("reset", BR_TLS13, BR_EC_curve25519);
+	br_ssl_engine_set_versions(&rn_cc.eng, BR_TLS12, BR_TLS12);
+	br_ssl_engine_set_buffer(&rn_cc.eng, rn_cbuf, sizeof rn_cbuf, 1);
+	br_ssl_engine_set_buffer(&rn_sc.eng, rn_sbuf, sizeof rn_sbuf, 1);
+	s13_start("reset, TLS 1.2");
+	s13_check("reset, TLS 1.2", BR_TLS12, 0);
+	if (br_ssl_engine_get_tls13_group(&rn_sc.eng) != 0) {
+		fprintf(stderr, "reset, TLS 1.2: old group\n");
+		exit(EXIT_FAILURE);
+	}
+	printf(".");
+	fflush(stdout);
+
+	/* No renegotiation. */
+	s13_init(1, NULL, 0);
+	s13_start("no renegotiation");
+	if (br_ssl_engine_renegotiate(&rn_sc.eng)) {
+		fprintf(stderr, "TLS 1.3 renegotiation accepted\n");
+		exit(EXIT_FAILURE);
+	}
+	s13_check("no renegotiation", BR_TLS13, 0);
+	printf(".");
+	fflush(stdout);
+
+	printf(" done.\n");
+	fflush(stdout);
+}
+
+/*
+ * TLS 1.2: a handshake message that ends its exchange (HelloRequest,
+ * refused ClientHello) followed by another byte in the same record. The
+ * receiver must fail, not wait for that byte to be read.
+ */
+static void
+test_TLS12_trailing_bytes(void)
+{
+	static const unsigned char dummy_cert[] = { 0x30, 0x00 };
+	static const br_x509_certificate chain = {
+		(unsigned char *)dummy_cert, sizeof dummy_cert
+	};
+	int i;
+
+	printf("Test TLS 1.2 trailing bytes: ");
+	fflush(stdout);
+
+	/*
+	 * Bit 0: sent by the client (else by the server).
+	 * Bit 1: with a trailing byte (else a valid message, refused with
+	 * a warning: the receiver goes on).
+	 */
+	for (i = 0; i < 4; i ++) {
+		br_ssl_engine_context *src, *dst;
+		unsigned char *buf;
+		size_t len, mlen;
+		int err;
+
+		br_ssl_client_init_full(&rn_cc, &rn_xc, NULL, 0);
+		br_x509_knownkey_init_rsa(&rn_kc, &RSA_PK, BR_KEYTYPE_SIGN);
+		br_ssl_engine_set_x509(&rn_cc.eng, &rn_kc.vtable);
+		br_ssl_engine_set_buffer(&rn_cc.eng,
+			rn_cbuf, sizeof rn_cbuf, 1);
+		br_ssl_engine_inject_entropy(&rn_cc.eng, "trail client", 12);
+		br_ssl_engine_add_flags(&rn_cc.eng, BR_OPT_NO_RENEGOTIATION);
+		br_ssl_server_init_full_rsa(&rn_sc, &chain, 1, &RSA_SK);
+		br_ssl_engine_set_versions(&rn_sc.eng, BR_TLS12, BR_TLS12);
+		br_ssl_engine_set_buffer(&rn_sc.eng,
+			rn_sbuf, sizeof rn_sbuf, 1);
+		br_ssl_engine_inject_entropy(&rn_sc.eng, "trail server", 12);
+		br_ssl_engine_add_flags(&rn_sc.eng, BR_OPT_NO_RENEGOTIATION);
+		if (!br_ssl_client_reset(&rn_cc, "localhost", 0)
+			|| !br_ssl_server_reset(&rn_sc))
+		{
+			fprintf(stderr, "trailing bytes: reset failed\n");
+			exit(EXIT_FAILURE);
+		}
+		rn_pump();
+		rn_check("trailing bytes");
+
+		/*
+		 * Empty message of type 1 (ClientHello, skipped without
+		 * being decoded) or 0 (HelloRequest).
+		 */
+		src = (i & 1) ? &rn_cc.eng : &rn_sc.eng;
+		dst = (i & 1) ? &rn_sc.eng : &rn_cc.eng;
+		mlen = (i & 2) ? 5 : 4;
+		buf = br_ssl_engine_sendapp_buf(src, &len);
+		memset(buf, 0, mlen);
+		buf[0] = (unsigned char)(i & 1);
+		src->record_type_out = BR_SSL_HANDSHAKE;
+		br_ssl_engine_sendapp_ack(src, mlen);
+		br_ssl_engine_flush(src, 0);
+		src->record_type_out = BR_SSL_APPLICATION_DATA;
+		rn_pump();
+		err = br_ssl_engine_last_error(dst);
+		if (err != ((i & 2) ? BR_ERR_UNEXPECTED : 0)
+			|| (err == 0 && !(br_ssl_engine_current_state(dst)
+				& BR_SSL_SENDAPP)))
+		{
+			fprintf(stderr, "trailing bytes: case %d: err=%d,"
+				" state=%u\n", i, err,
+				br_ssl_engine_current_state(dst));
+			exit(EXIT_FAILURE);
+		}
+		printf(".");
+		fflush(stdout);
+	}
 
 	printf(" done.\n");
 	fflush(stdout);
@@ -11839,6 +12570,7 @@ test_sslio_peek(void)
 	br_ssl_engine_set_buffer(&rn_cc.eng, rn_cbuf, sizeof rn_cbuf, 1);
 	br_ssl_engine_inject_entropy(&rn_cc.eng, "peek client", 11);
 	br_ssl_server_init_full_rsa(&rn_sc, &chain, 1, &RSA_SK);
+	br_ssl_engine_set_versions(&rn_sc.eng, BR_TLS12, BR_TLS12);
 	br_ssl_engine_set_buffer(&rn_sc.eng, rn_sbuf, sizeof rn_sbuf, 1);
 	br_ssl_engine_inject_entropy(&rn_sc.eng, "peek server", 11);
 	if (!br_ssl_client_reset(&rn_cc, "localhost", 0)
@@ -11914,6 +12646,25 @@ test_sslio_peek(void)
 		BR_ERR_IO);
 	io_check("available, closed", br_sslio_read_available(&ioc), -1);
 	io_check("peek, closed", br_sslio_peek(&ioc, tmp, sizeof tmp), -1);
+	printf(".");
+	fflush(stdout);
+
+	/*
+	 * An engine that waits for nothing (here, with input that the
+	 * handshake code left unread): an error, not an endless loop.
+	 */
+	if (!br_ssl_client_reset(&rn_cc, "localhost", 0)) {
+		fprintf(stderr, "sslio peek: second reset failed\n");
+		exit(EXIT_FAILURE);
+	}
+	rn_cc.eng.iomode = BR_IO_IN;
+	rn_cc.eng.record_type_in = BR_SSL_HANDSHAKE;
+	rn_cc.eng.ixa = 5;
+	rn_cc.eng.ixb = 6;
+	rn_cc.eng.ixc = 0;
+	io_check("read, stuck", br_sslio_read(&ioc, tmp, sizeof tmp), -1);
+	io_check("engine error", br_ssl_engine_last_error(&rn_cc.eng),
+		BR_ERR_BAD_STATE);
 	printf(".");
 	fflush(stdout);
 
@@ -12565,25 +13316,27 @@ test_MLKEM768_work_buffer(void)
 
 			for (op = 0; op < 3; op ++) {
 				uint32_t r;
+				size_t wlen;
+
+				wlen = op == 1
+					? BR_MLKEM768_TMP_WORK_BUFFER_ENCAPS_SIZE
+					: BR_MLKEM768_TMP_WORK_BUFFER_SIZE;
 
 				/* Guard bytes around, initial content inside. */
 				memset(area, 0xA5, sizeof area);
-				memset(w, fill ? 0xFF : 0x00,
-					BR_MLKEM768_TMP_WORK_BUFFER_SIZE);
+				memset(w, fill ? 0xFF : 0x00, wlen);
 				switch (op) {
 				case 0:
 					r = br_mlkem768_keygen(ek, dk, seed,
-						w,
-						BR_MLKEM768_TMP_WORK_BUFFER_SIZE);
+						w, wlen);
 					break;
 				case 1:
 					r = br_mlkem768_encaps(ct, k, ek, m,
-						w,
-						BR_MLKEM768_TMP_WORK_BUFFER_SIZE);
+						w, wlen);
 					break;
 				default:
 					r = br_mlkem768_decaps(k_dec, ct, dk,
-						w, BR_MLKEM768_TMP_WORK_BUFFER_SIZE);
+						w, wlen);
 					break;
 				}
 				if (!r) {
@@ -12594,8 +13347,7 @@ test_MLKEM768_work_buffer(void)
 				}
 				for (u = 0; u < sizeof area; u ++) {
 					unsigned char x = area[u];
-					int inside = u >= off && u < off
-						+ BR_MLKEM768_TMP_WORK_BUFFER_SIZE;
+					int inside = u >= off && u < off + wlen;
 
 					if (inside ? (x != 0 && x != 0xFF)
 						|| (!fill && x != 0) : x != 0xA5)
@@ -12640,7 +13392,7 @@ test_MLKEM768_work_buffer(void)
 			break;
 		case 1:
 			r = br_mlkem768_encaps(ct, k, ek_ref, m,
-				w, BR_MLKEM768_TMP_WORK_BUFFER_SIZE - 1);
+				w, BR_MLKEM768_TMP_WORK_BUFFER_ENCAPS_SIZE - 1);
 			break;
 		default:
 			r = br_mlkem768_decaps(k, ct_ref, dk_ref,
@@ -12728,6 +13480,9 @@ static const struct {
 	STU(TLS13_renegotiation),
 	STU(TLS13_fake_session_id),
 	STU(TLS_key_export),
+	STU(TLS_version_alert),
+	STU(TLS13_server),
+	STU(TLS12_trailing_bytes),
 	STU(TLS12_client_sign_hash),
 	STU(TLS_no_SHA1_sign),
 	STU(sslio_peek),

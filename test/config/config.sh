@@ -31,6 +31,12 @@ limit() {
 	perl -e 'alarm shift; exec @ARGV' "$@"
 }
 
+# The same for a command in the background: it replaces the subshell, so
+# that $! is the command itself, and 'kill' stops it.
+limit_bg() {
+	exec perl -e 'alarm shift; exec @ARGV' "$@"
+}
+
 result() {
 	if [ "$1" = 0 ]; then
 		echo "PASS  $2"
@@ -45,20 +51,37 @@ result() {
 # rsa) certificate, which must succeed or not.
 try() {
 	want=$1; key=$2; sargs=$3
-	port=$((40000 + $(od -An -N2 -tu2 /dev/urandom | tr -d ' ') % 5000))
-	# Before the server starts: the redirection below is done by the
-	# background process, the output of the previous case would be read.
-	rm -f "$WORK/srv"
-	# shellcheck disable=SC2086
-	limit 20 "$OPENSSL" s_server -accept "127.0.0.1:$port" -www \
-		-cert "$S/cert-ee-$key.pem" -key "$S/key-ee-$key.pem" \
-		-cert_chain "$S/cert-ica-$key.pem" $sargs > "$WORK/srv" 2>&1 &
-	spid=$!
-	i=0
-	while ! grep -qs ACCEPT "$WORK/srv" && [ $i -lt 50 ]; do
-		i=$((i + 1))
-		perl -e 'select(undef, undef, undef, 0.1)'
+	# Another port if the server does not start: it may be in use.
+	for t in 1 2 3; do
+		port=$((40000 + $(od -An -N2 -tu2 /dev/urandom | tr -d ' ') % 5000))
+		# Before the server starts: the redirection below is done by
+		# the background process, the output of the previous case
+		# would be read.
+		rm -f "$WORK/srv"
+		# shellcheck disable=SC2086
+		limit_bg 20 "$OPENSSL" s_server -accept "127.0.0.1:$port" -www \
+			-cert "$S/cert-ee-$key.pem" -key "$S/key-ee-$key.pem" \
+			-cert_chain "$S/cert-ica-$key.pem" $sargs \
+			> "$WORK/srv" 2>&1 &
+		spid=$!
+		i=0
+		while ! grep -qs ACCEPT "$WORK/srv" && [ $i -lt 50 ] \
+			&& kill -0 $spid 2>/dev/null; do
+			i=$((i + 1))
+			perl -e 'select(undef, undef, undef, 0.1)'
+		done
+		if grep -qs ACCEPT "$WORK/srv"; then
+			break
+		fi
+		kill $spid 2>/dev/null
+		wait $spid 2>/dev/null
+		spid=
 	done
+	if [ -z "$spid" ]; then
+		result 1 "$name: $key $sargs: server not started"
+		sed 's/^/	/' "$WORK/srv" | tail -8
+		return
+	fi
 	limit 10 "$WORK/$name/client" localhost "$port" \
 		> "$WORK/out" 2> "$WORK/err"
 	kill $spid 2>/dev/null
@@ -141,6 +164,16 @@ interop() {
 	result $? "$name: interop.sh $1*: $n cases"
 }
 
+# interop_server CASE...: these cases of test/tls13/interop_server.sh,
+# with the brssl built by interop().
+interop_server() {
+	BRSSL="$WORK/$name/brssl" OPENSSL="$OPENSSL" \
+		sh "$ROOT/test/tls13/interop_server.sh" "$@" > "$WORK/is" 2>&1
+	grep -v '^PASS\|passed' "$WORK/is"
+	[ "$(grep -c '^PASS' "$WORK/is")" = $# ]
+	result $? "$name: interop_server.sh: $# cases"
+}
+
 T12=-tls1_2
 T13=-tls1_3
 NO_CBC="-DBR_ENABLE_AES_CBC=0"
@@ -191,6 +224,7 @@ if build tls12 "-DBR_ENABLE_TLS13=0"; then
 	try no ec $T13
 	absent "br_sslrec_in_gcm13|br_sslrec_in_chapol13|br_rsa_i.*_pss|br_tls13_"
 	interop tls12- rsa-pss
+	interop_server tls12-client tls12-client-rsa tls12-server tls12-mtls
 fi
 
 if build tls13 "-DBR_ENABLE_TLS12=0"; then
@@ -200,6 +234,9 @@ if build tls13 "-DBR_ENABLE_TLS12=0"; then
 	absent "br_sslrec_in_ccm|br_sslrec_in_cbc|br_aes_.*cbcdec|br_sha1_"
 	absent "br_sslrec_in_gcm_|br_sslrec_in_chapol_|br_tls_phash|br_tls12_"
 	interop tls13-
+	interop_server ec-aes-128-gcm rsa-chacha20-poly1305 default-group \
+		hrr-hybrid mtls-ec mtls-missing keyupdate-requested alpn \
+		tls13-only
 fi
 
 if build rsa "-DBR_ENABLE_ECDSA=0 $NO_P384P521 -DBR_ENABLE_SECP256R1=0"; then
@@ -209,6 +246,15 @@ if build rsa "-DBR_ENABLE_ECDSA=0 $NO_P384P521 -DBR_ENABLE_SECP256R1=0"; then
 	try no ec $T12
 	try no rsa "$T13 -groups P-256"
 	absent "br_ecdsa_|br_ec_p256_|br_ec_prime_"
+fi
+
+# P-384 and P-521 are the only groups: no HelloRetryRequest with P-384.
+if build p384p521 "-DBR_ENABLE_X25519=0 -DBR_ENABLE_SECP256R1=0"; then
+	try yes rsa "$T13 -groups P-384"
+	try yes rsa "$T13 -groups P-521"
+	try yes rsa "$T12 -groups P-384"
+	try no rsa "$T13 -groups X25519:P-256"
+	absent "br_ec_p256_|br_ec_c25519_"
 fi
 
 if build chapol "$NO_GCM $NO_CCM $NO_CBC"; then
@@ -243,7 +289,7 @@ reject() {
 reject "-DBR_ENABLE_TLS12=0 -DBR_ENABLE_TLS13=0"
 reject "-DBR_ENABLE_RSA=0 -DBR_ENABLE_ECDSA=0"
 reject "$NO_P384P521 -DBR_ENABLE_SECP256R1=0"
-reject "-DBR_ENABLE_X25519=0 -DBR_ENABLE_SECP256R1=0"
+reject "-DBR_ENABLE_ECDSA=0 $NO_P384P521 -DBR_ENABLE_X25519=0 -DBR_ENABLE_SECP256R1=0"
 reject "-DBR_ENABLE_TLS12=0 $NO_GCM $NO_CHAPOL"
 reject "$NO_GCM $NO_CHAPOL"
 reject "-DBR_ENABLE_TLS13=0 -DBR_ENABLE_ECDSA=0 $NO_GCM $NO_CHAPOL $NO_CBC"

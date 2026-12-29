@@ -77,7 +77,8 @@ extern "C" {
  *
  * ML-KEM works in the idle output buffer: its work buffer, with the
  * encapsulation key at the end of the output buffer (key generation),
- * or after the ciphertext (decapsulation).
+ * after the ciphertext (decapsulation), or between the encapsulation key
+ * and the ciphertext (encapsulation).
  */
 #define BR_SSL_TLS13_MLKEM768_OBUF_SIZE   (BR_MLKEM768_EK_SIZE \
 	+ BR_MLKEM768_TMP_WORK_BUFFER_SIZE)
@@ -970,11 +971,18 @@ typedef struct {
 	 * TLS 1.3 record mode: 'tls13' is set by the handshake code when
 	 * TLS 1.3 is negotiated. Then decrypted records carry their real
 	 * type as last byte, and an unencrypted change_cipher_spec record
-	 * is dropped until the handshake completes ('tls13_skip_ccs' is
-	 * set while such a record is being received).
+	 * is dropped until the handshake completes ('tls13_skip_ccs' is 1
+	 * while such a record is being received, 2 for early data).
 	 */
 	unsigned char tls13;
 	unsigned char tls13_skip_ccs;
+
+	/*
+	 * TLS 1.3 server: size of the early data (0-RTT) records that may
+	 * still be dropped. Set if the client announces early data, 0
+	 * after the first record that decrypts.
+	 */
+	uint16_t tls13_early;
 
 	/*
 	 * TLS 1.3: key exchange group (TLS NamedGroup value), set when
@@ -1827,7 +1835,8 @@ br_ssl_engine_get_ec(br_ssl_engine_context *cc)
  * \brief Get the ML-KEM-768 implementation configured in the provided
  * engine.
  *
- * A client sets it with `br_ssl_client_set_mlkem768()`.
+ * A client sets it with `br_ssl_client_set_mlkem768()`, a server with
+ * `br_ssl_server_set_mlkem768()`.
  *
  * \param cc   SSL engine context.
  * \return  the ML-KEM-768 implementation (or `NULL`).
@@ -3107,6 +3116,7 @@ void br_ssl_client_set_single_ec(br_ssl_client_context *cc,
  *     | :-- | :----------------------- | :---------- | :----------------------------------------------- |
  *     |  1  | `BR_SSLKEYX_ECDHE_RSA`   | ECDHE_RSA   | ECDHE key exchange, key is RSA (signature)       |
  *     |  2  | `BR_SSLKEYX_ECDHE_ECDSA` | ECDHE_ECDSA | ECDHE key exchange, key is EC (signature)        |
+ *     |  5  | `BR_SSLKEYX_TLS13`       | (none)      | TLS 1.3: any key type                            |
  *
  *   - Bits 8 to 11: symmetric encryption algorithm
  *
@@ -3148,6 +3158,7 @@ typedef uint16_t br_suite_translated[2];
 
 #define BR_SSLKEYX_ECDHE_RSA     1
 #define BR_SSLKEYX_ECDHE_ECDSA   2
+#define BR_SSLKEYX_TLS13         5
 
 #define BR_SSLENC_AES128_CBC     1
 #define BR_SSLENC_AES256_CBC     2
@@ -3211,6 +3222,13 @@ typedef struct {
 	 *
 	 * With both options, the SSL engine refuses MD5, SHA-1 and
 	 * SHA-224 (hash function identifiers 1 to 3).
+	 *
+	 * With TLS 1.3 (the cipher suite is one of those of type
+	 * `BR_SSLKEYX_TLS13`), only the second option is possible. The
+	 * identifier is a SignatureScheme of RFC 8446, section 4.2.3:
+	 * for instance `0x0403` for ECDSA with P-256 and SHA-256,
+	 * `0x0804` for RSA-PSS with SHA-256. The data to sign is the
+	 * content of section 4.4.3, for the CertificateVerify message.
 	 */
 	unsigned algo_id;
 
@@ -3274,6 +3292,11 @@ struct br_ssl_server_policy_class_ {
 	 * This function shall return 1 if appropriate policy choices
 	 * could be made, or 0 if this connection cannot be pursued.
 	 *
+	 * When TLS 1.3 is possible, the callback is first invoked with
+	 * the TLS 1.3 cipher suites only. If it returns 0 and the client
+	 * supports TLS 1.2 too, it is invoked again for TLS 1.2: a
+	 * handler that does not know TLS 1.3 needs no change.
+	 *
 	 * \param pctx      policy context.
 	 * \param cc        SSL server context.
 	 * \param choices   destination structure for the policy choices.
@@ -3319,7 +3342,8 @@ struct br_ssl_server_policy_class_ {
 	 *   - Another value, lower than `0xFF00`. The `data` buffer
 	 *     then contains the raw, non-hashed data to be signed
 	 *     (concatenation of the client and server randoms and
-	 *     ECDH parameters). The callback is responsible to apply
+	 *     ECDH parameters; with TLS 1.3, the content signed in
+	 *     CertificateVerify). The callback is responsible to apply
 	 *     any relevant hashing as part of the signing process.
 	 *
 	 * Returned value is the signature length (in bytes), or 0 on error.
@@ -3356,6 +3380,8 @@ typedef struct {
 	unsigned allowed_usages;
 	br_rsa_private irsacore;
 	br_rsa_pkcs1_sign irsasign;
+	br_rsa_pss_sign irsapsssign;
+	br_ssl_engine_context *eng;
 #endif
 } br_ssl_server_policy_rsa_context;
 
@@ -3553,10 +3579,24 @@ struct br_ssl_server_context_ {
 	} chain_handler;
 
 	/*
-	 * Buffer for the ECDHE private key.
+	 * Buffer for the ECDHE private key (TLS 1.2), or for the shared
+	 * secret until the ServerHello is sent (TLS 1.3).
 	 */
 	unsigned char ecdhe_key[70];
 	size_t ecdhe_key_len;
+
+	/*
+	 * TLS 1.3: what the ClientHello contained (TLS13_CH_* flags in
+	 * ssl_hs_server.t0).
+	 */
+	uint16_t tls13_ch;
+
+	/*
+	 * TLS 1.3: after a HelloRetryRequest, the group requested and
+	 * the cipher suite selected; the group is 0 before.
+	 */
+	uint16_t tls13_hrr_group;
+	uint16_t tls13_hrr_suite;
 
 	/*
 	 * Trust anchor names for client authentication. "ta_names" and
@@ -3612,7 +3652,8 @@ struct br_ssl_server_context_ {
  *
  * This function initialises the provided SSL server context with
  * all supported algorithms and cipher suites that rely on a RSA
- * key pair. The protocol version is TLS 1.2.
+ * key pair, for TLS 1.2 and TLS 1.3. The hybrid key exchange
+ * X25519MLKEM768 is enabled with `br_ssl_server_set_mlkem768()`.
  *
  * \param cc          server context to initialise.
  * \param chain       server certificate chain.
@@ -3628,7 +3669,8 @@ void br_ssl_server_init_full_rsa(br_ssl_server_context *cc,
  *
  * This function initialises the provided SSL server context with
  * all supported algorithms and cipher suites that rely on an EC
- * key pair. The protocol version is TLS 1.2.
+ * key pair, for TLS 1.2 and TLS 1.3. The hybrid key exchange
+ * X25519MLKEM768 is enabled with `br_ssl_server_set_mlkem768()`.
  *
  * `cert_issuer_key_type` is not used: there is no static ECDH key
  * exchange.
@@ -3824,6 +3866,12 @@ br_ssl_server_set_policy(br_ssl_server_context *cc,
  * signatures only. `BR_KEYTYPE_KEYX` has no effect, and `irsacore` is
  * not used (it can be 0): there is no RSA key exchange.
  *
+ * With TLS 1.3, RSA signatures are RSA-PSS. If `irsasign` is the default
+ * implementation (`br_rsa_pkcs1_sign_get_default()`), then the default
+ * RSA-PSS implementation is set too. With another implementation, the
+ * server selects TLS 1.2, unless an RSA-PSS implementation is set with
+ * `br_ssl_server_set_single_rsa_pss()`.
+ *
  * \param cc               server context.
  * \param chain            server certificate chain to send to the client.
  * \param chain_len        chain length (number of certificates).
@@ -3836,6 +3884,52 @@ void br_ssl_server_set_single_rsa(br_ssl_server_context *cc,
 	const br_x509_certificate *chain, size_t chain_len,
 	const br_rsa_private_key *sk, unsigned allowed_usages,
 	br_rsa_private irsacore, br_rsa_pkcs1_sign irsasign);
+
+/**
+ * \brief Set the RSA-PSS signature implementation for the single RSA
+ * server certificate.
+ *
+ * This is used with TLS 1.3, where RSA signatures are RSA-PSS. Call it
+ * after `br_ssl_server_set_single_rsa()`, which sets the default
+ * implementation or none. The salt comes from the engine random
+ * generator.
+ *
+ * \param cc            server context.
+ * \param irsapsssign   RSA-PSS signature implementation, or 0 for no
+ *                      TLS 1.3 with this key.
+ */
+void br_ssl_server_set_single_rsa_pss(br_ssl_server_context *cc,
+	br_rsa_pss_sign irsapsssign);
+
+/**
+ * \brief Enable the X25519MLKEM768 hybrid key exchange (TLS 1.3).
+ *
+ * With an ML-KEM-768 implementation, a TLS 1.3 server selects the hybrid
+ * key exchange X25519MLKEM768 (RFC 10024) when the client sends a key
+ * share for it. A key share for another supported group is used rather
+ * than asking for the hybrid with a HelloRetryRequest. The hybrid also
+ * needs:
+ *
+ *  - X25519 in the EC implementation;
+ *
+ *  - separate input and output buffers, with an output buffer of at
+ *    least `BR_SSL_TLS13_MLKEM768_OBUF_SIZE` bytes (the default
+ *    `BR_SSL_BUFSIZE_OUTPUT` is enough). ML-KEM works in the output
+ *    buffer while it is idle. With a shared (mono) buffer, or a smaller
+ *    output buffer, the server ignores the hybrid key share.
+ *
+ * Contrary to `br_ssl_client_set_mlkem768()`, there is no other buffer:
+ * the server has no decapsulation key.
+ *
+ * \param cc       server context.
+ * \param imlkem   ML-KEM-768 implementation (or `NULL`).
+ */
+static inline void
+br_ssl_server_set_mlkem768(br_ssl_server_context *cc,
+	const br_mlkem768_impl *imlkem)
+{
+	cc->eng.imlkem = imlkem;
+}
 
 /**
  * \brief Set the server certificate chain and key (single EC case).
@@ -3874,6 +3968,11 @@ void br_ssl_server_set_single_ec(br_ssl_server_context *cc,
  * If the client does not send a certificate, or on validation failure,
  * the handshake aborts. Unauthenticated clients can be tolerated by
  * setting the `BR_OPT_TOLERATE_NO_CLIENT_AUTH` flag.
+ *
+ * The engine must have the signature verification implementations for the
+ * keys of the clients: `br_ssl_engine_set_default_ecdsa()`, and for RSA
+ * `br_ssl_engine_set_default_rsavrfy()` (TLS 1.2) and
+ * `br_ssl_engine_set_rsapssvrfy()` (TLS 1.3).
  *
  * The provided array is linked in, not copied, so that pointer must
  * remain valid as long as anchor names may be used.

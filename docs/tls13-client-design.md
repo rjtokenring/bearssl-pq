@@ -1,7 +1,6 @@
-# TLS 1.3 client — design and work plan
+# TLS 1.3 client — design
 
-Working document for phase 4 of `PQ-ROADMAP.md`. It records how TLS 1.3
-fits into the BearSSL engine, so that work can resume from here.
+How TLS 1.3 fits into the BearSSL engine.
 
 ## How the existing engine works (what matters for TLS 1.3)
 
@@ -147,10 +146,10 @@ keys with a KeyUpdate reply. No renegotiation in TLS 1.3.
 
 ### Constraint: compile-time profiles
 
-Phase 6 of the roadmap removes unused algorithms from the binary,
-including T0 bytecode. Keep the TLS 1.3 handshake in its own T0 words,
+The `BR_ENABLE_*` flags (`src/config.h`) remove unused algorithms from
+the binary, including T0 bytecode. Keep the TLS 1.3 handshake in its own T0 words,
 separate from the TLS 1.2 ones, with the version decision in one place
-(`do-handshake`), so that either path can later be compiled out.
+(`do-handshake`), so that either path can be compiled out.
 
 ### Tests
 
@@ -163,22 +162,6 @@ separate from the TLS 1.2 ones, with the version decision in one place
   (server limited to it, or to X25519), the server's handshake records
   cut to 7 or 1 bytes by a relay, and buffers too small for the hybrid.
 
-## Commit plan
-
-1. engine: TLS 1.3 fields, record mode (inner type, CCS skip), switch
-   functions.
-2. client: ClientHello with the TLS 1.3 extensions (still negotiating 1.2
-   with 1.2 servers).
-3. client: ServerHello 1.3 parsing, key schedule, handshake keys.
-4. client: EncryptedExtensions, Certificate, CertificateVerify, Finished,
-   client Finished, application keys — first working handshake, interop
-   test harness.
-5. client: post-handshake messages (NewSessionTicket, KeyUpdate).
-6. client: HelloRetryRequest.
-7. client: mTLS (CertificateRequest, client Certificate and
-   CertificateVerify, RSA-PSS signing).
-8. client: downgrade protection sentinel.
-
 ## Status
 
 - [x] 1 engine (fields, record mode, key switches)
@@ -190,7 +173,7 @@ separate from the TLS 1.2 ones, with the version decision in one place
 - [x] 7 mTLS: CertificateRequest, client Certificate and CertificateVerify (ECDSA with the curve hash, RSA-PSS)
 - [x] 8 downgrade protection: BR_ERR_DOWNGRADE when TLS 1.3 was offered and the server signals it in a TLS 1.2 or older ServerHello
 
-Hybrid key exchange (roadmap phase 5): X25519MLKEM768 in the client,
+Hybrid key exchange: X25519MLKEM768 in the client,
 done 2026-12-18; interop with OpenSSL 4.1.1, Cloudflare
 (`/cdn-cgi/trace`: `kex=X25519MLKEM768`) and Google.
 

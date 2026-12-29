@@ -94,11 +94,14 @@ static int
 gcm13_check_length(const br_sslrec_gcm13_context *cc, size_t rlen)
 {
 	/*
-	 * At least the inner content type and the 16-byte tag; at most
-	 * 2^14 + 256 bytes (RFC 8446, section 5.2).
+	 * At least the inner content type and the 16-byte tag. At most
+	 * 2^14 bytes of content and padding, the type and the tag (RFC
+	 * 8446, section 5.4). The limit of section 5.2, 2^14 + 256, is
+	 * for all the possible AEAD algorithms: with a 16-byte tag, the
+	 * inner plaintext limit is reached first.
 	 */
 	(void)cc;
-	return rlen >= 17 && rlen <= (16384 + 256);
+	return rlen >= 17 && rlen <= (16384 + 17);
 }
 
 static unsigned char *

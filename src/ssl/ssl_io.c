@@ -161,8 +161,15 @@ run_until(br_sslio_context *ctx, unsigned target)
 		 * a shared in/out buffer. In that case, we must flush
 		 * the buffered data to "make room" for a new incoming
 		 * record.
+		 *
+		 * If this changes nothing, then nothing else will: fail
+		 * instead of looping forever.
 		 */
 		br_ssl_engine_flush(ctx->engine, 0);
+		if (br_ssl_engine_current_state(ctx->engine) == state) {
+			br_ssl_engine_fail(ctx->engine, BR_ERR_BAD_STATE);
+			return -1;
+		}
 	}
 }
 

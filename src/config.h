@@ -258,8 +258,9 @@
  *
  * Code that the application references by itself, e.g. with
  * br_ssl_engine_set_default_aes_cbc() in its own client profile, is
- * still linked. Server profiles (br_ssl_server_init_*()) are not
- * modified, except for the elliptic curves; the server needs TLS 1.2.
+ * still linked. Server profiles (br_ssl_server_init_*()) only depend on
+ * the flags of the protocol versions and of the elliptic curves; the
+ * "min" profiles need TLS 1.2.
  *
  * Flags are set either on the compiler command line (when compiling the
  * library: -DBR_ENABLE_AES_CBC=0), or in a file "bearssl_config.h",
@@ -346,8 +347,9 @@
 #error "BR_ENABLE_ECDSA needs one of the BR_ENABLE_SECP* curves"
 #endif
 #if !BR_ENABLE_SECP256R1 && !BR_ENABLE_X25519 \
-	&& (BR_ENABLE_TLS13 || (!BR_ENABLE_SECP384R1 && !BR_ENABLE_SECP521R1))
-#error "BR_ENABLE_SECP256R1 or BR_ENABLE_X25519 is needed (key exchange)"
+	&& !BR_ENABLE_SECP384R1 && !BR_ENABLE_SECP521R1
+#error "BR_ENABLE_X25519 or one of the BR_ENABLE_SECP* curves is needed \
+(key exchange)"
 #endif
 #if !BR_ENABLE_AES_GCM && !BR_ENABLE_CHACHA20_POLY1305 \
 	&& (BR_ENABLE_TLS13 || (!BR_ENABLE_AES_CBC \

@@ -281,6 +281,7 @@ typedef struct {
 	size_t chain_len;
 	private_key *sk;
 	int cbhash;
+	br_ssl_engine_context *eng;
 } policy_context;
 
 static void
@@ -322,6 +323,30 @@ choose_hash(unsigned chashes)
 	return 0;
 }
 
+/*
+ * TLS 1.3 signature scheme for our key: RSA-PSS with one of the hash
+ * functions of the client, or ECDSA with the hash function that matches
+ * the curve. Returned value is 0 if there is none.
+ */
+static unsigned
+choose_scheme(const private_key *sk, uint32_t chashes)
+{
+	unsigned id;
+
+	if (sk->key_type == BR_KEYTYPE_RSA) {
+		id = choose_hash((unsigned)(chashes >> 16));
+		return id == 0 ? 0 : 0x0800 + id;
+	}
+	switch (sk->key.ec.curve) {
+	case BR_EC_secp256r1: id = br_sha256_ID; break;
+	case BR_EC_secp384r1: id = br_sha384_ID; break;
+	case BR_EC_secp521r1: id = br_sha512_ID; break;
+	default:
+		return 0;
+	}
+	return ((chashes >> (8 + id)) & 1) == 0 ? 0 : (id << 8) + 0x03;
+}
+
 static int
 sp_choose(const br_ssl_server_policy_class **pctx,
 	const br_ssl_server_context *cc,
@@ -330,7 +355,7 @@ sp_choose(const br_ssl_server_policy_class **pctx,
 	policy_context *pc;
 	const br_suite_translated *st;
 	size_t u, st_num;
-	unsigned chashes;
+	uint32_t chashes;
 
 	pc = (policy_context *)pctx;
 	st = br_ssl_server_get_client_suites(cc, &st_num);
@@ -351,6 +376,9 @@ sp_choose(const br_ssl_server_policy_class **pctx,
 		case BR_TLS12:
 			fprintf(stderr, "TLS 1.2");
 			break;
+		case BR_TLS13:
+			fprintf(stderr, "TLS 1.3");
+			break;
 		default:
 			fprintf(stderr, "unknown (0x%04X)",
 				(unsigned)cc->client_max_version);
@@ -370,9 +398,14 @@ sp_choose(const br_ssl_server_policy_class **pctx,
 			print_hashes(chashes);
 			fprintf(stderr, "\n");
 		}
-		if ((chashes >> 8) != 0) {
+		if (((chashes >> 8) & 0xFF) != 0) {
 			fprintf(stderr, "      with ECDSA:");
 			print_hashes(chashes >> 8);
+			fprintf(stderr, "\n");
+		}
+		if ((chashes >> 16) != 0) {
+			fprintf(stderr, "      with RSA-PSS:");
+			print_hashes(chashes >> 16);
 			fprintf(stderr, "\n");
 		}
 	}
@@ -409,6 +442,13 @@ sp_choose(const br_ssl_server_policy_class **pctx,
 				goto choose_ok;
 			}
 			break;
+		case BR_SSLKEYX_TLS13:
+			choices->cipher_suite = st[u][0];
+			choices->algo_id = choose_scheme(pc->sk, chashes);
+			if (choices->algo_id != 0) {
+				goto choose_ok;
+			}
+			break;
 		}
 	}
 	return 0;
@@ -431,8 +471,10 @@ sp_do_sign(const br_ssl_server_policy_class **pctx,
 {
 	policy_context *pc;
 	unsigned char hv[64];
+	int pss;
 
 	pc = (policy_context *)pctx;
+	pss = 0;
 	if (algo_id >= 0xFF00) {
 		algo_id &= 0xFF;
 		memcpy(hv, data, hv_len);
@@ -445,7 +487,9 @@ sp_do_sign(const br_ssl_server_policy_class **pctx,
 				" data_len = %lu\n",
 				algo_id, (unsigned long)hv_len);
 		}
-		algo_id >>= 8;
+		/* 0x0804 to 0x0806: RSA-PSS, hash function in the low byte. */
+		pss = (algo_id >> 8) == 0x08;
+		algo_id = pss ? algo_id & 0xFF : algo_id >> 8;
 		hc = get_hash_impl(algo_id);
 		if (hc == NULL) {
 			if (pc->verbose) {
@@ -488,8 +532,15 @@ sp_do_sign(const br_ssl_server_policy_class **pctx,
 			}
 			return 0;
 		}
-		x = br_rsa_pkcs1_sign_get_default()(
-			hash_oid, hv, hv_len, &pc->sk->key.rsa, data);
+		if (pss) {
+			hc = get_hash_impl(algo_id);
+			x = br_rsa_pss_sign_get_default()(
+				&pc->eng->rng.vtable, hc, hc, hv, hv_len,
+				&pc->sk->key.rsa, data);
+		} else {
+			x = br_rsa_pkcs1_sign_get_default()(
+				hash_oid, hv, hv_len, &pc->sk->key.rsa, data);
+		}
 		if (!x) {
 			if (pc->verbose) {
 				fprintf(stderr, "ERROR: RSA-sign failure\n");
@@ -852,8 +903,10 @@ do_server(int argc, char *argv[])
 		num_suites = 0;
 
 		for (u = 0; cipher_suites[u].name; u ++) {
-			if ((cipher_suites[u].req & REQ_TLS12) == 0
+			if (((cipher_suites[u].req & REQ_TLS12) == 0
 				|| vmax >= BR_TLS12)
+				&& ((cipher_suites[u].req & REQ_TLS13) == 0
+				|| vmax >= BR_TLS13))
 			{
 				num_suites ++;
 			}
@@ -861,8 +914,10 @@ do_server(int argc, char *argv[])
 		suites = xmalloc(num_suites * sizeof *suites);
 		num_suites = 0;
 		for (u = 0; cipher_suites[u].name; u ++) {
-			if ((cipher_suites[u].req & REQ_TLS12) == 0
+			if (((cipher_suites[u].req & REQ_TLS12) == 0
 				|| vmax >= BR_TLS12)
+				&& ((cipher_suites[u].req & REQ_TLS13) == 0
+				|| vmax >= BR_TLS13))
 			{
 				suites[num_suites ++] = cipher_suites[u];
 			}
@@ -930,6 +985,12 @@ do_server(int argc, char *argv[])
 				suites[u].name);
 			goto server_exit_error;
 		}
+		if ((req & REQ_TLS13) != 0 && vmax < BR_TLS13) {
+			fprintf(stderr,
+				"ERROR: cipher suite %s requires TLS 1.3\n",
+				suites[u].name);
+			goto server_exit_error;
+		}
 		if ((req & REQ_SHA1) != 0 && !(hfuns & (1 << br_sha1_ID))) {
 			fprintf(stderr,
 				"ERROR: cipher suite %s requires SHA-1\n",
@@ -963,6 +1024,24 @@ do_server(int argc, char *argv[])
 		}
 		if ((req & (REQ_ECDHE_RSA | REQ_ECDHE_ECDSA)) != 0) {
 			br_ssl_engine_set_default_ec(&cc.eng);
+		}
+		if ((req & REQ_TLS13) != 0) {
+			/*
+			 * TLS 1.3: key exchange (X25519MLKEM768 too), and
+			 * the record protection.
+			 */
+			br_ssl_engine_set_default_ec(&cc.eng);
+			br_ssl_server_set_mlkem768(&cc, &br_mlkem768_portable);
+			if ((req & REQ_AESGCM) != 0) {
+				br_ssl_engine_set_gcm13(&cc.eng,
+					&br_sslrec_in_gcm13_vtable,
+					&br_sslrec_out_gcm13_vtable);
+			}
+			if ((req & REQ_CHAPOL) != 0) {
+				br_ssl_engine_set_chapol13(&cc.eng,
+					&br_sslrec_in_chapol13_vtable,
+					&br_sslrec_out_chapol13_vtable);
+			}
 		}
 	}
 	br_ssl_engine_set_suites(&cc.eng, suite_ids, num_suites);
@@ -1010,6 +1089,7 @@ do_server(int argc, char *argv[])
 	pc.chain_len = chain_len;
 	pc.sk = sk;
 	pc.cbhash = cbhash;
+	pc.eng = &cc.eng;
 	br_ssl_server_set_policy(&cc, &pc.vtable);
 
 	/*
@@ -1033,6 +1113,8 @@ do_server(int argc, char *argv[])
 		}
 		br_ssl_engine_set_default_rsavrfy(&cc.eng);
 		br_ssl_engine_set_default_ecdsa(&cc.eng);
+		br_ssl_engine_set_rsapssvrfy(&cc.eng,
+			br_rsa_pss_vrfy_get_default());
 		br_x509_minimal_set_rsa(&xc, br_rsa_pkcs1_vrfy_get_default());
 		br_x509_minimal_set_ecdsa(&xc,
 			br_ec_get_default(), br_ecdsa_vrfy_asn1_get_default());

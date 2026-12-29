@@ -23,6 +23,12 @@
 \ ----------------------------------------------------------------------
 \ Handshake processing code, for the server.
 \ The common T0 code (ssl_hs_common.t0) shall be read first.
+\
+\ As ssl_hs_client.t0, this file is compiled in three variants, with the
+\ symbols 'tls12' and 'tls13' for [ifdef]:
+\    ssl_hs_server.c         both
+\    ssl_hs_server_tls12.c   tls12 (TLS 1.2 only)
+\    ssl_hs_server_tls13.c   tls13 (TLS 1.3 only)
 
 preamble {
 
@@ -35,6 +41,8 @@ preamble {
  * within the structure work for both kinds of context.
  */
 #define CTX  ((br_ssl_server_context *)ENG)
+
+#if BR_ENABLE_TLS12
 
 /*
  * Compute the master secret from the result of the ECDHE computation.
@@ -296,6 +304,296 @@ verify_CV_sig(br_ssl_server_context *ctx, size_t sig_len)
 	return 0;
 }
 
+#endif
+
+#if BR_ENABLE_TLS13
+
+/*
+ * TLS 1.3: content of the ClientHello (field tls13_ch).
+ */
+#define TLS13_CH_ALLOWED    0x001  /* TLS 1.3 possible in this handshake */
+#define TLS13_CH_VERSIONS   0x002  /* supported_versions was present */
+#define TLS13_CH_TLS13      0x004  /* supported_versions has TLS 1.3 */
+#define TLS13_CH_TLS12      0x008  /* supported_versions has TLS 1.2 */
+#define TLS13_CH_KEYSHARE   0x010  /* key_share was present */
+#define TLS13_CH_KEM_GROUP  0x020  /* supported_groups has X25519MLKEM768 */
+#define TLS13_CH_KEM_SHARE  0x040  /* X25519MLKEM768 key share stored */
+#define TLS13_CH_GROUPS     0x080  /* supported_groups was present */
+#define TLS13_CH_SIGALGS    0x100  /* signature_algorithms was present */
+
+/*
+ * TLS 1.3: test whether X25519MLKEM768 can be used. ML-KEM works in the
+ * output buffer, which must be idle and large enough.
+ */
+static int
+tls13_kem_usable(br_ssl_server_context *ctx)
+{
+	size_t len;
+
+	return ctx->eng.imlkem != NULL && ctx->eng.iec != NULL
+		&& ((ctx->eng.iec->supported_curves >> BR_EC_curve25519) & 1)
+		&& br_ssl_engine_idle_obuf(&ctx->eng, &len) != NULL
+		&& len >= BR_SSL_TLS13_MLKEM768_OBUF_SIZE;
+}
+
+/*
+ * TLS 1.3: key share of the ClientHello for 'group', with a value of
+ * 'len' bytes. Returned value is 1 if the value must be stored in
+ * ecdhe_point, 0 to skip it, -1 if it is invalid. The best share is kept:
+ * X25519MLKEM768, X25519, then P-256, P-384 and P-521. Its curve and
+ * length go to ecdhe_curve and ecdhe_point_len (0 as long as there is
+ * none). For X25519MLKEM768, returned value is 2: the ML-KEM
+ * encapsulation key must be stored at the start of the output buffer, and
+ * the X25519 value that follows in ecdhe_point. After a
+ * HelloRetryRequest, only the group requested is accepted.
+ */
+static int
+tls13_accept_key_share(br_ssl_server_context *ctx, unsigned group, size_t len)
+{
+	br_ssl_engine_context *eng;
+	size_t glen;
+
+	eng = &ctx->eng;
+	if ((ctx->tls13_hrr_group != 0 && group != ctx->tls13_hrr_group)
+		|| (ctx->tls13_ch & TLS13_CH_KEM_SHARE) != 0)
+	{
+		return 0;
+	}
+	if (group == BR_TLS_GROUP_X25519MLKEM768) {
+		if (!tls13_kem_usable(ctx)) {
+			return 0;
+		}
+		if (len != BR_MLKEM768_EK_SIZE + 32) {
+			return -1;
+		}
+		ctx->tls13_ch |= TLS13_CH_KEM_SHARE;
+		eng->ecdhe_curve = BR_EC_curve25519;
+		eng->ecdhe_point_len = 32;
+		return 2;
+	}
+	if (eng->iec == NULL || group >= 32
+		|| ((eng->iec->supported_curves >> group) & 1) == 0)
+	{
+		return 0;
+	}
+	eng->iec->generator((int)group, &glen);
+	if (len != glen) {
+		return -1;
+	}
+	if (eng->ecdhe_point_len != 0
+		&& (eng->ecdhe_curve == BR_EC_curve25519
+		|| (group != BR_EC_curve25519 && group >= eng->ecdhe_curve)))
+	{
+		return 0;
+	}
+	eng->ecdhe_curve = (unsigned char)group;
+	eng->ecdhe_point_len = (unsigned char)len;
+	return 1;
+}
+
+/*
+ * TLS 1.3: group to request with a HelloRetryRequest, among those of the
+ * client (field curves, and TLS13_CH_KEM_GROUP for X25519MLKEM768). Same
+ * order of preference as for the key shares.
+ * Returned value is 0 if there is no common group.
+ */
+static unsigned
+tls13_retry_group(br_ssl_server_context *ctx)
+{
+	static const unsigned char groups[] = {
+		BR_EC_curve25519, BR_EC_secp256r1,
+		BR_EC_secp384r1, BR_EC_secp521r1
+	};
+	uint32_t curves;
+	size_t u;
+
+	if ((ctx->tls13_ch & TLS13_CH_KEM_GROUP) != 0
+		&& tls13_kem_usable(ctx))
+	{
+		return BR_TLS_GROUP_X25519MLKEM768;
+	}
+	curves = ctx->eng.iec == NULL ? 0
+		: ctx->curves & ctx->eng.iec->supported_curves;
+	for (u = 0; u < sizeof groups; u ++) {
+		if (((curves >> groups[u]) & 1) != 0) {
+			return groups[u];
+		}
+	}
+	return 0;
+}
+
+/*
+ * TLS 1.3: move the usable TLS 1.3 suites to the start of the
+ * client_suites[] array, in the same order, for the policy handler. The
+ * other suites follow, for TLS 1.2 if the handler refuses TLS 1.3.
+ * Returned value is the number of TLS 1.3 suites. The RSA-PSS schemes
+ * with a hash function that we do not have are removed.
+ */
+static unsigned
+tls13_filter_suites(br_ssl_server_context *ctx)
+{
+	br_ssl_engine_context *eng;
+	unsigned num;
+	size_t u, v;
+	int id;
+
+	eng = &ctx->eng;
+	num = 0;
+	for (u = 0; u < BR_MAX_CIPHER_SUITES; u ++) {
+		unsigned suite;
+
+		suite = ctx->client_suites[u][0];
+		if (br_ssl_engine_tls13_hash(eng, suite) == NULL
+			|| (suite == BR_TLS_CHACHA20_POLY1305_SHA256
+			? eng->ichapol13_out == NULL
+			: eng->igcm13_out == NULL))
+		{
+			continue;
+		}
+		for (v = u; v > num; v --) {
+			ctx->client_suites[v][0] = ctx->client_suites[v - 1][0];
+		}
+		ctx->client_suites[num][0] = (uint16_t)suite;
+		num ++;
+	}
+	for (id = br_sha256_ID; id <= br_sha512_ID; id ++) {
+		if (br_multihash_getimpl(&eng->mhash, id) == NULL) {
+			ctx->hashes &= ~((uint32_t)1 << (16 + id));
+		}
+	}
+	return num;
+}
+
+/*
+ * TLS 1.3: ML-KEM part of X25519MLKEM768. The encapsulation key is at
+ * the start of the output buffer; the ciphertext goes to its end, with
+ * the work buffer between them. The ServerHello, which is much shorter
+ * than the work buffer, is then written from the start: it can read the
+ * ciphertext from cert_cur and cert_len. The shared secret goes to 'ss'.
+ * Returned value is 1 on success, 0 if the encapsulation key is invalid.
+ */
+static int
+tls13_kem_encaps(br_ssl_server_context *ctx, unsigned char *ss)
+{
+	br_ssl_engine_context *eng;
+	unsigned char rnd[BR_MLKEM768_RAND_SIZE];
+	unsigned char *buf, *ct;
+	size_t len;
+	uint32_t r;
+
+	eng = &ctx->eng;
+	buf = br_ssl_engine_idle_obuf(eng, &len);
+	if (buf == NULL || len < BR_SSL_TLS13_MLKEM768_OBUF_SIZE) {
+		return 0;
+	}
+	ct = buf + len - BR_MLKEM768_CT_SIZE;
+	br_hmac_drbg_generate(&eng->rng, rnd, sizeof rnd);
+	r = eng->imlkem->encaps(ct, ss, buf, rnd, buf + BR_MLKEM768_EK_SIZE,
+		len - BR_MLKEM768_EK_SIZE - BR_MLKEM768_CT_SIZE);
+	memset(rnd, 0, sizeof rnd);
+	eng->cert_cur = ct;
+	eng->cert_len = BR_MLKEM768_CT_SIZE;
+	return r != 0;
+}
+
+/*
+ * TLS 1.3: key exchange with the client key share (ecdhe_curve and
+ * ecdhe_point, and the output buffer for X25519MLKEM768). Our share
+ * replaces it in ecdhe_point; the shared secret goes to ecdhe_key: for
+ * X25519MLKEM768, that of ML-KEM, then that of X25519 (RFC 10024, section
+ * 4.3). Returned value is 1 on success, 0 if the client share is invalid.
+ */
+static int
+tls13_key_exchange(br_ssl_server_context *ctx)
+{
+	br_ssl_engine_context *eng;
+	const unsigned char *order;
+	unsigned char priv[66], point[133];
+	size_t olen, plen, xoff, xlen, slen, u;
+	unsigned mask, z;
+	uint32_t r;
+	int curve;
+
+	eng = &ctx->eng;
+	curve = eng->ecdhe_curve;
+	order = eng->iec->order(curve, &olen);
+	if (olen > sizeof priv) {
+		return 0;
+	}
+	slen = 0;
+	eng->tls13_group = (uint16_t)curve;
+	if ((ctx->tls13_ch & TLS13_CH_KEM_SHARE) != 0) {
+		if (!tls13_kem_encaps(ctx, ctx->ecdhe_key)) {
+			return 0;
+		}
+		slen = BR_MLKEM768_SS_SIZE;
+		eng->tls13_group = BR_TLS_GROUP_X25519MLKEM768;
+	}
+
+	/*
+	 * Same key generation as for TLS 1.2 (see do_ecdhe_part1()).
+	 */
+	mask = 0xFF;
+	while (mask >= order[0]) {
+		mask >>= 1;
+	}
+	br_hmac_drbg_generate(&eng->rng, priv, olen);
+	priv[0] &= mask;
+	priv[olen - 1] |= 0x01;
+
+	plen = eng->ecdhe_point_len;
+	memcpy(point, eng->ecdhe_point, plen);
+	r = eng->iec->mul(point, plen, priv, olen, curve);
+	xoff = eng->iec->xoff(curve, &xlen);
+	eng->ecdhe_point_len = (unsigned char)eng->iec->mulgen(
+		eng->ecdhe_point, priv, olen, curve);
+	memset(priv, 0, sizeof priv);
+
+	/*
+	 * With X25519, an all-zero shared secret must be rejected (RFC
+	 * 8446, section 7.4.2).
+	 */
+	z = 0;
+	for (u = 0; u < xlen; u ++) {
+		z |= point[xoff + u];
+	}
+	if (!r || z == 0) {
+		return 0;
+	}
+	memcpy(ctx->ecdhe_key + slen, point + xoff, xlen);
+	ctx->ecdhe_key_len = slen + xlen;
+	memset(point, 0, sizeof point);
+	return 1;
+}
+
+/*
+ * TLS 1.3: server CertificateVerify. The policy handler receives the
+ * content to sign (transcript up to the Certificate), not hashed, and
+ * writes the signature in the pad. Returned value is the signature
+ * length, or 0 on error.
+ */
+static size_t
+tls13_server_sign(br_ssl_server_context *ctx)
+{
+	br_ssl_engine_context *eng;
+	const br_hash_class *dig;
+	unsigned char th[64];
+	size_t len;
+	int hash_id;
+
+	eng = &ctx->eng;
+	dig = br_tls13_suite_hash(eng, &hash_id);
+	if (dig == NULL) {
+		return 0;
+	}
+	br_multihash_out(&eng->mhash, hash_id, th);
+	len = br_tls13_cv_content(0, th, br_digest_size(dig), eng->pad);
+	return (*ctx->policy_vtable)->do_sign(ctx->policy_vtable,
+		ctx->sign_hash_id, eng->pad, len, sizeof eng->pad);
+}
+
+#endif
+
 }
 
 \ =======================================================================
@@ -312,6 +610,15 @@ addr-ctx: client_suites_num
 addr-ctx: hashes
 addr-ctx: curves
 addr-ctx: sign_hash_id
+addr-ctx: tls13_ch
+addr-ctx: tls13_hrr_group
+addr-ctx: tls13_hrr_suite
+
+\ Test and set flags of the ClientHello for TLS 1.3.
+: tls13-ch? ( flags -- bool )
+	addr-tls13_ch get16 and 0<> ;
+: tls13-ch! ( flags -- )
+	addr-tls13_ch get16 or addr-tls13_ch set16 ;
 
 \ Get address and length of the client_suites[] buffer. Length is expressed
 \ in bytes.
@@ -443,7 +750,13 @@ cc: set-max-frag-len ( len -- ) {
 		read16 dup 32 < if
 			1 swap << addr-curves get32 or addr-curves set32
 		else
+			[ifdef] tls13
+			0x11EC = if
+				CX 0 1023 { TLS13_CH_KEM_GROUP } tls13-ch!
+			then
+			[else]
 			drop
+			[then]
 		then
 	repeat
 	close-elt
@@ -492,10 +805,12 @@ cc: call-policy-handler ( -- bool ) {
 
 	x = (*CTX->policy_vtable)->choose(
 		CTX->policy_vtable, CTX, &choices);
-	ENG->session.cipher_suite = choices.cipher_suite;
-	CTX->sign_hash_id = choices.algo_id;
-	ENG->chain = choices.chain;
-	ENG->chain_len = choices.chain_len;
+	if (x != 0) {
+		ENG->session.cipher_suite = choices.cipher_suite;
+		CTX->sign_hash_id = choices.algo_id;
+		ENG->chain = choices.chain;
+		ENG->chain_len = choices.chain_len;
+	}
 	T0_PUSHi(-(x != 0));
 }
 
@@ -524,7 +839,121 @@ cc: save-session ( -- ) {
 : skip-ClientHello ( -- )
 	read-handshake-header-core
 	1 = ifnot ERR_UNEXPECTED fail then
-	dup skip-blob drop ;
+	dup skip-blob drop
+	more-incoming-bytes? if ERR_UNEXPECTED fail then ;
+
+\ TLS 1.3: read the Supported Versions extension.
+: read-client-versions ( lim -- lim )
+	CX 0 1023 { TLS13_CH_VERSIONS } tls13-ch!
+	read16 open-elt
+	read8 open-elt
+	begin dup while
+		read16 case
+			0x0304 of CX 0 1023 { TLS13_CH_TLS13 } tls13-ch! endof
+			0x0303 of CX 0 1023 { TLS13_CH_TLS12 } tls13-ch! endof
+		endcase
+	repeat
+	close-elt
+	close-elt ;
+
+\ TLS 1.3: decide what to do with a key share.
+cc: tls13-accept-key-share ( group len -- action ) {
+	size_t len = T0_POP();
+	unsigned group = T0_POP();
+	T0_PUSHi(tls13_accept_key_share(CTX, group, len));
+}
+
+\ TLS 1.3: read the Key Share extension. The best share is stored in
+\ ecdhe_point, and in the output buffer for an ML-KEM encapsulation key.
+: read-client-key-shares ( lim -- lim )
+	CX 0 1023 { TLS13_CH_KEYSHARE } tls13-ch!
+	read16 open-elt
+	read16 open-elt
+	begin dup while
+		read16 { group }
+		read16 { len }
+		group len tls13-accept-key-share
+		case
+			0 of len skip-blob endof
+			1 of addr-ecdhe_point len read-blob endof
+			2 of
+				1184 read-to-obuf
+				addr-ecdhe_point 32 read-blob
+			endof
+			47 fail-alert
+		endcase
+	repeat
+	close-elt
+	close-elt ;
+
+cc: tls13-filter-suites ( -- num ) {
+	T0_PUSH(tls13_filter_suites(CTX));
+}
+
+\ Check the result of the ALPN negotiation.
+: check-ALPN ( -- )
+	addr-selected_protocol get16 0xFFFF = if
+		3 flag? if 120 fail-alert then
+		0 addr-selected_protocol set16
+	then ;
+
+\ TLS 1.3: end of the processing of the ClientHello, when the client
+\ offers TLS 1.3 and we support it. Returned value is true if TLS 1.3 is
+\ selected. It is false if the policy handler has no suitable cipher
+\ suite or key and the client also supports TLS 1.2: the caller then
+\ goes on with TLS 1.2, possibly with the session that was loaded.
+: tls13-select ( ok-compression -- bool )
+	{ ok-compression }
+	0x0303 addr-version_in set16
+	0x0303 addr-version_out set16
+	0x0304 addr-client_max_version set16
+	[ifdef] tls12
+	addr-version get16 { old-version }
+	[then]
+	0x0304 addr-version set16
+
+	\ Without PSK, these two extensions are mandatory (RFC 8446,
+	\ section 9.2).
+	CX 0 1023 { TLS13_CH_GROUPS } tls13-ch?
+	CX 0 1023 { TLS13_CH_SIGALGS } tls13-ch? and
+	ifnot 109 fail-alert then
+
+	\ Translate the cipher suites, and call the policy handler with
+	\ the TLS 1.3 ones only.
+	tls13-filter-suites
+	dup addr-client_suites_num set8
+	{ num }
+	0 begin dup num < while
+		dup 2 << addr-client_suites +
+		dup get16 cipher-suite-to-elements swap 2+ set16
+		1+
+	repeat
+	drop
+	num if call-policy-handler else 0 then
+	ifnot
+		[ifdef] tls12
+		CX 0 1023 { TLS13_CH_TLS12 } tls13-ch?
+		addr-version_min get16 0x0304 < and if
+			old-version addr-version set16
+			0 ret
+		then
+		[then]
+		40 fail-alert
+	then
+
+	\ From now on, the connection is TLS 1.3.
+	1 addr-tls13 set8
+	ok-compression ifnot 47 fail-alert then
+	check-ALPN
+	CX 0 1023 { TLS13_CH_KEYSHARE } tls13-ch? ifnot 109 fail-alert then
+	addr-tls13_hrr_group get16 if
+		\ Second ClientHello: the key share requested, and the
+		\ same cipher suite.
+		addr-ecdhe_point_len get8 0<>
+		addr-cipher_suite get16 addr-tls13_hrr_suite get16 = and
+		ifnot 47 fail-alert then
+	then
+	-1 ;
 
 \ Read ClientHello. If the session is resumed, then -1 is returned.
 : read-ClientHello ( -- resume )
@@ -532,7 +961,11 @@ cc: save-session ( -- ) {
 	read-handshake-header 1 = ifnot ERR_UNEXPECTED fail then
 
 	\ Get maximum protocol version from client.
-	read16 dup { client-version-max } addr-client_max_version set16
+	read16
+	[ifdef] tls12
+	dup { client-version-max }
+	[then]
+	addr-client_max_version set16
 
 	\ Client random.
 	addr-client_random 32 read-blob
@@ -544,8 +977,10 @@ cc: save-session ( -- ) {
 
 	\ Lookup session for resumption. We should do that here because
 	\ we need to verify that the remembered cipher suite is still
-	\ matched by this ClientHello.
+	\ matched by this ClientHello. TLS 1.3 sessions are not resumed.
+	[ifdef] tls12
 	check-resume { resume }
+	[then]
 
 	\ Cipher suites. We read all cipher suites from client, each time
 	\ matching against our own list. We accumulate suites in the
@@ -558,14 +993,17 @@ cc: save-session ( -- ) {
 	\ We also need to identify the pseudo cipher suite for secure
 	\ renegotiation here.
 	read16 open-elt
+	[ifdef] tls12
 	0 { reneg-scsv }
 	0 { resume-suite }
+	[then]
 	addr-len-client_suites dup2 bzero
 	over + { css-off css-max }
 	begin
 		dup while
 		read16 dup { suite }
 
+		[ifdef] tls12
 		\ Check that when resuming a session, the requested
 		\ suite is still valid.
 		resume if
@@ -592,6 +1030,7 @@ cc: save-session ( -- ) {
 				-1 >client-version-max
 			then
 		then
+		[then]
 
 		\ Test whether the suite is supported by the server.
 		scan-suite dup 0< if
@@ -622,9 +1061,14 @@ cc: save-session ( -- ) {
 	repeat
 	drop
 
-	\ Compression methods. We need method 0 (no compression).
+	\ Compression methods. We need method 0 (no compression); in
+	\ TLS 1.3, no other method is allowed.
 	0 { ok-compression }
-	read8 open-elt
+	read8
+	[ifdef] tls13
+	dup 1 = { one-method }
+	[then]
+	open-elt
 	begin dup while
 		read8 ifnot -1 >ok-compression then
 	repeat
@@ -640,6 +1084,15 @@ cc: save-session ( -- ) {
 	0 addr-hashes set32
 	0x800000 addr-curves set32
 
+	\ TLS 1.3 is possible in the first handshake only: 'reneg' is 0
+	\ until the end of the first ClientHello.
+	0 addr-ecdhe_point_len set8
+	[ifdef] tls13
+	addr-version_max get16 0x0304 >= addr-reneg get8 0= and
+	CX 0 1023 { TLS13_CH_ALLOWED } and addr-tls13_ch set16
+	0 addr-tls13_early set16
+	[then]
+
 	\ Process extensions, if any.
 	dup if
 		read16 open-elt
@@ -653,16 +1106,24 @@ cc: save-session ( -- ) {
 				0x0001 of
 					read-client-frag
 				endof
+				[ifdef] tls12
 				\ Secure Renegotiation.
 				0xFF01 of
 					read-client-reneg
 				endof
+				[then]
 				\ Signature Algorithms.
 				0x000D of
+					[ifdef] tls13
+					CX 0 1023 { TLS13_CH_SIGALGS } tls13-ch!
+					[then]
 					read-signatures
 				endof
 				\ Supported Curves.
 				0x000A of
+					[ifdef] tls13
+					CX 0 1023 { TLS13_CH_GROUPS } tls13-ch!
+					[then]
 					read-supported-curves
 				endof
 				\ Supported Point Formats.
@@ -678,6 +1139,36 @@ cc: save-session ( -- ) {
 					read-ALPN-from-client
 				endof
 
+				[ifdef] tls13
+				\ Supported Versions (TLS 1.3).
+				0x002B of
+					CX 0 1023 { TLS13_CH_ALLOWED } tls13-ch? if
+						read-client-versions
+					else
+						read-ignore-16
+					then
+				endof
+
+				\ Early Data (TLS 1.3): not supported. The
+				\ records that the client may have sent are
+				\ dropped; none follow a second ClientHello.
+				0x002A of
+					read-ignore-16
+					addr-tls13_hrr_group get16 ifnot
+						16384 addr-tls13_early set16
+					then
+				endof
+
+				\ Key Share (TLS 1.3).
+				0x0033 of
+					CX 0 1023 { TLS13_CH_ALLOWED } tls13-ch? if
+						read-client-key-shares
+					else
+						read-ignore-16
+					then
+				endof
+				[then]
+
 				\ Other extensions are ignored.
 				drop read-ignore-16 0
 			endcase
@@ -688,6 +1179,28 @@ cc: save-session ( -- ) {
 	\ Close message.
 	close-elt
 
+	[ifdef] tls13
+	\ TLS 1.3, if offered. With supported_versions, the version of the
+	\ header does not count: TLS 1.2 must be in the list too. Then it
+	\ is the version of the client, unless TLS_FALLBACK_SCSV marked it.
+	CX 0 1023 { TLS13_CH_TLS13 } tls13-ch? if
+		ok-compression one-method and tls13-select if 0 ret then
+	else
+		CX 0 1023 { TLS13_CH_VERSIONS } tls13-ch? if
+			CX 0 1023 { TLS13_CH_TLS12 } tls13-ch? ifnot
+				0x0303 addr-version_out set16
+				70 fail-alert
+			then
+			[ifdef] tls12
+			client-version-max 0< ifnot
+				0x0303 >client-version-max
+			then
+			[then]
+		then
+	then
+	[then]
+
+	[ifdef] tls12
 	\ Cancel session resumption if the cipher suite was not found.
 	resume resume-suite and >resume
 
@@ -700,6 +1213,7 @@ cc: save-session ( -- ) {
 	\ alert with that version. We still reject versions lower than our
 	\ configured minimum, and than TLS 1.2 (TLS 1.0 and 1.1 are not
 	\ implemented).
+	\ The TLS 1.3 version number is not valid in the header.
 	\ As a special case, in case of undue downgrade, we send a specific
 	\ alert (see RFC 7507). Note that this case may happen only if
 	\ we would otherwise accept the client's version.
@@ -709,8 +1223,10 @@ cc: save-session ( -- ) {
 	then
 	addr-version_max get16
 	dup client-version-max > if drop client-version-max then
+	dup 0x0303 > if drop 0x0303 then
 	dup 0x0300 < if ERR_BAD_VERSION fail then
 	dup 0x0303 < client-version-max addr-version_min get16 < or if
+		addr-version_out set16
 		70 fail-alert
 	then
 	\ If resuming the session, then enforce the previously negotiated
@@ -775,7 +1291,7 @@ cc: save-session ( -- ) {
 	addr-client_suites dup >css-off
 	begin dup css-max < while
 		dup get16 dup cipher-suite-to-elements
-		\ The server does not implement TLS 1.3: drop its suites.
+		\ This is a TLS 1.2 handshake: drop the TLS 1.3 suites.
 		dup 12 >> 5 = if
 			2drop 0 dup
 		then
@@ -798,18 +1314,31 @@ cc: save-session ( -- ) {
 	then
 	addr-client_suites_num set8
 
-	\ Check ALPN.
-	addr-selected_protocol get16 0xFFFF = if
-		3 flag? if 120 fail-alert then
-		0 addr-selected_protocol set16
-	then
+	check-ALPN
 
 	\ Call policy handler to obtain the cipher suite and other
 	\ parameters.
 	call-policy-handler ifnot 40 fail-alert then
 
 	\ We are not resuming a session.
-	0 ;
+	0
+	[else]
+	\ TLS 1.3 was not offered, or not possible.
+	0x0303 addr-version_out set16
+	70 fail-alert
+	[then] ;
+
+\ In a TLS 1.2 ServerHello, end the server random with the downgrade
+\ sentinel (RFC 8446, section 4.1.3) if we support TLS 1.3, unless it was
+\ offered: we could not select it with this certificate, and the client
+\ would take the sentinel for an attack.
+cc: tls13-downgrade-sentinel ( -- ) {
+	if (ENG->version_max >= BR_TLS13
+		&& (CTX->tls13_ch & TLS13_CH_TLS13) == 0)
+	{
+		memcpy(ENG->server_random + 24, "DOWNGRD\x01", 8);
+	}
+}
 
 \ Write ServerHello.
 : write-ServerHello ( initial -- )
@@ -844,6 +1373,9 @@ cc: save-session ( -- ) {
 	\ Server random
 	addr-server_random 4 bzero
 	addr-server_random 4 + 28 mkrand
+	[ifdef] tls13
+	initial if tls13-downgrade-sentinel then
+	[then]
 	addr-server_random 32 write-blob
 
 	\ Session ID
@@ -1043,6 +1575,19 @@ cc: copy-dn-chunk ( -- len ) {
 	T0_PUSH(clen);
 }
 
+\ Write the trust anchor names, with the length of the list.
+: write-ta-names ( -- )
+	ta-names-total-length write16
+	begin-ta-name-list
+	begin
+		begin-ta-name
+		dup 0< if drop ret then write16
+		begin copy-dn-chunk dup while
+			addr-pad swap write-blob
+		repeat
+		drop
+	again ;
+
 \ Write a CertificateRequest message.
 : write-CertificateRequest ( -- )
 	\ The list of client authentication types includes:
@@ -1073,16 +1618,7 @@ cc: copy-dn-chunk ( -- len ) {
 	0 write-list-signhash write16 1 write-list-signhash drop
 
 	\ Trust anchor names
-	ta-names-total-length write16
-	begin-ta-name-list
-	begin
-		begin-ta-name
-		dup 0< if drop ret then write16
-		begin copy-dn-chunk dup while
-			addr-pad swap write-blob
-		repeat
-		drop
-	again ;
+	write-ta-names ;
 
 \ Write the Server Hello Done message.
 : write-ServerHelloDone ( -- )
@@ -1187,6 +1723,211 @@ cc: verify-CV-sig ( sig-len -- err ) {
 
 	close-elt ;
 
+\ TLS 1.3: compute our key share and the shared secret.
+cc: tls13-key-exchange ( -- bool ) {
+	T0_PUSHi(-tls13_key_exchange(CTX));
+}
+
+\ TLS 1.3: secrets of the handshake (transcript up to the ServerHello).
+cc: tls13-handshake-secrets ( -- ) {
+	int r = br_tls13_handshake_secrets(ENG,
+		CTX->ecdhe_key, CTX->ecdhe_key_len);
+	memset(CTX->ecdhe_key, 0, sizeof CTX->ecdhe_key);
+	if (!r) {
+		br_ssl_engine_fail(ENG, BR_ERR_BAD_CIPHER_SUITE);
+		T0_CO();
+	}
+}
+
+\ TLS 1.3: write the ServerHello. Its key share is in ecdhe_point, after
+\ the ML-KEM ciphertext (cert_cur) for X25519MLKEM768.
+: tls13-write-ServerHello ( -- )
+	addr-ecdhe_point_len get8
+	addr-tls13_group get16 0x11EC = if 1088 + then { share-len }
+
+	2 write8
+	addr-session_id_len get8 54 + share-len + write24
+	0x0303 write16
+	addr-server_random 32 mkrand
+	addr-server_random 32 write-blob
+	addr-session_id addr-session_id_len get8 write-blob-head8
+	addr-cipher_suite get16 write16
+	0 write8
+
+	\ Extensions: Supported Versions, Key Share.
+	share-len 14 + write16
+	0x002B write16 2 write16 0x0304 write16
+	0x0033 write16 share-len 4 + write16
+	addr-tls13_group get16 write16
+	share-len write16
+	addr-tls13_group get16 0x11EC = if
+		begin copy-cert-chunk dup while
+			addr-pad swap write-blob
+		repeat
+		drop
+	then
+	addr-ecdhe_point addr-ecdhe_point_len get8 write-blob ;
+
+\ TLS 1.3: write the EncryptedExtensions.
+: tls13-write-EncryptedExtensions ( -- )
+	addr-peer_log_max_frag_len get8 if 5 else 0 then
+	{ ext-max-frag-len }
+	addr-selected_protocol get16 dup if 1- copy-protocol-name 7 + then
+	{ ext-ALPN-len }
+	8 write8
+	ext-max-frag-len ext-ALPN-len + dup 2+ write24 write16
+	ext-max-frag-len if
+		0x0001 write16
+		1 write16 addr-peer_log_max_frag_len get8 8 - write8
+	then
+	ext-ALPN-len dup if
+		0x0010 write16
+		4 - dup write16
+		2- dup write16
+		1- addr-pad swap write-blob-head8
+	else
+		drop
+	then ;
+
+\ TLS 1.3: sign the CertificateVerify; the signature goes to the pad.
+\ Returned value is its length, 0 on error.
+cc: tls13-server-sign ( -- sig-len ) {
+	T0_PUSH(tls13_server_sign(CTX));
+}
+
+\ TLS 1.3: write the CertificateVerify.
+: tls13-write-CertificateVerify ( -- )
+	tls13-server-sign dup ifnot ERR_INVALID_ALGORITHM fail then
+	{ sig-len }
+	15 write8 sig-len 4 + write24
+	addr-sign_hash_id get16 write16
+	sig-len write16
+	addr-pad sig-len write-blob ;
+
+\ TLS 1.3: send a dummy change_cipher_spec (middlebox compatibility
+\ mode), if the client asks for it with a session ID.
+: tls13-write-CCS ( -- )
+	addr-session_id_len get8 if
+		20 wait-rectype-out
+		1 write8
+		flush-record
+	then ;
+
+cc: tls13-retry-group ( -- group ) {
+	T0_PUSH(tls13_retry_group(CTX));
+}
+
+\ TLS 1.3: before a HelloRetryRequest, replace the first ClientHello by
+\ its hash in the transcript, and set the random value.
+cc: tls13-start-retry ( -- ) {
+	const br_hash_class *dig;
+	unsigned char th[64];
+	int hash_id;
+
+	dig = br_tls13_suite_hash(ENG, &hash_id);
+	if (dig == NULL) {
+		br_ssl_engine_fail(ENG, BR_ERR_BAD_CIPHER_SUITE);
+		T0_CO();
+	}
+	br_multihash_out(&ENG->mhash, hash_id, th);
+	br_tls13_message_hash(ENG, th, br_digest_size(dig));
+	memcpy(ENG->server_random, br_tls13_hrr_random, 32);
+}
+
+\ TLS 1.3: request a key share for another group, and read the second
+\ ClientHello.
+: tls13-retry ( -- )
+	tls13-retry-group dup ifnot 40 fail-alert then
+	addr-tls13_hrr_group set16
+	addr-cipher_suite get16 addr-tls13_hrr_suite set16
+	tls13-start-retry
+
+	\ HelloRetryRequest: a ServerHello with a special random value,
+	\ and the group only in the Key Share extension.
+	2 write8
+	addr-session_id_len get8 52 + write24
+	0x0303 write16
+	addr-server_random 32 write-blob
+	addr-session_id addr-session_id_len get8 write-blob-head8
+	addr-cipher_suite get16 write16
+	0 write8
+	12 write16
+	0x002B write16 2 write16 0x0304 write16
+	0x0033 write16 2 write16 addr-tls13_hrr_group get16 write16
+	flush-record
+	tls13-write-CCS
+	22 wait-rectype-out
+
+	\ The second ClientHello is read as the first one: 'reneg' too is
+	\ in its initial state. It must still offer TLS 1.3.
+	0 addr-reneg set8
+	read-ClientHello drop
+	more-incoming-bytes? if ERR_UNEXPECTED fail then
+	addr-version get16 0x0304 = ifnot 47 fail-alert then ;
+
+\ TLS 1.3: write a CertificateRequest: empty request context, then the
+\ extensions signature_algorithms and certificate_authorities.
+: tls13-write-CertificateRequest ( -- )
+	ext-signatures-length dup ifnot ERR_BAD_STATE fail then
+	ta-names-total-length + 6 + { ext-len }
+	13 write8 ext-len 3 + write24
+	0 write8
+	ext-len write16
+	write-ext-signatures
+	0x002F write16 ta-names-total-length 2+ write16
+	write-ta-names ;
+
+\ TLS 1.3: read the client Certificate and, unless it is empty, the
+\ CertificateVerify. As in TLS 1.2, flag 2 (tolerate no client
+\ authentication) accepts an empty chain, and a chain that does not
+\ validate, whose signature is then not verified.
+: tls13-read-client-auth ( -- )
+	0 read-Certificate13
+	dup ifnot
+		drop
+		2 flag? ifnot ERR_NO_CLIENT_AUTH fail then
+		ret
+	then
+	dup 0< if
+		2 flag? ifnot neg fail then
+		drop
+		read-handshake-header 15 = ifnot ERR_UNEXPECTED fail then
+		dup skip-blob drop
+		ret
+	then
+	CX 0 63 { BR_KEYTYPE_SIGN } and ifnot ERR_WRONG_KEY_USAGE fail then
+	-1 read-CertificateVerify13 ;
+
+\ TLS 1.3 handshake, after the ClientHello.
+: tls13-handshake ( -- )
+	addr-ecdhe_point_len get8 ifnot tls13-retry then
+	tls13-key-exchange ifnot 47 fail-alert then
+	tls13-write-ServerHello
+	flush-record
+
+	\ The keys change: for the output side, right after flush-record.
+	\ After a HelloRetryRequest, change_cipher_spec was already sent.
+	addr-tls13_hrr_group get16 ifnot tls13-write-CCS then
+	tls13-handshake-secrets
+	0 0 tls13-switch-keys
+	-1 -1 tls13-switch-keys
+	22 wait-rectype-out
+
+	tls13-write-EncryptedExtensions
+	ta-names-total-length if tls13-write-CertificateRequest then
+	write-Certificate13 ifnot ERR_BAD_STATE fail then
+	tls13-write-CertificateVerify
+	0 write-Finished13
+	flush-record
+	tls13-app-secrets
+	0 0 tls13-switch-keys
+
+	\ Client flight.
+	ta-names-total-length if tls13-read-client-auth then
+	-1 read-Finished13
+	tls13-client-app-secret
+	-1 -1 tls13-switch-keys ;
+
 \ Send a HelloRequest.
 : send-HelloRequest ( -- )
 	flush-record
@@ -1200,9 +1941,30 @@ cc: verify-CV-sig ( sig-len -- err ) {
 	0 addr-application_data set8
 	22 addr-record_type_out set8
 	0 addr-selected_protocol set16
+	0 addr-tls13_group set16
+	[ifdef] tls13
+	0 addr-tls13_hrr_group set16
+	[then]
 	multihash-init
 	read-ClientHello
 	more-incoming-bytes? if ERR_UNEXPECTED fail then
+
+	\ TLS 1.3 has a separate code path.
+	[ifdef] tls13
+	[ifdef] tls12
+	addr-tls13 get8 if
+	[then]
+		2drop
+		tls13-handshake
+	[ifdef] tls12
+		1 addr-application_data set8
+		23 addr-record_type_out set8
+		ret
+	then
+	[then]
+	[then]
+
+	[ifdef] tls12
 	if
 		\ Session resumption
 		write-ServerHello
@@ -1256,6 +2018,7 @@ cc: verify-CV-sig ( sig-len -- err ) {
 		0 write-CCS-Finished
 		save-session
 	then
+	[then]
 	1 addr-application_data set8
 	23 addr-record_type_out set8 ;
 
@@ -1263,6 +2026,12 @@ cc: verify-CV-sig ( sig-len -- err ) {
 : main ( -- ! )
 	\ Perform initial handshake.
 	-1 do-handshake
+
+	\ TLS 1.3 has its own post-handshake processing.
+	[ifndef] tls12 0 tls13-main-loop [else]
+	[ifdef] tls13
+	addr-tls13 get8 if 0 tls13-main-loop then
+	[then]
 
 	begin
 		\ Wait for further invocation. At that point, we should
@@ -1302,4 +2071,5 @@ cc: verify-CV-sig ( sig-len -- err ) {
 			ERR_UNEXPECTED fail
 		endcase
 	again
+	[then]
 	;

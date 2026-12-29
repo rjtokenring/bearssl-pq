@@ -14,7 +14,7 @@ LLVMFuzzerTestOneInput(const uint8_t *data, size_t len)
 {
 	static fz_client c;
 
-	if (!fz_client13_setup(&c, 1)) {
+	if (!fz_client13_setup(&c, 0, 1)) {
 		__builtin_trap();
 	}
 	fz_run_engine(&c.sc.eng, data, len);
