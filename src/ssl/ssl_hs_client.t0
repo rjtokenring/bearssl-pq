@@ -834,11 +834,14 @@ addr-ctx: tls13_kem
 		0
 	then ;
 
-\ Group for the TLS 1.3 key share: X25519 if supported, else P-256.
+\ Group for the TLS 1.3 key share: the first supported one among X25519,
+\ P-256, P-384 and P-521.
 : tls13-key-share-group ( -- curve )
 	supported-curves
 	dup 0x20000000 and if drop 29 ret then
-	0x00800000 and if 23 ret then
+	dup 0x00800000 and if drop 23 ret then
+	dup 0x01000000 and if drop 24 ret then
+	0x02000000 and if 25 ret then
 	0 ;
 
 \ Generate the TLS 1.3 key share (public value in the pad); push the

@@ -346,8 +346,9 @@
 #error "BR_ENABLE_ECDSA needs one of the BR_ENABLE_SECP* curves"
 #endif
 #if !BR_ENABLE_SECP256R1 && !BR_ENABLE_X25519 \
-	&& (BR_ENABLE_TLS13 || (!BR_ENABLE_SECP384R1 && !BR_ENABLE_SECP521R1))
-#error "BR_ENABLE_SECP256R1 or BR_ENABLE_X25519 is needed (key exchange)"
+	&& !BR_ENABLE_SECP384R1 && !BR_ENABLE_SECP521R1
+#error "BR_ENABLE_X25519 or one of the BR_ENABLE_SECP* curves is needed \
+(key exchange)"
 #endif
 #if !BR_ENABLE_AES_GCM && !BR_ENABLE_CHACHA20_POLY1305 \
 	&& (BR_ENABLE_TLS13 || (!BR_ENABLE_AES_CBC \

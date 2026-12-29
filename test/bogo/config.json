@@ -1,8 +1,5 @@
 {
   "DisabledTests": {
-    "CheckLeafCurve-TLS13": "BUG: TLS 1.3 is offered without a key share for P-384 or P-521 alone",
-    "CurveTest-Client-P-384-*": "BUG: TLS 1.3 is offered without a key share for P-384 or P-521 alone",
-    "CurveTest-Client-P-521-*": "BUG: TLS 1.3 is offered without a key share for P-384 or P-521 alone",
     "*TLS1": "TLS 1.0 is not implemented",
     "*TLS1-*": "TLS 1.0 is not implemented",
     "*TLS11*": "TLS 1.1 is not implemented",
@@ -30,6 +27,7 @@
     "CheckClientCertificateTypes": "TLS 1.2 certificate types are taken from the signature algorithms",
     "CertificateVerificationSoftFail-*": "a verification failure is always fatal",
     "MLKEMKeyShareIncluded*": "the library has its own order of preference for the groups",
+    "CheckLeafCurve": "the shim applies the groups of the test to the key exchange, not to the certificates",
     "LargeMessage": "the test sends a chain of unrelated certificates, refused as such",
     "PointFormat-Client-MissingUncompressed": "the point formats of the server are ignored",
     "Client-RejectJDK11DowngradeRandom": "workaround of BoringSSL for a bug of JDK 11",

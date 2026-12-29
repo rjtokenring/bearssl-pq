@@ -211,6 +211,15 @@ if build rsa "-DBR_ENABLE_ECDSA=0 $NO_P384P521 -DBR_ENABLE_SECP256R1=0"; then
 	absent "br_ecdsa_|br_ec_p256_|br_ec_prime_"
 fi
 
+# P-384 and P-521 are the only groups: no HelloRetryRequest with P-384.
+if build p384p521 "-DBR_ENABLE_X25519=0 -DBR_ENABLE_SECP256R1=0"; then
+	try yes rsa "$T13 -groups P-384"
+	try yes rsa "$T13 -groups P-521"
+	try yes rsa "$T12 -groups P-384"
+	try no rsa "$T13 -groups X25519:P-256"
+	absent "br_ec_p256_|br_ec_c25519_"
+fi
+
 if build chapol "$NO_GCM $NO_CCM $NO_CBC"; then
 	try yes ec $T13
 	try yes rsa $T12
@@ -243,7 +252,7 @@ reject() {
 reject "-DBR_ENABLE_TLS12=0 -DBR_ENABLE_TLS13=0"
 reject "-DBR_ENABLE_RSA=0 -DBR_ENABLE_ECDSA=0"
 reject "$NO_P384P521 -DBR_ENABLE_SECP256R1=0"
-reject "-DBR_ENABLE_X25519=0 -DBR_ENABLE_SECP256R1=0"
+reject "-DBR_ENABLE_ECDSA=0 $NO_P384P521 -DBR_ENABLE_X25519=0 -DBR_ENABLE_SECP256R1=0"
 reject "-DBR_ENABLE_TLS12=0 $NO_GCM $NO_CHAPOL"
 reject "$NO_GCM $NO_CHAPOL"
 reject "-DBR_ENABLE_TLS13=0 -DBR_ENABLE_ECDSA=0 $NO_GCM $NO_CHAPOL $NO_CBC"
