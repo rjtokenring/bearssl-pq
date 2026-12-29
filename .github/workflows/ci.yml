@@ -3,8 +3,9 @@
 #   ASan and UBSan) and macOS; no compiler warning on Linux;
 # - t0: the generated C files match the .t0 sources, and the T0 stack
 #   depths fit the contexts (tools/t0comp/regen.sh --check);
-# - interop: test/tls13/interop.sh against OpenSSL 3.5 (Debian trixie;
-#   the Ubuntu runners have OpenSSL 3.0), plain and with sanitizers;
+# - interop: test/tls13/interop.sh and interop_server.sh against OpenSSL
+#   3.5 (Debian trixie; the Ubuntu runners have OpenSSL 3.0), plain and
+#   with sanitizers;
 #   also test/config/config.sh: the library built without some of the
 #   algorithms (BR_ENABLE_* flags);
 # - bogo: the TLS test suite of BoringSSL against the client, with
@@ -106,6 +107,8 @@ jobs:
           openssl version
           NO_SKIP=1 BRSSL=build/brssl sh test/sanrun.sh \
             sh test/tls13/interop.sh
+          BRSSL=build/brssl sh test/sanrun.sh \
+            sh test/tls13/interop_server.sh
       - name: Compile-time configurations
         if: matrix.conf == 'Unix'
         run: sh test/config/config.sh

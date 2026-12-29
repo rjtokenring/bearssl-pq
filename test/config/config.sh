@@ -141,6 +141,16 @@ interop() {
 	result $? "$name: interop.sh $1*: $n cases"
 }
 
+# interop_server CASE...: these cases of test/tls13/interop_server.sh,
+# with the brssl built by interop().
+interop_server() {
+	BRSSL="$WORK/$name/brssl" OPENSSL="$OPENSSL" \
+		sh "$ROOT/test/tls13/interop_server.sh" "$@" > "$WORK/is" 2>&1
+	grep -v '^PASS\|passed' "$WORK/is"
+	[ "$(grep -c '^PASS' "$WORK/is")" = $# ]
+	result $? "$name: interop_server.sh: $# cases"
+}
+
 T12=-tls1_2
 T13=-tls1_3
 NO_CBC="-DBR_ENABLE_AES_CBC=0"
@@ -191,6 +201,7 @@ if build tls12 "-DBR_ENABLE_TLS13=0"; then
 	try no ec $T13
 	absent "br_sslrec_in_gcm13|br_sslrec_in_chapol13|br_rsa_i.*_pss|br_tls13_"
 	interop tls12- rsa-pss
+	interop_server tls12-client tls12-client-rsa tls12-server tls12-mtls
 fi
 
 if build tls13 "-DBR_ENABLE_TLS12=0"; then
@@ -200,6 +211,9 @@ if build tls13 "-DBR_ENABLE_TLS12=0"; then
 	absent "br_sslrec_in_ccm|br_sslrec_in_cbc|br_aes_.*cbcdec|br_sha1_"
 	absent "br_sslrec_in_gcm_|br_sslrec_in_chapol_|br_tls_phash|br_tls12_"
 	interop tls13-
+	interop_server ec-aes-128-gcm rsa-chacha20-poly1305 default-group \
+		hrr-hybrid mtls-ec mtls-missing keyupdate-requested alpn \
+		tls13-only
 fi
 
 if build rsa "-DBR_ENABLE_ECDSA=0 $NO_P384P521 -DBR_ENABLE_SECP256R1=0"; then
