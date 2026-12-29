@@ -218,8 +218,8 @@ GitHub Actions runs them at every push.
 
 ## Documents
 
-- [PQ-ROADMAP.md](PQ-ROADMAP.md): goals, decisions, measurements, what is
-  left to do.
+- [docs/notes.md](docs/notes.md): design decisions, what is left to do.
+- [docs/measurements.md](docs/measurements.md): time, stack, flash and RAM.
 - [docs/tls13-client-design.md](docs/tls13-client-design.md): how the TLS
   1.3 client works.
 - [README.txt](README.txt): the original README of BearSSL.

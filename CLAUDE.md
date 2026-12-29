@@ -1,7 +1,8 @@
 # bearssl-pq — working rules
 
 Fork of BearSSL adding TLS 1.3 and post-quantum key exchange for
-microcontrollers. Goals and phases: `PQ-ROADMAP.md`.
+microcontrollers. Decisions and open work: `docs/notes.md`;
+measurements: `docs/measurements.md`.
 
 ## Commits: small and readable
 
