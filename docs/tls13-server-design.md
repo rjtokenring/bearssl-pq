@@ -102,7 +102,7 @@ TLS 1.2 only, TLS 1.3 only.
 - [x] 2 code shared with the client out of `ssl_hs_client.t0`
 - [x] 3 handshake with X25519 and the NIST curves
 - [x] 4 HelloRetryRequest
-- [ ] 5 X25519MLKEM768
+- [x] 5 X25519MLKEM768
 - [ ] 6 client certificates
 - [ ] 7 KeyUpdate
 - [ ] 8 variants, profiles, `brssl server`

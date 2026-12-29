@@ -11916,6 +11916,35 @@ s13_check(const char *banner, unsigned version, int group)
 	s13_data(banner, &rn_sc.eng, &rn_cc.eng);
 }
 
+/*
+ * X25519MLKEM768: the input buffer of the client has 'cilen' bytes, the
+ * server output buffer 'solen' bytes, or it is shared with the input
+ * buffer if 'solen' is 0. The expected group is 'group'.
+ */
+static void
+s13_hybrid(const char *banner, unsigned suite,
+	size_t cilen, size_t solen, int group)
+{
+	s13_init(1, NULL, suite);
+	br_ssl_client_set_mlkem768(&rn_cc, &br_mlkem768_portable,
+		mh_dk, BR_MLKEM768_DK_SIZE);
+	br_ssl_engine_set_buffers_bidi(&rn_cc.eng, rn_cbuf, cilen,
+		rn_cbuf + cilen, sizeof rn_cbuf - cilen);
+	br_ssl_server_set_mlkem768(&rn_sc, &br_mlkem768_portable);
+	if (solen == 0) {
+		br_ssl_engine_set_buffer(&rn_sc.eng,
+			rn_sbuf, BR_SSL_BUFSIZE_MONO, 0);
+	} else {
+		br_ssl_engine_set_buffers_bidi(&rn_sc.eng,
+			rn_sbuf, BR_SSL_BUFSIZE_INPUT,
+			rn_sbuf + BR_SSL_BUFSIZE_INPUT, solen);
+	}
+	s13_start(banner);
+	s13_check(banner, BR_TLS13, group);
+	printf(".");
+	fflush(stdout);
+}
+
 /* A policy handler that only knows TLS 1.2, as those written for BearSSL. */
 static const br_ssl_server_policy_class **s13_policy;
 static int s13_calls;
@@ -12032,6 +12061,23 @@ test_TLS13_server(void)
 	}
 	printf(".");
 	fflush(stdout);
+
+	/*
+	 * X25519MLKEM768: all suites, smallest output buffer, small
+	 * records; then X25519 if the output buffer is not suitable.
+	 */
+	for (u = 0; u < sizeof suites / sizeof suites[0]; u ++) {
+		s13_hybrid("hybrid", suites[u], BR_SSL_BUFSIZE_INPUT,
+			BR_SSL_BUFSIZE_OUTPUT, BR_TLS_GROUP_X25519MLKEM768);
+	}
+	s13_hybrid("hybrid, small buffer", 0, BR_SSL_BUFSIZE_INPUT,
+		BR_SSL_TLS13_MLKEM768_OBUF_SIZE, BR_TLS_GROUP_X25519MLKEM768);
+	s13_hybrid("hybrid, small records", 0, 512 + 325,
+		BR_SSL_TLS13_MLKEM768_OBUF_SIZE, BR_TLS_GROUP_X25519MLKEM768);
+	s13_hybrid("hybrid, short buffer", 0, BR_SSL_BUFSIZE_INPUT,
+		BR_SSL_TLS13_MLKEM768_OBUF_SIZE - 1, BR_EC_curve25519);
+	s13_hybrid("hybrid, shared buffer", 0, BR_SSL_BUFSIZE_INPUT,
+		0, BR_EC_curve25519);
 
 	/* Extensions of the EncryptedExtensions message. */
 	s13_init(1, NULL, 0);

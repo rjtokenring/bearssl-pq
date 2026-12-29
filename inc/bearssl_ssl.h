@@ -77,7 +77,8 @@ extern "C" {
  *
  * ML-KEM works in the idle output buffer: its work buffer, with the
  * encapsulation key at the end of the output buffer (key generation),
- * or after the ciphertext (decapsulation).
+ * after the ciphertext (decapsulation), or between the encapsulation key
+ * and the ciphertext (encapsulation).
  */
 #define BR_SSL_TLS13_MLKEM768_OBUF_SIZE   (BR_MLKEM768_EK_SIZE \
 	+ BR_MLKEM768_TMP_WORK_BUFFER_SIZE)
@@ -1827,7 +1828,8 @@ br_ssl_engine_get_ec(br_ssl_engine_context *cc)
  * \brief Get the ML-KEM-768 implementation configured in the provided
  * engine.
  *
- * A client sets it with `br_ssl_client_set_mlkem768()`.
+ * A client sets it with `br_ssl_client_set_mlkem768()`, a server with
+ * `br_ssl_server_set_mlkem768()`.
  *
  * \param cc   SSL engine context.
  * \return  the ML-KEM-768 implementation (or `NULL`).
@@ -3889,6 +3891,36 @@ void br_ssl_server_set_single_rsa(br_ssl_server_context *cc,
  */
 void br_ssl_server_set_single_rsa_pss(br_ssl_server_context *cc,
 	br_rsa_pss_sign irsapsssign);
+
+/**
+ * \brief Enable the X25519MLKEM768 hybrid key exchange (TLS 1.3).
+ *
+ * With an ML-KEM-768 implementation, a TLS 1.3 server selects the hybrid
+ * key exchange X25519MLKEM768 (RFC 10024) when the client sends a key
+ * share for it. A key share for another supported group is used rather
+ * than asking for the hybrid with a HelloRetryRequest. The hybrid also
+ * needs:
+ *
+ *  - X25519 in the EC implementation;
+ *
+ *  - separate input and output buffers, with an output buffer of at
+ *    least `BR_SSL_TLS13_MLKEM768_OBUF_SIZE` bytes (the default
+ *    `BR_SSL_BUFSIZE_OUTPUT` is enough). ML-KEM works in the output
+ *    buffer while it is idle. With a shared (mono) buffer, or a smaller
+ *    output buffer, the server ignores the hybrid key share.
+ *
+ * Contrary to `br_ssl_client_set_mlkem768()`, there is no other buffer:
+ * the server has no decapsulation key.
+ *
+ * \param cc       server context.
+ * \param imlkem   ML-KEM-768 implementation (or `NULL`).
+ */
+static inline void
+br_ssl_server_set_mlkem768(br_ssl_server_context *cc,
+	const br_mlkem768_impl *imlkem)
+{
+	cc->eng.imlkem = imlkem;
+}
 
 /**
  * \brief Set the server certificate chain and key (single EC case).

@@ -304,13 +304,33 @@ verify_CV_sig(br_ssl_server_context *ctx, size_t sig_len)
 #define TLS13_CH_TLS13      0x04  /* supported_versions has TLS 1.3 */
 #define TLS13_CH_TLS12      0x08  /* supported_versions has TLS 1.2 */
 #define TLS13_CH_KEYSHARE   0x10  /* key_share was present */
+#define TLS13_CH_KEM_GROUP  0x20  /* supported_groups has X25519MLKEM768 */
+#define TLS13_CH_KEM_SHARE  0x40  /* X25519MLKEM768 key share stored */
+
+/*
+ * TLS 1.3: test whether X25519MLKEM768 can be used. ML-KEM works in the
+ * output buffer, which must be idle and large enough.
+ */
+static int
+tls13_kem_usable(br_ssl_server_context *ctx)
+{
+	size_t len;
+
+	return ctx->eng.imlkem != NULL && ctx->eng.iec != NULL
+		&& ((ctx->eng.iec->supported_curves >> BR_EC_curve25519) & 1)
+		&& br_ssl_engine_idle_obuf(&ctx->eng, &len) != NULL
+		&& len >= BR_SSL_TLS13_MLKEM768_OBUF_SIZE;
+}
 
 /*
  * TLS 1.3: key share of the ClientHello for 'group', with a value of
  * 'len' bytes. Returned value is 1 if the value must be stored in
  * ecdhe_point, 0 to skip it, -1 if it is invalid. The best share is kept:
- * X25519, then P-256, P-384 and P-521. Its curve and length go to
- * ecdhe_curve and ecdhe_point_len (0 as long as there is none). After a
+ * X25519MLKEM768, X25519, then P-256, P-384 and P-521. Its curve and
+ * length go to ecdhe_curve and ecdhe_point_len (0 as long as there is
+ * none). For X25519MLKEM768, returned value is 2: the ML-KEM
+ * encapsulation key must be stored at the start of the output buffer, and
+ * the X25519 value that follows in ecdhe_point. After a
  * HelloRetryRequest, only the group requested is accepted.
  */
 static int
@@ -320,10 +340,25 @@ tls13_accept_key_share(br_ssl_server_context *ctx, unsigned group, size_t len)
 	size_t glen;
 
 	eng = &ctx->eng;
+	if ((ctx->tls13_hrr_group != 0 && group != ctx->tls13_hrr_group)
+		|| (ctx->tls13_ch & TLS13_CH_KEM_SHARE) != 0)
+	{
+		return 0;
+	}
+	if (group == BR_TLS_GROUP_X25519MLKEM768) {
+		if (!tls13_kem_usable(ctx)) {
+			return 0;
+		}
+		if (len != BR_MLKEM768_EK_SIZE + 32) {
+			return -1;
+		}
+		ctx->tls13_ch |= TLS13_CH_KEM_SHARE;
+		eng->ecdhe_curve = BR_EC_curve25519;
+		eng->ecdhe_point_len = 32;
+		return 2;
+	}
 	if (eng->iec == NULL || group >= 32
-		|| ((eng->iec->supported_curves >> group) & 1) == 0
-		|| (ctx->tls13_hrr_group != 0
-		&& group != ctx->tls13_hrr_group))
+		|| ((eng->iec->supported_curves >> group) & 1) == 0)
 	{
 		return 0;
 	}
@@ -344,7 +379,8 @@ tls13_accept_key_share(br_ssl_server_context *ctx, unsigned group, size_t len)
 
 /*
  * TLS 1.3: group to request with a HelloRetryRequest, among those of the
- * client (field curves). Same order of preference as for the key shares.
+ * client (field curves, and TLS13_CH_KEM_GROUP for X25519MLKEM768). Same
+ * order of preference as for the key shares.
  * Returned value is 0 if there is no common group.
  */
 static unsigned
@@ -357,6 +393,11 @@ tls13_retry_group(br_ssl_server_context *ctx)
 	uint32_t curves;
 	size_t u;
 
+	if ((ctx->tls13_ch & TLS13_CH_KEM_GROUP) != 0
+		&& tls13_kem_usable(ctx))
+	{
+		return BR_TLS_GROUP_X25519MLKEM768;
+	}
 	curves = ctx->eng.iec == NULL ? 0
 		: ctx->curves & ctx->eng.iec->supported_curves;
 	for (u = 0; u < sizeof groups; u ++) {
@@ -410,10 +451,43 @@ tls13_filter_suites(br_ssl_server_context *ctx)
 }
 
 /*
+ * TLS 1.3: ML-KEM part of X25519MLKEM768. The encapsulation key is at
+ * the start of the output buffer; the ciphertext goes to its end, with
+ * the work buffer between them. The ServerHello, which is much shorter
+ * than the work buffer, is then written from the start: it can read the
+ * ciphertext from cert_cur and cert_len. The shared secret goes to 'ss'.
+ * Returned value is 1 on success, 0 if the encapsulation key is invalid.
+ */
+static int
+tls13_kem_encaps(br_ssl_server_context *ctx, unsigned char *ss)
+{
+	br_ssl_engine_context *eng;
+	unsigned char rnd[BR_MLKEM768_RAND_SIZE];
+	unsigned char *buf, *ct;
+	size_t len;
+	uint32_t r;
+
+	eng = &ctx->eng;
+	buf = br_ssl_engine_idle_obuf(eng, &len);
+	if (buf == NULL || len < BR_SSL_TLS13_MLKEM768_OBUF_SIZE) {
+		return 0;
+	}
+	ct = buf + len - BR_MLKEM768_CT_SIZE;
+	br_hmac_drbg_generate(&eng->rng, rnd, sizeof rnd);
+	r = eng->imlkem->encaps(ct, ss, buf, rnd, buf + BR_MLKEM768_EK_SIZE,
+		len - BR_MLKEM768_EK_SIZE - BR_MLKEM768_CT_SIZE);
+	memset(rnd, 0, sizeof rnd);
+	eng->cert_cur = ct;
+	eng->cert_len = BR_MLKEM768_CT_SIZE;
+	return r != 0;
+}
+
+/*
  * TLS 1.3: key exchange with the client key share (ecdhe_curve and
- * ecdhe_point). Our share replaces it in ecdhe_point; the shared secret
- * goes to ecdhe_key. Returned value is 1 on success, 0 if the client
- * share is invalid.
+ * ecdhe_point, and the output buffer for X25519MLKEM768). Our share
+ * replaces it in ecdhe_point; the shared secret goes to ecdhe_key: for
+ * X25519MLKEM768, that of ML-KEM, then that of X25519 (RFC 10024, section
+ * 4.3). Returned value is 1 on success, 0 if the client share is invalid.
  */
 static int
 tls13_key_exchange(br_ssl_server_context *ctx)
@@ -421,7 +495,7 @@ tls13_key_exchange(br_ssl_server_context *ctx)
 	br_ssl_engine_context *eng;
 	const unsigned char *order;
 	unsigned char priv[66], point[133];
-	size_t olen, plen, xoff, xlen, u;
+	size_t olen, plen, xoff, xlen, slen, u;
 	unsigned mask, z;
 	uint32_t r;
 	int curve;
@@ -431,6 +505,15 @@ tls13_key_exchange(br_ssl_server_context *ctx)
 	order = eng->iec->order(curve, &olen);
 	if (olen > sizeof priv) {
 		return 0;
+	}
+	slen = 0;
+	eng->tls13_group = (uint16_t)curve;
+	if ((ctx->tls13_ch & TLS13_CH_KEM_SHARE) != 0) {
+		if (!tls13_kem_encaps(ctx, ctx->ecdhe_key)) {
+			return 0;
+		}
+		slen = BR_MLKEM768_SS_SIZE;
+		eng->tls13_group = BR_TLS_GROUP_X25519MLKEM768;
 	}
 
 	/*
@@ -463,10 +546,9 @@ tls13_key_exchange(br_ssl_server_context *ctx)
 	if (!r || z == 0) {
 		return 0;
 	}
-	memcpy(ctx->ecdhe_key, point + xoff, xlen);
-	ctx->ecdhe_key_len = xlen;
+	memcpy(ctx->ecdhe_key + slen, point + xoff, xlen);
+	ctx->ecdhe_key_len = slen + xlen;
 	memset(point, 0, sizeof point);
-	eng->tls13_group = (uint16_t)curve;
 	return 1;
 }
 
@@ -652,7 +734,9 @@ cc: set-max-frag-len ( len -- ) {
 		read16 dup 32 < if
 			1 swap << addr-curves get32 or addr-curves set32
 		else
-			drop
+			0x11EC = if
+				CX 0 255 { TLS13_CH_KEM_GROUP } tls13-ch!
+			then
 		then
 	repeat
 	close-elt
@@ -760,7 +844,7 @@ cc: tls13-accept-key-share ( group len -- action ) {
 }
 
 \ TLS 1.3: read the Key Share extension. The best share is stored in
-\ ecdhe_point.
+\ ecdhe_point, and in the output buffer for an ML-KEM encapsulation key.
 : read-client-key-shares ( lim -- lim )
 	CX 0 255 { TLS13_CH_KEYSHARE } tls13-ch!
 	read16 open-elt
@@ -769,12 +853,15 @@ cc: tls13-accept-key-share ( group len -- action ) {
 		read16 { group }
 		read16 { len }
 		group len tls13-accept-key-share
-		dup 0< if ERR_BAD_PARAM fail then
-		if
-			addr-ecdhe_point len read-blob
-		else
-			len skip-blob
-		then
+		case
+			0 of len skip-blob endof
+			1 of addr-ecdhe_point len read-blob endof
+			2 of
+				1184 read-to-obuf
+				addr-ecdhe_point 32 read-blob
+			endof
+			ERR_BAD_PARAM fail
+		endcase
 	repeat
 	close-elt
 	close-elt ;
@@ -1563,9 +1650,11 @@ cc: tls13-handshake-secrets ( -- ) {
 	}
 }
 
-\ TLS 1.3: write the ServerHello. Its key share is in ecdhe_point.
+\ TLS 1.3: write the ServerHello. Its key share is in ecdhe_point, after
+\ the ML-KEM ciphertext (cert_cur) for X25519MLKEM768.
 : tls13-write-ServerHello ( -- )
-	addr-ecdhe_point_len get8 { share-len }
+	addr-ecdhe_point_len get8
+	addr-tls13_group get16 0x11EC = if 1088 + then { share-len }
 
 	2 write8
 	addr-session_id_len get8 54 + share-len + write24
@@ -1582,7 +1671,13 @@ cc: tls13-handshake-secrets ( -- ) {
 	0x0033 write16 share-len 4 + write16
 	addr-tls13_group get16 write16
 	share-len write16
-	addr-ecdhe_point share-len write-blob ;
+	addr-tls13_group get16 0x11EC = if
+		begin copy-cert-chunk dup while
+			addr-pad swap write-blob
+		repeat
+		drop
+	then
+	addr-ecdhe_point addr-ecdhe_point_len get8 write-blob ;
 
 \ TLS 1.3: write the EncryptedExtensions.
 : tls13-write-EncryptedExtensions ( -- )
