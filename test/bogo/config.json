@@ -1,6 +1,5 @@
 {
   "DisabledTests": {
-    "LargePlaintext-TLS13-Padded-*": "BUG: records with more than 2^14 bytes of content and padding are accepted",
     "Client-Sign*-RSA_PKCS1_SHA256_LEGACY-TLS13": "BUG: CertificateRequest with unknown signature algorithms only",
     "CheckLeafCurve-TLS13": "BUG: TLS 1.3 is offered without a key share for P-384 or P-521 alone",
     "CurveTest-Client-P-384-*": "BUG: TLS 1.3 is offered without a key share for P-384 or P-521 alone",

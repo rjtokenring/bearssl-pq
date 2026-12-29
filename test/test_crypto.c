@@ -9980,8 +9980,8 @@ tls13_record_edge_cases(const char *name,
 
 	/* Length limits. */
 	if ((*ic)->check_length(ic, 16) || !(*ic)->check_length(ic, 17)
-		|| !(*ic)->check_length(ic, 16384 + 256)
-		|| (*ic)->check_length(ic, 16384 + 257))
+		|| !(*ic)->check_length(ic, 16384 + 17)
+		|| (*ic)->check_length(ic, 16384 + 18))
 	{
 		fprintf(stderr, "%s: wrong length limits\n", name);
 		exit(EXIT_FAILURE);
