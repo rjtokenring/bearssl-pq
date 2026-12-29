@@ -12333,6 +12333,41 @@ test_TLS13_server(void)
 	printf(".");
 	fflush(stdout);
 
+	/*
+	 * TLS 1.2 or TLS 1.1 in supported_versions, the other one in the
+	 * header, which does not count.
+	 */
+	for (u = 0; u < 2; u ++) {
+		unsigned char ch[SCRIPTED_CH_LEN + 7];
+		int err;
+
+		scripted_client_hello(ch, u == 0 ? 0x0302 : BR_TLS12,
+			BR_TLS_ECDHE_ECDSA_WITH_AES_128_GCM_SHA256);
+		br_enc16be(ch + 3, sizeof ch - 5);
+		ch[8] = sizeof ch - 9;
+		br_enc16be(ch + 50, 17);
+		br_enc16be(ch + SCRIPTED_CH_LEN, 0x002B);
+		br_enc16be(ch + SCRIPTED_CH_LEN + 2, 3);
+		ch[SCRIPTED_CH_LEN + 4] = 2;
+		br_enc16be(ch + SCRIPTED_CH_LEN + 5,
+			u == 0 ? BR_TLS12 : 0x0302);
+		s13_init(1, NULL, 0);
+		if (!br_ssl_server_reset(&rn_sc)) {
+			fprintf(stderr, "supported_versions: reset failed\n");
+			exit(EXIT_FAILURE);
+		}
+		err = feed_records(&rn_sc.eng, ch, sizeof ch);
+		if (err != (u == 0 ? 0 : BR_ERR_SEND_FATAL_ALERT + 70)
+			|| (u == 0 && br_ssl_engine_get_version(&rn_sc.eng)
+			!= BR_TLS12))
+		{
+			fprintf(stderr, "supported_versions: error %d\n", err);
+			exit(EXIT_FAILURE);
+		}
+	}
+	printf(".");
+	fflush(stdout);
+
 	/* Same server context, first in TLS 1.3, then in TLS 1.2. */
 	s13_init(1, NULL, 0);
 	s13_start("reset");
