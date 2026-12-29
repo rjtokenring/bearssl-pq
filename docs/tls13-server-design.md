@@ -54,8 +54,12 @@ TLS 1.3:
 - `do_sign()` then receives, as in that case, the content to sign and
   not its hash: 64 spaces, label, zero byte, transcript hash.
 
-A handler that only knows TLS 1.2 finds no suite and refuses the
-connection: it must keep the maximum version at TLS 1.2.
+A handler that only knows TLS 1.2 finds no suite and returns 0. If the
+client supports TLS 1.2 too, the server then calls it again with the TLS
+1.2 suites: existing handlers, and RSA keys in a secure element that
+cannot make RSA-PSS signatures, keep working. In this case the ServerHello
+has no downgrade sentinel (the client would close the connection): the
+server does not really support TLS 1.3 with that certificate.
 
 ## Server flight
 

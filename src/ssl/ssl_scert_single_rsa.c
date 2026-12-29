@@ -32,13 +32,23 @@ sr_choose(const br_ssl_server_policy_class **pctx,
 	br_ssl_server_policy_rsa_context *pc;
 	const br_suite_translated *st;
 	size_t u, st_num;
-	unsigned hash_id;
+	unsigned hash_id, pss_id;
 	int fh;
 
 	pc = (br_ssl_server_policy_rsa_context *)pctx;
 	st = br_ssl_server_get_client_suites(cc, &st_num);
 	hash_id = br_ssl_choose_hash(br_ssl_server_get_client_hashes(cc));
 	fh = (hash_id != 0);
+
+	/*
+	 * TLS 1.3 needs RSA-PSS: schemes 0x0804 to 0x0806 are bits 20 to
+	 * 22 of the mask. The signature uses the random generator and
+	 * the hash functions of the engine.
+	 */
+	pc->eng = (br_ssl_engine_context *)&cc->eng;
+	pss_id = pc->irsapsssign == 0 ? 0
+		: br_ssl_choose_hash((unsigned)
+			(br_ssl_server_get_client_hashes(cc) >> 16) & 0x70);
 	choices->chain = pc->chain;
 	choices->chain_len = pc->chain_len;
 	for (u = 0; u < st_num; u ++) {
@@ -50,6 +60,15 @@ sr_choose(const br_ssl_server_policy_class **pctx,
 			if ((pc->allowed_usages & BR_KEYTYPE_SIGN) != 0 && fh) {
 				choices->cipher_suite = st[u][0];
 				choices->algo_id = hash_id + 0xFF00;
+				return 1;
+			}
+			break;
+		case BR_SSLKEYX_TLS13:
+			if ((pc->allowed_usages & BR_KEYTYPE_SIGN) != 0
+				&& pss_id != 0)
+			{
+				choices->cipher_suite = st[u][0];
+				choices->algo_id = 0x0800 + pss_id;
 				return 1;
 			}
 			break;
@@ -89,6 +108,25 @@ sr_do_sign(const br_ssl_server_policy_class **pctx,
 	const unsigned char *hash_oid;
 
 	pc = (br_ssl_server_policy_rsa_context *)pctx;
+	if ((algo_id >> 8) == 0x08) {
+		const br_hash_class *hf;
+		br_hash_compat_context hc;
+
+		/*
+		 * TLS 1.3: RSA-PSS, the data is not hashed yet.
+		 */
+		sig_len = (pc->sk->n_bitlen + 7) >> 3;
+		hf = pc->eng == NULL ? NULL
+			: br_multihash_getimpl(&pc->eng->mhash, algo_id & 0xFF);
+		if (pc->irsapsssign == 0 || hf == NULL || len < sig_len) {
+			return 0;
+		}
+		hf->init(&hc.vtable);
+		hf->update(&hc.vtable, data, hv_len);
+		hf->out(&hc.vtable, hv);
+		return pc->irsapsssign(&pc->eng->rng.vtable, hf, hf,
+			hv, br_digest_size(hf), pc->sk, data) ? sig_len : 0;
+	}
 	memcpy(hv, data, hv_len);
 	algo_id &= 0xFF;
 	if (algo_id < br_sha256_ID || algo_id > br_sha512_ID) {
@@ -123,5 +161,24 @@ br_ssl_server_set_single_rsa(br_ssl_server_context *cc,
 	cc->chain_handler.single_rsa.allowed_usages = allowed_usages;
 	cc->chain_handler.single_rsa.irsacore = irsacore;
 	cc->chain_handler.single_rsa.irsasign = irsasign;
+
+	/*
+	 * TLS 1.3 needs RSA-PSS. The default PKCS#1 v1.5 implementation
+	 * computes with the key values in *sk, hence the default RSA-PSS
+	 * implementation can use that key too. Another implementation may
+	 * keep the key elsewhere, e.g. in a secure element.
+	 */
+	cc->chain_handler.single_rsa.irsapsssign =
+		irsasign == br_rsa_pkcs1_sign_get_default()
+		? br_rsa_pss_sign_get_default() : 0;
+	cc->chain_handler.single_rsa.eng = NULL;
 	cc->policy_vtable = &cc->chain_handler.single_rsa.vtable;
+}
+
+/* see bearssl_ssl.h */
+void
+br_ssl_server_set_single_rsa_pss(br_ssl_server_context *cc,
+	br_rsa_pss_sign irsapsssign)
+{
+	cc->chain_handler.single_rsa.irsapsssign = irsapsssign;
 }

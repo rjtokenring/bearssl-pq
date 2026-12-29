@@ -3107,6 +3107,7 @@ void br_ssl_client_set_single_ec(br_ssl_client_context *cc,
  *     | :-- | :----------------------- | :---------- | :----------------------------------------------- |
  *     |  1  | `BR_SSLKEYX_ECDHE_RSA`   | ECDHE_RSA   | ECDHE key exchange, key is RSA (signature)       |
  *     |  2  | `BR_SSLKEYX_ECDHE_ECDSA` | ECDHE_ECDSA | ECDHE key exchange, key is EC (signature)        |
+ *     |  5  | `BR_SSLKEYX_TLS13`       | (none)      | TLS 1.3: any key type                            |
  *
  *   - Bits 8 to 11: symmetric encryption algorithm
  *
@@ -3148,6 +3149,7 @@ typedef uint16_t br_suite_translated[2];
 
 #define BR_SSLKEYX_ECDHE_RSA     1
 #define BR_SSLKEYX_ECDHE_ECDSA   2
+#define BR_SSLKEYX_TLS13         5
 
 #define BR_SSLENC_AES128_CBC     1
 #define BR_SSLENC_AES256_CBC     2
@@ -3211,6 +3213,13 @@ typedef struct {
 	 *
 	 * With both options, the SSL engine refuses MD5, SHA-1 and
 	 * SHA-224 (hash function identifiers 1 to 3).
+	 *
+	 * With TLS 1.3 (the cipher suite is one of those of type
+	 * `BR_SSLKEYX_TLS13`), only the second option is possible. The
+	 * identifier is a SignatureScheme of RFC 8446, section 4.2.3:
+	 * for instance `0x0403` for ECDSA with P-256 and SHA-256,
+	 * `0x0804` for RSA-PSS with SHA-256. The data to sign is the
+	 * content of section 4.4.3, for the CertificateVerify message.
 	 */
 	unsigned algo_id;
 
@@ -3274,6 +3283,11 @@ struct br_ssl_server_policy_class_ {
 	 * This function shall return 1 if appropriate policy choices
 	 * could be made, or 0 if this connection cannot be pursued.
 	 *
+	 * When TLS 1.3 is possible, the callback is first invoked with
+	 * the TLS 1.3 cipher suites only. If it returns 0 and the client
+	 * supports TLS 1.2 too, it is invoked again for TLS 1.2: a
+	 * handler that does not know TLS 1.3 needs no change.
+	 *
 	 * \param pctx      policy context.
 	 * \param cc        SSL server context.
 	 * \param choices   destination structure for the policy choices.
@@ -3319,7 +3333,8 @@ struct br_ssl_server_policy_class_ {
 	 *   - Another value, lower than `0xFF00`. The `data` buffer
 	 *     then contains the raw, non-hashed data to be signed
 	 *     (concatenation of the client and server randoms and
-	 *     ECDH parameters). The callback is responsible to apply
+	 *     ECDH parameters; with TLS 1.3, the content signed in
+	 *     CertificateVerify). The callback is responsible to apply
 	 *     any relevant hashing as part of the signing process.
 	 *
 	 * Returned value is the signature length (in bytes), or 0 on error.
@@ -3356,6 +3371,8 @@ typedef struct {
 	unsigned allowed_usages;
 	br_rsa_private irsacore;
 	br_rsa_pkcs1_sign irsasign;
+	br_rsa_pss_sign irsapsssign;
+	br_ssl_engine_context *eng;
 #endif
 } br_ssl_server_policy_rsa_context;
 
@@ -3824,6 +3841,12 @@ br_ssl_server_set_policy(br_ssl_server_context *cc,
  * signatures only. `BR_KEYTYPE_KEYX` has no effect, and `irsacore` is
  * not used (it can be 0): there is no RSA key exchange.
  *
+ * With TLS 1.3, RSA signatures are RSA-PSS. If `irsasign` is the default
+ * implementation (`br_rsa_pkcs1_sign_get_default()`), then the default
+ * RSA-PSS implementation is set too. With another implementation, the
+ * server selects TLS 1.2, unless an RSA-PSS implementation is set with
+ * `br_ssl_server_set_single_rsa_pss()`.
+ *
  * \param cc               server context.
  * \param chain            server certificate chain to send to the client.
  * \param chain_len        chain length (number of certificates).
@@ -3836,6 +3859,22 @@ void br_ssl_server_set_single_rsa(br_ssl_server_context *cc,
 	const br_x509_certificate *chain, size_t chain_len,
 	const br_rsa_private_key *sk, unsigned allowed_usages,
 	br_rsa_private irsacore, br_rsa_pkcs1_sign irsasign);
+
+/**
+ * \brief Set the RSA-PSS signature implementation for the single RSA
+ * server certificate.
+ *
+ * This is used with TLS 1.3, where RSA signatures are RSA-PSS. Call it
+ * after `br_ssl_server_set_single_rsa()`, which sets the default
+ * implementation or none. The salt comes from the engine random
+ * generator.
+ *
+ * \param cc            server context.
+ * \param irsapsssign   RSA-PSS signature implementation, or 0 for no
+ *                      TLS 1.3 with this key.
+ */
+void br_ssl_server_set_single_rsa_pss(br_ssl_server_context *cc,
+	br_rsa_pss_sign irsapsssign);
 
 /**
  * \brief Set the server certificate chain and key (single EC case).

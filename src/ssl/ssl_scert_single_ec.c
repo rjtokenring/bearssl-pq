@@ -32,11 +32,22 @@ se_choose(const br_ssl_server_policy_class **pctx,
 	br_ssl_server_policy_ec_context *pc;
 	const br_suite_translated *st;
 	size_t u, st_num;
-	unsigned hash_id;
+	unsigned hashes, hash_id, hash13_id;
 
 	pc = (br_ssl_server_policy_ec_context *)pctx;
 	st = br_ssl_server_get_client_suites(cc, &st_num);
-	hash_id = br_ssl_choose_hash(br_ssl_server_get_client_hashes(cc) >> 8);
+	hashes = (unsigned)(br_ssl_server_get_client_hashes(cc) >> 8) & 0xFF;
+	hash_id = br_ssl_choose_hash(hashes);
+
+	/*
+	 * In TLS 1.3, the curve of the key sets the hash function.
+	 */
+	switch (pc->sk == NULL ? 0 : pc->sk->curve) {
+	case BR_EC_secp256r1: hash13_id = br_sha256_ID; break;
+	case BR_EC_secp384r1: hash13_id = br_sha384_ID; break;
+	case BR_EC_secp521r1: hash13_id = br_sha512_ID; break;
+	default:              hash13_id = 0; break;
+	}
 	choices->chain = pc->chain;
 	choices->chain_len = pc->chain_len;
 	for (u = 0; u < st_num; u ++) {
@@ -53,6 +64,16 @@ se_choose(const br_ssl_server_policy_class **pctx,
 				return 1;
 			}
 			break;
+		case BR_SSLKEYX_TLS13:
+			if ((pc->allowed_usages & BR_KEYTYPE_SIGN) != 0
+				&& hash13_id != 0
+				&& ((hashes >> hash13_id) & 1) != 0)
+			{
+				choices->cipher_suite = st[u][0];
+				choices->algo_id = (hash13_id << 8) + 0x03;
+				return 1;
+			}
+			break;
 		}
 	}
 	return 0;
@@ -65,14 +86,28 @@ se_do_sign(const br_ssl_server_policy_class **pctx,
 	br_ssl_server_policy_ec_context *pc;
 	unsigned char hv[64];
 	const br_hash_class *hc;
+	int hashed;
 
-	algo_id &= 0xFF;
+	/*
+	 * In TLS 1.3, the identifier is a signature scheme (0x0403,
+	 * 0x0503 or 0x0603) and the data is not hashed yet.
+	 */
+	hashed = algo_id >= 0xFF00;
+	algo_id = hashed ? algo_id & 0xFF : algo_id >> 8;
 	pc = (br_ssl_server_policy_ec_context *)pctx;
 	hc = br_multihash_getimpl(pc->mhash, algo_id);
 	if (hc == NULL) {
 		return 0;
 	}
-	memcpy(hv, data, hv_len);
+	if (hashed) {
+		memcpy(hv, data, hv_len);
+	} else {
+		br_hash_compat_context ctx;
+
+		hc->init(&ctx.vtable);
+		hc->update(&ctx.vtable, data, hv_len);
+		hc->out(&ctx.vtable, hv);
+	}
 	if (len < 139) {
 		return 0;
 	}
