@@ -712,6 +712,7 @@ cc: save-session ( -- ) {
 	dup client-version-max > if drop client-version-max then
 	dup 0x0300 < if ERR_BAD_VERSION fail then
 	dup 0x0303 < client-version-max addr-version_min get16 < or if
+		addr-version_out set16
 		70 fail-alert
 	then
 	\ If resuming the session, then enforce the previously negotiated

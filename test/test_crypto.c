@@ -11752,6 +11752,49 @@ test_TLS_key_export(void)
 }
 
 /*
+ * A server that refuses the version of the client says so with an alert
+ * in a record that the client can read.
+ */
+static void
+test_TLS_version_alert(void)
+{
+	static const unsigned char dummy_cert[] = { 0x30, 0x00 };
+	static const br_x509_certificate chain = {
+		(unsigned char *)dummy_cert, sizeof dummy_cert
+	};
+
+	printf("Test TLS version alert: ");
+	fflush(stdout);
+	br_ssl_client_init_full(&rn_cc, &rn_xc, NULL, 0);
+	br_ssl_engine_set_versions(&rn_cc.eng, BR_TLS12, BR_TLS12);
+	br_ssl_engine_set_buffer(&rn_cc.eng, rn_cbuf, sizeof rn_cbuf, 1);
+	br_ssl_engine_inject_entropy(&rn_cc.eng, "alert client", 12);
+	br_ssl_server_init_full_rsa(&rn_sc, &chain, 1, &RSA_SK);
+	br_ssl_engine_set_versions(&rn_sc.eng, BR_TLS13, BR_TLS13);
+	br_ssl_engine_set_buffer(&rn_sc.eng, rn_sbuf, sizeof rn_sbuf, 1);
+	br_ssl_engine_inject_entropy(&rn_sc.eng, "alert server", 12);
+	if (!br_ssl_client_reset(&rn_cc, "localhost", 0)
+		|| !br_ssl_server_reset(&rn_sc))
+	{
+		fprintf(stderr, "reset failed\n");
+		exit(EXIT_FAILURE);
+	}
+	rn_pump();
+	if (br_ssl_engine_last_error(&rn_cc.eng)
+		!= BR_ERR_RECV_FATAL_ALERT + 70
+		|| br_ssl_engine_last_error(&rn_sc.eng)
+		!= BR_ERR_SEND_FATAL_ALERT + 70)
+	{
+		fprintf(stderr, "client err=%d, server err=%d\n",
+			br_ssl_engine_last_error(&rn_cc.eng),
+			br_ssl_engine_last_error(&rn_sc.eng));
+		exit(EXIT_FAILURE);
+	}
+	printf("done.\n");
+	fflush(stdout);
+}
+
+/*
  * TLS 1.2: a handshake message that ends its exchange (HelloRequest,
  * refused ClientHello) followed by another byte in the same record. The
  * receiver must fail, not wait for that byte to be read.
@@ -12830,6 +12873,7 @@ static const struct {
 	STU(TLS13_renegotiation),
 	STU(TLS13_fake_session_id),
 	STU(TLS_key_export),
+	STU(TLS_version_alert),
 	STU(TLS12_trailing_bytes),
 	STU(TLS12_client_sign_hash),
 	STU(TLS_no_SHA1_sign),
