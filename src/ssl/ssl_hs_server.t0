@@ -1904,6 +1904,7 @@ cc: tls13-start-retry ( -- ) {
 	0 addr-application_data set8
 	22 addr-record_type_out set8
 	0 addr-selected_protocol set16
+	0 addr-tls13_group set16
 	[ifdef] tls13
 	0 addr-tls13_hrr_group set16
 	[then]

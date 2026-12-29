@@ -12254,6 +12254,22 @@ test_TLS13_server(void)
 	printf(".");
 	fflush(stdout);
 
+	/* Same server context, first in TLS 1.3, then in TLS 1.2. */
+	s13_init(1, NULL, 0);
+	s13_start("reset");
+	s13_check("reset", BR_TLS13, BR_EC_curve25519);
+	br_ssl_engine_set_versions(&rn_cc.eng, BR_TLS12, BR_TLS12);
+	br_ssl_engine_set_buffer(&rn_cc.eng, rn_cbuf, sizeof rn_cbuf, 1);
+	br_ssl_engine_set_buffer(&rn_sc.eng, rn_sbuf, sizeof rn_sbuf, 1);
+	s13_start("reset, TLS 1.2");
+	s13_check("reset, TLS 1.2", BR_TLS12, 0);
+	if (br_ssl_engine_get_tls13_group(&rn_sc.eng) != 0) {
+		fprintf(stderr, "reset, TLS 1.2: old group\n");
+		exit(EXIT_FAILURE);
+	}
+	printf(".");
+	fflush(stdout);
+
 	/* No renegotiation. */
 	s13_init(1, NULL, 0);
 	s13_start("no renegotiation");
