@@ -1,0 +1,229 @@
+{
+  "DisabledTests": {
+    "LargePlaintext-TLS13-Padded-*": "BUG: records with more than 2^14 bytes of content and padding are accepted",
+    "SendUnsolicited*OnCertificate-TLS13": "BUG: the extensions of a certificate are ignored",
+    "SendUnknownExtensionOnCertificate-TLS13": "BUG: the extensions of a certificate are ignored",
+    "TrustAnchors-Unsolicited-Certificate": "BUG: the extensions of a certificate are ignored",
+    "Client-Sign*-RSA_PKCS1_SHA256_LEGACY-TLS13": "BUG: CertificateRequest with unknown signature algorithms only",
+    "CheckLeafCurve-TLS13": "BUG: TLS 1.3 is offered without a key share for P-384 or P-521 alone",
+    "CurveTest-Client-P-384-*": "BUG: TLS 1.3 is offered without a key share for P-384 or P-521 alone",
+    "CurveTest-Client-P-521-*": "BUG: TLS 1.3 is offered without a key share for P-384 or P-521 alone",
+    "TLS13-HelloRetryRequest-Client-*": "BUG: after a HelloRetryRequest, change_cipher_spec is not sent before the second ClientHello",
+    "HelloRetryRequest-*": "BUG: after a HelloRetryRequest, change_cipher_spec is not sent before the second ClientHello",
+    "PartialServerHelloWithHelloRetryRequest": "BUG: after a HelloRetryRequest, change_cipher_spec is not sent before the second ClientHello",
+    "SecondServerHello*-TLS13": "BUG: after a HelloRetryRequest, change_cipher_spec is not sent before the second ClientHello",
+    "SecondHelloRetryRequest-TLS13": "BUG: after a HelloRetryRequest, change_cipher_spec is not sent before the second ClientHello",
+    "HelloRetryRequestCurveMismatch-TLS13": "BUG: after a HelloRetryRequest, change_cipher_spec is not sent before the second ClientHello",
+    "HelloRetryRequestVersionMismatch-TLS13": "BUG: after a HelloRetryRequest, change_cipher_spec is not sent before the second ClientHello",
+    "ClientAuth-*-TLS13-*-PackHandshake": "BUG: the engine is stuck when a record has several messages",
+    "CertificateVerification*-Client-TLS13-*-PackHandshake": "BUG: the engine is stuck when a record has several messages",
+    "Shutdown-Runner-*-PackHandshake": "BUG: the engine is stuck when a record has several messages",
+    "Renegotiate-Client-Packed": "BUG: the engine is stuck when a record has several messages",
+    "SendHalfHelloRequest-*-PackHandshake": "BUG: the engine is stuck when a record has several messages",
+    "TrailingDataWithFinished-*": "BUG: the engine is stuck when a record has several messages",
+    "SendEmptySessionTicket-TLS13": "BUG: malformed tickets are skipped",
+    "*TLS1": "TLS 1.0 is not implemented",
+    "*TLS1-*": "TLS 1.0 is not implemented",
+    "*TLS11*": "TLS 1.1 is not implemented",
+    "*-RSA_WITH_*": "no static RSA key exchange",
+    "RSAKeyUsage-Client-WantEncipherment-*": "no static RSA key exchange",
+    "RSAEphemeralKey": "no static RSA key exchange",
+    "CertificateCipherMismatch-PSS": "no static RSA key exchange",
+    "Resume-Client-CipherMismatch": "no static RSA key exchange",
+    "*SHA1*": "SHA-1 signatures are refused",
+    "*-ML-DSA-*": "no ML-DSA certificates",
+    "ExtendedMasterSecret-*": "no extended master secret (TLS 1.2)",
+    "EMS-Forbidden-TLS13": "no extended master secret (TLS 1.2)",
+    "StrayHelloRequest*": "the runner needs the shim to offer a static RSA suite",
+    "TLS12-NoTicket-NoOffer": "the client offers the session by its ID, without tickets",
+    "SkipNewSessionTicket": "TLS 1.2 tickets are not offered, so not sent",
+    "TrailingMessageData-NewSessionTicket-TLS": "TLS 1.2 tickets are not offered, so not sent",
+    "WrongMessageType-NewSessionTicket-TLS": "TLS 1.2 tickets are not offered, so not sent",
+    "Resume-Client-Mismatch-TLS12-TLS13-TLS": "TLS 1.2 tickets are not offered, so the session is not resumed",
+    "Client-Sign*-RSA_PSS_*-TLS12": "RSA client certificates sign with PKCS#1 v1.5 in TLS 1.2",
+    "Client-Sign-Negotiate-*": "the library has its own order of preference for the client signature",
+    "Client-VerifyDefault-ECDSA_P521_SHA512-*": "P-521 is enabled by default, BoringSSL disables it",
+    "NoCommonAlgorithms": "without a usable signature algorithm, the client sends an empty certificate",
+    "NoCommonAlgorithms-TLS13": "without a usable signature algorithm, the client sends an empty certificate",
+    "CheckClientCertificateTypes": "TLS 1.2 certificate types are taken from the signature algorithms",
+    "CertificateVerificationSoftFail-*": "a verification failure is always fatal",
+    "MLKEMKeyShareIncluded*": "the library has its own order of preference for the groups",
+    "LargeMessage": "the test sends a chain of unrelated certificates, refused as such",
+    "PointFormat-Client-MissingUncompressed": "the point formats of the server are ignored",
+    "Client-RejectJDK11DowngradeRandom": "workaround of BoringSSL for a bug of JDK 11",
+    "KeyUpdate-Requested": "one answer to each request, the test wants one for all",
+    "AppDataAfterChangeCipherSpec-Empty": "empty application data records are ignored in TLS 1.2",
+    "TooManyKeyUpdates": "no limit on the number: the connection can be slowed down, by the authenticated server only",
+    "TooManyChangeCipherSpec-Client-TLS13": "no limit on the number of change_cipher_spec records",
+    "SendEmptyRecords": "no limit on the number of empty records",
+    "SendEmptyRecords-Async": "no limit on the number of empty records",
+    "SendWarningAlerts-TooMany*": "no limit on the number of warning alerts",
+    "SendUserCanceledAlerts-TooMany-TLS13": "no limit on the number of warning alerts",
+    "Alternate*TooMany*": "no limit on the number of empty records and warning alerts",
+    "Renegotiate-Client-Forbidden-1": "renegotiation is refused with a warning alert, BoringSSL closes the connection",
+    "Renegotiate-Client-NoIgnore": "renegotiation is refused with a warning alert, BoringSSL closes the connection",
+    "Renegotiate-Client-Upgrade": "renegotiation is refused with a warning alert, BoringSSL closes the connection",
+    "Shutdown-Shim-HelloRequest-*": "renegotiation is refused with a warning alert, BoringSSL closes the connection",
+    "Renegotiation-CertificateChange*": "the certificate of a renegotiation is validated like the first one, and may differ",
+    "Renegotiation-ForbidALPN": "ALPN is negotiated again in a renegotiation",
+    "TLS13-Client-EmptyTicketFlags": "the extensions of the tickets, which are not used, are not read",
+    "TLS13-Client-NonminimalTicketFlags": "the extensions of the tickets, which are not used, are not read",
+    "TLS13-DuplicateTicketEarlyDataSupport": "the extensions of the tickets, which are not used, are not read"
+  },
+  "ErrorMap": {
+    ":APPLICATION_DATA_ON_SHUTDOWN:": [
+      "BR_ERR_UNEXPECTED"
+    ],
+    ":BAD_ALERT:": [
+      "BR_ERR_RECV_FATAL_ALERT"
+    ],
+    ":BAD_CHANGE_CIPHER_SPEC:": [
+      "BR_ERR_BAD_CCS"
+    ],
+    ":BAD_DECRYPT:": [
+      "BR_ERR_BAD_MAC"
+    ],
+    ":BAD_ECC_CERT:": [
+      "BR_ERR_INVALID_ALGORITHM"
+    ],
+    ":BAD_ECPOINT:": [
+      "BR_ERR_INVALID_ALGORITHM"
+    ],
+    ":BAD_SIGNATURE:": [
+      "BR_ERR_BAD_SIGNATURE"
+    ],
+    ":CANNOT_PARSE_LEAF_CERT:": [
+      "BR_ERR_X509_"
+    ],
+    ":CERTIFICATE_VERIFY_FAILED:": [
+      "BR_ERR_X509_NOT_TRUSTED"
+    ],
+    ":DATA_LENGTH_TOO_LONG:": [
+      "BR_ERR_BAD_MAC",
+      "BR_ERR_BAD_LENGTH"
+    ],
+    ":DECODE_ERROR:": [
+      "BR_ERR_BAD_PARAM",
+      "BR_ERR_BAD_COMPRESSION",
+      "BR_ERR_BAD_HELLO_DONE",
+      "BR_ERR_OVERSIZED_ID",
+      "BR_ERR_UNEXPECTED",
+      "BR_ERR_UNSUPPORTED_VERSION",
+      "BR_ERR_RECV_FATAL_ALERT 42"
+    ],
+    ":DECRYPTION_FAILED_OR_BAD_RECORD_MAC:": [
+      "BR_ERR_BAD_MAC",
+      "BR_ERR_BAD_LENGTH"
+    ],
+    ":DIGEST_CHECK_FAILED:": [
+      "BR_ERR_BAD_FINISHED",
+      "BR_ERR_BAD_PARAM"
+    ],
+    ":DUPLICATE_EXTENSION:": [
+      "BR_ERR_EXTRA_EXTENSION"
+    ],
+    ":EMPTY_HELLO_RETRY_REQUEST:": [
+      "BR_ERR_BAD_HANDSHAKE"
+    ],
+    ":ENCRYPTED_LENGTH_TOO_LONG:": [
+      "BR_ERR_BAD_LENGTH"
+    ],
+    ":ERROR_PARSING_EXTENSION:": [
+      "BR_ERR_BAD_PARAM",
+      "BR_ERR_BAD_SNI",
+      "BR_ERR_EXTRA_EXTENSION",
+      "BR_ERR_RECV_FATAL_ALERT 116"
+    ],
+    ":EXCESS_HANDSHAKE_DATA:": [
+      "BR_ERR_UNEXPECTED"
+    ],
+    ":HANDSHAKE_FAILURE_ON_CLIENT_HELLO:": [
+      "BR_ERR_RECV_FATAL_ALERT 40"
+    ],
+    ":INVALID_ALPN_PROTOCOL:": [
+      "BR_ERR_UNEXPECTED"
+    ],
+    ":INVALID_OUTER_RECORD_TYPE:": [
+      "BR_ERR_BAD_MAC"
+    ],
+    ":KEY_USAGE_BIT_INCORRECT:": [
+      "BR_ERR_WRONG_KEY_USAGE"
+    ],
+    ":MISSING_KEY_SHARE:": [
+      "BR_ERR_BAD_HANDSHAKE"
+    ],
+    ":NO_COMMON_SIGNATURE_ALGORITHMS:": [
+      "BR_ERR_RECV_FATAL_ALERT 116",
+      "BR_ERR_RECV_FATAL_ALERT 42"
+    ],
+    ":PARSE_TLSEXT:": [
+      "BR_ERR_UNEXPECTED"
+    ],
+    ":PEER_DID_NOT_RETURN_A_CERTIFICATE:": [
+      "BR_ERR_BAD_PARAM"
+    ],
+    ":RENEGOTIATION_MISMATCH:": [
+      "BR_ERR_BAD_SECRENEG"
+    ],
+    ":SECOND_SERVERHELLO_VERSION_MISMATCH:": [
+      "BR_ERR_UNEXPECTED",
+      "BR_ERR_UNSUPPORTED_VERSION"
+    ],
+    ":SERVER_ECHOED_INVALID_SESSION_ID:": [
+      "BR_ERR_RESUME_MISMATCH"
+    ],
+    ":SSLV3_ALERT_DECOMPRESSION_FAILURE:": [
+      "BR_ERR_RECV_FATAL_ALERT 30"
+    ],
+    ":TLS13_DOWNGRADE:": [
+      "BR_ERR_DOWNGRADE"
+    ],
+    ":TLSV1_ALERT_RECORD_OVERFLOW:": [
+      "BR_ERR_RECV_FATAL_ALERT 22"
+    ],
+    ":UNEXPECTED_EXTENSION:": [
+      "BR_ERR_EXTRA_EXTENSION",
+      "BR_ERR_UNSUPPORTED_VERSION"
+    ],
+    ":UNEXPECTED_MESSAGE:": [
+      "BR_ERR_UNEXPECTED"
+    ],
+    ":UNEXPECTED_RECORD:": [
+      "BR_ERR_UNEXPECTED",
+      "BR_ERR_BAD_VERSION"
+    ],
+    ":UNKNOWN_ALERT_TYPE:": [
+      "BR_ERR_RECV_FATAL_ALERT"
+    ],
+    ":UNSUPPORTED_ALGORITHM:": [
+      "BR_ERR_X509_UNSUPPORTED"
+    ],
+    ":UNSUPPORTED_COMPRESSION_ALGORITHM:": [
+      "BR_ERR_BAD_COMPRESSION"
+    ],
+    ":UNSUPPORTED_PROTOCOL:": [
+      "BR_ERR_UNSUPPORTED_VERSION"
+    ],
+    ":WRONG_CERTIFICATE_TYPE:": [
+      "BR_ERR_WRONG_KEY_USAGE",
+      "BR_ERR_X509_UNSUPPORTED"
+    ],
+    ":WRONG_CIPHER_RETURNED:": [
+      "BR_ERR_BAD_CIPHER_SUITE"
+    ],
+    ":WRONG_CURVE:": [
+      "BR_ERR_INVALID_ALGORITHM",
+      "BR_ERR_BAD_PARAM"
+    ],
+    ":WRONG_SIGNATURE_TYPE:": [
+      "BR_ERR_INVALID_ALGORITHM",
+      "BR_ERR_X509_UNSUPPORTED"
+    ],
+    ":WRONG_VERSION_NUMBER:": [
+      "BR_ERR_BAD_VERSION"
+    ],
+    "Unexpected SSL_shutdown result: -1 != 1": [
+      "SHIM: unexpected EOF"
+    ]
+  }
+}
