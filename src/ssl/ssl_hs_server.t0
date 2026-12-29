@@ -311,13 +311,15 @@ verify_CV_sig(br_ssl_server_context *ctx, size_t sig_len)
 /*
  * TLS 1.3: content of the ClientHello (field tls13_ch).
  */
-#define TLS13_CH_ALLOWED    0x01  /* TLS 1.3 possible in this handshake */
-#define TLS13_CH_VERSIONS   0x02  /* supported_versions was present */
-#define TLS13_CH_TLS13      0x04  /* supported_versions has TLS 1.3 */
-#define TLS13_CH_TLS12      0x08  /* supported_versions has TLS 1.2 */
-#define TLS13_CH_KEYSHARE   0x10  /* key_share was present */
-#define TLS13_CH_KEM_GROUP  0x20  /* supported_groups has X25519MLKEM768 */
-#define TLS13_CH_KEM_SHARE  0x40  /* X25519MLKEM768 key share stored */
+#define TLS13_CH_ALLOWED    0x001  /* TLS 1.3 possible in this handshake */
+#define TLS13_CH_VERSIONS   0x002  /* supported_versions was present */
+#define TLS13_CH_TLS13      0x004  /* supported_versions has TLS 1.3 */
+#define TLS13_CH_TLS12      0x008  /* supported_versions has TLS 1.2 */
+#define TLS13_CH_KEYSHARE   0x010  /* key_share was present */
+#define TLS13_CH_KEM_GROUP  0x020  /* supported_groups has X25519MLKEM768 */
+#define TLS13_CH_KEM_SHARE  0x040  /* X25519MLKEM768 key share stored */
+#define TLS13_CH_GROUPS     0x080  /* supported_groups was present */
+#define TLS13_CH_SIGALGS    0x100  /* signature_algorithms was present */
 
 /*
  * TLS 1.3: test whether X25519MLKEM768 can be used. ML-KEM works in the
@@ -614,9 +616,9 @@ addr-ctx: tls13_hrr_suite
 
 \ Test and set flags of the ClientHello for TLS 1.3.
 : tls13-ch? ( flags -- bool )
-	addr-tls13_ch get8 and 0<> ;
+	addr-tls13_ch get16 and 0<> ;
 : tls13-ch! ( flags -- )
-	addr-tls13_ch get8 or addr-tls13_ch set8 ;
+	addr-tls13_ch get16 or addr-tls13_ch set16 ;
 
 \ Get address and length of the client_suites[] buffer. Length is expressed
 \ in bytes.
@@ -750,7 +752,7 @@ cc: set-max-frag-len ( len -- ) {
 		else
 			[ifdef] tls13
 			0x11EC = if
-				CX 0 255 { TLS13_CH_KEM_GROUP } tls13-ch!
+				CX 0 1023 { TLS13_CH_KEM_GROUP } tls13-ch!
 			then
 			[else]
 			drop
@@ -842,13 +844,13 @@ cc: save-session ( -- ) {
 
 \ TLS 1.3: read the Supported Versions extension.
 : read-client-versions ( lim -- lim )
-	CX 0 255 { TLS13_CH_VERSIONS } tls13-ch!
+	CX 0 1023 { TLS13_CH_VERSIONS } tls13-ch!
 	read16 open-elt
 	read8 open-elt
 	begin dup while
 		read16 case
-			0x0304 of CX 0 255 { TLS13_CH_TLS13 } tls13-ch! endof
-			0x0303 of CX 0 255 { TLS13_CH_TLS12 } tls13-ch! endof
+			0x0304 of CX 0 1023 { TLS13_CH_TLS13 } tls13-ch! endof
+			0x0303 of CX 0 1023 { TLS13_CH_TLS12 } tls13-ch! endof
 		endcase
 	repeat
 	close-elt
@@ -864,7 +866,7 @@ cc: tls13-accept-key-share ( group len -- action ) {
 \ TLS 1.3: read the Key Share extension. The best share is stored in
 \ ecdhe_point, and in the output buffer for an ML-KEM encapsulation key.
 : read-client-key-shares ( lim -- lim )
-	CX 0 255 { TLS13_CH_KEYSHARE } tls13-ch!
+	CX 0 1023 { TLS13_CH_KEYSHARE } tls13-ch!
 	read16 open-elt
 	read16 open-elt
 	begin dup while
@@ -878,7 +880,7 @@ cc: tls13-accept-key-share ( group len -- action ) {
 				1184 read-to-obuf
 				addr-ecdhe_point 32 read-blob
 			endof
-			ERR_BAD_PARAM fail
+			47 fail-alert
 		endcase
 	repeat
 	close-elt
@@ -910,6 +912,12 @@ cc: tls13-filter-suites ( -- num ) {
 	[then]
 	0x0304 addr-version set16
 
+	\ Without PSK, these two extensions are mandatory (RFC 8446,
+	\ section 9.2).
+	CX 0 1023 { TLS13_CH_GROUPS } tls13-ch?
+	CX 0 1023 { TLS13_CH_SIGALGS } tls13-ch? and
+	ifnot 109 fail-alert then
+
 	\ Translate the cipher suites, and call the policy handler with
 	\ the TLS 1.3 ones only.
 	tls13-filter-suites
@@ -924,7 +932,7 @@ cc: tls13-filter-suites ( -- num ) {
 	num if call-policy-handler else 0 then
 	ifnot
 		[ifdef] tls12
-		CX 0 255 { TLS13_CH_TLS12 } tls13-ch?
+		CX 0 1023 { TLS13_CH_TLS12 } tls13-ch?
 		addr-version_min get16 0x0304 < and if
 			old-version addr-version set16
 			0 ret
@@ -937,7 +945,7 @@ cc: tls13-filter-suites ( -- num ) {
 	1 addr-tls13 set8
 	ok-compression ifnot 47 fail-alert then
 	check-ALPN
-	CX 0 255 { TLS13_CH_KEYSHARE } tls13-ch? ifnot 109 fail-alert then
+	CX 0 1023 { TLS13_CH_KEYSHARE } tls13-ch? ifnot 109 fail-alert then
 	addr-tls13_hrr_group get16 if
 		\ Second ClientHello: the key share requested, and the
 		\ same cipher suite.
@@ -1053,9 +1061,14 @@ cc: tls13-filter-suites ( -- num ) {
 	repeat
 	drop
 
-	\ Compression methods. We need method 0 (no compression).
+	\ Compression methods. We need method 0 (no compression); in
+	\ TLS 1.3, no other method is allowed.
 	0 { ok-compression }
-	read8 open-elt
+	read8
+	[ifdef] tls13
+	dup 1 = { one-method }
+	[then]
+	open-elt
 	begin dup while
 		read8 ifnot -1 >ok-compression then
 	repeat
@@ -1076,7 +1089,7 @@ cc: tls13-filter-suites ( -- num ) {
 	0 addr-ecdhe_point_len set8
 	[ifdef] tls13
 	addr-version_max get16 0x0304 >= addr-reneg get8 0= and
-	CX 0 255 { TLS13_CH_ALLOWED } and addr-tls13_ch set8
+	CX 0 1023 { TLS13_CH_ALLOWED } and addr-tls13_ch set16
 	[then]
 
 	\ Process extensions, if any.
@@ -1100,10 +1113,16 @@ cc: tls13-filter-suites ( -- num ) {
 				[then]
 				\ Signature Algorithms.
 				0x000D of
+					[ifdef] tls13
+					CX 0 1023 { TLS13_CH_SIGALGS } tls13-ch!
+					[then]
 					read-signatures
 				endof
 				\ Supported Curves.
 				0x000A of
+					[ifdef] tls13
+					CX 0 1023 { TLS13_CH_GROUPS } tls13-ch!
+					[then]
 					read-supported-curves
 				endof
 				\ Supported Point Formats.
@@ -1122,7 +1141,7 @@ cc: tls13-filter-suites ( -- num ) {
 				[ifdef] tls13
 				\ Supported Versions (TLS 1.3).
 				0x002B of
-					CX 0 255 { TLS13_CH_ALLOWED } tls13-ch? if
+					CX 0 1023 { TLS13_CH_ALLOWED } tls13-ch? if
 						read-client-versions
 					else
 						read-ignore-16
@@ -1131,7 +1150,7 @@ cc: tls13-filter-suites ( -- num ) {
 
 				\ Key Share (TLS 1.3).
 				0x0033 of
-					CX 0 255 { TLS13_CH_ALLOWED } tls13-ch? if
+					CX 0 1023 { TLS13_CH_ALLOWED } tls13-ch? if
 						read-client-key-shares
 					else
 						read-ignore-16
@@ -1152,11 +1171,11 @@ cc: tls13-filter-suites ( -- num ) {
 	[ifdef] tls13
 	\ TLS 1.3, if offered. With supported_versions, the version of the
 	\ header does not count: TLS 1.2 must be in the list too.
-	CX 0 255 { TLS13_CH_TLS13 } tls13-ch? if
-		ok-compression tls13-select if 0 ret then
+	CX 0 1023 { TLS13_CH_TLS13 } tls13-ch? if
+		ok-compression one-method and tls13-select if 0 ret then
 	else
-		CX 0 255 { TLS13_CH_VERSIONS } tls13-ch?
-		CX 0 255 { TLS13_CH_TLS12 } tls13-ch? not and if
+		CX 0 1023 { TLS13_CH_VERSIONS } tls13-ch?
+		CX 0 1023 { TLS13_CH_TLS12 } tls13-ch? not and if
 			0x0303 addr-version_out set16
 			70 fail-alert
 		then

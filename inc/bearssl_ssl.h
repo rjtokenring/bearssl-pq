@@ -3582,7 +3582,7 @@ struct br_ssl_server_context_ {
 	 * TLS 1.3: what the ClientHello contained (TLS13_CH_* flags in
 	 * ssl_hs_server.t0).
 	 */
-	unsigned char tls13_ch;
+	uint16_t tls13_ch;
 
 	/*
 	 * TLS 1.3: after a HelloRetryRequest, the group requested and

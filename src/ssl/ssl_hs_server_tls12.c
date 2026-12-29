@@ -364,13 +364,15 @@ verify_CV_sig(br_ssl_server_context *ctx, size_t sig_len)
 /*
  * TLS 1.3: content of the ClientHello (field tls13_ch).
  */
-#define TLS13_CH_ALLOWED    0x01  /* TLS 1.3 possible in this handshake */
-#define TLS13_CH_VERSIONS   0x02  /* supported_versions was present */
-#define TLS13_CH_TLS13      0x04  /* supported_versions has TLS 1.3 */
-#define TLS13_CH_TLS12      0x08  /* supported_versions has TLS 1.2 */
-#define TLS13_CH_KEYSHARE   0x10  /* key_share was present */
-#define TLS13_CH_KEM_GROUP  0x20  /* supported_groups has X25519MLKEM768 */
-#define TLS13_CH_KEM_SHARE  0x40  /* X25519MLKEM768 key share stored */
+#define TLS13_CH_ALLOWED    0x001  /* TLS 1.3 possible in this handshake */
+#define TLS13_CH_VERSIONS   0x002  /* supported_versions was present */
+#define TLS13_CH_TLS13      0x004  /* supported_versions has TLS 1.3 */
+#define TLS13_CH_TLS12      0x008  /* supported_versions has TLS 1.2 */
+#define TLS13_CH_KEYSHARE   0x010  /* key_share was present */
+#define TLS13_CH_KEM_GROUP  0x020  /* supported_groups has X25519MLKEM768 */
+#define TLS13_CH_KEM_SHARE  0x040  /* X25519MLKEM768 key share stored */
+#define TLS13_CH_GROUPS     0x080  /* supported_groups was present */
+#define TLS13_CH_SIGALGS    0x100  /* signature_algorithms was present */
 
 /*
  * TLS 1.3: test whether X25519MLKEM768 can be used. ML-KEM works in the
