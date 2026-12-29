@@ -29,7 +29,6 @@
 - ML-DSA (FIPS 204) signatures in certificates: the X.509 buffers
   (`BR_X509_BUFSIZE_KEY` and `_SIG`, 520 and 512 bytes) are too small for
   ML-DSA-65 (1952 and 3309 bytes).
-- Direct tests against BoringSSL.
 - Builds for the ESP32-C6 and for the RISC-V cores of the RP2350.
 - On hardware, the time of handshakes with AES-GCM, HelloRetryRequest or
   session resumption (TLS 1.2).

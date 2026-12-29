@@ -81,6 +81,15 @@ The history must stay clean and reviewable.
   verify: mTLS cases need `-verify_return_error` too. The
   `tls13-cookie-*` cases need the OpenSSL headers (`libssl-dev`), else
   they are skipped (`NO_SKIP=1`: failed).
+- BoGo: `test/bogo/bogo.sh [PATTERN...]` (needs Go; clones BoringSSL at
+  a pinned commit in `build/bogo/`). Tests that cannot pass are in
+  `test/bogo/config.json` with the reason; a known defect starts with
+  `BUG`, and its fix removes the entry. `runner.patch` changes the runner
+  only where the RFC allows what BearSSL does.
+- Output keys must change while no output buffer is ready
+  (`flush-record`, then the switch, with no wait in between): its limits
+  are computed with the record protection active at that time, and
+  encrypted records need more room.
 - MQTT tests: `test/mqtt/mosquitto.sh` (Docker: local Mosquitto
   containers, the regression check; `MOSQUITTO_IMAGE` picks the
   version) and `test/mqtt/mqtt.sh` (public brokers, which can be down
@@ -105,7 +114,7 @@ The history must stay clean and reviewable.
   in `ci.yml`). `test/footprint/report.sh REV` gives the table of all
   targets with the change from REV.
 - GitHub runs scheduled workflows only from the default branch, `pq`.
-- CI: `.github/workflows/ci.yml` (unit tests, T0 check, interop,
+- CI: `.github/workflows/ci.yml` (unit tests, T0 check, interop, BoGo,
   compile-time configurations, cross-builds without warnings, footprint
   report),
   `mqtt.yml` (Mosquitto containers, public brokers) and `fuzz.yml` (all
