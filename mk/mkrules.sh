@@ -266,6 +266,8 @@ coresrc=" \
 	src/ssl/ssl_hs_client_tls12.c \
 	src/ssl/ssl_hs_client_tls13.c \
 	src/ssl/ssl_hs_server.c \
+	src/ssl/ssl_hs_server_tls12.c \
+	src/ssl/ssl_hs_server_tls13.c \
 	src/ssl/ssl_io.c \
 	src/ssl/ssl_keyexport.c \
 	src/ssl/ssl_lru.c \
@@ -535,10 +537,12 @@ T0: kT0
 
 kT0: \$(T0COMP) src\$Pssl\$Pssl_hs_common.t0 src\$Pssl\$Pssl_hs_client.t0 src\$Pssl\$Pssl_hs_server.t0 src\$Px509\$Pasn1.t0 src\$Px509\$Pskey_decoder.t0 src\$Px509\$Px509_decoder.t0 src\$Px509\$Px509_minimal.t0
 	\$(RUNT0COMP) -o src\$Pcodec\$Ppemdec -r br_pem_decoder src\$Pcodec\$Ppemdec.t0
-	\$(RUNT0COMP) -o src\$Pssl\$Pssl_hs_client -r br_ssl_hs_client -d tls12 -d tls13 -g BR_HS_CLIENT_TLS12_TLS13 src\$Pssl\$Pssl_hs_common.t0 src\$Pssl\$Pssl_hs_client.t0
-	\$(RUNT0COMP) -o src\$Pssl\$Pssl_hs_client_tls12 -r br_ssl_hs_client -d tls12 -g BR_HS_CLIENT_TLS12 src\$Pssl\$Pssl_hs_common.t0 src\$Pssl\$Pssl_hs_client.t0
-	\$(RUNT0COMP) -o src\$Pssl\$Pssl_hs_client_tls13 -r br_ssl_hs_client -d tls13 -g BR_HS_CLIENT_TLS13 src\$Pssl\$Pssl_hs_common.t0 src\$Pssl\$Pssl_hs_client.t0
-	\$(RUNT0COMP) -o src\$Pssl\$Pssl_hs_server -r br_ssl_hs_server src\$Pssl\$Pssl_hs_common.t0 src\$Pssl\$Pssl_hs_server.t0
+	\$(RUNT0COMP) -o src\$Pssl\$Pssl_hs_client -r br_ssl_hs_client -d tls12 -d tls13 -g BR_HS_TLS12_TLS13 src\$Pssl\$Pssl_hs_common.t0 src\$Pssl\$Pssl_hs_client.t0
+	\$(RUNT0COMP) -o src\$Pssl\$Pssl_hs_client_tls12 -r br_ssl_hs_client -d tls12 -g BR_HS_TLS12 src\$Pssl\$Pssl_hs_common.t0 src\$Pssl\$Pssl_hs_client.t0
+	\$(RUNT0COMP) -o src\$Pssl\$Pssl_hs_client_tls13 -r br_ssl_hs_client -d tls13 -g BR_HS_TLS13 src\$Pssl\$Pssl_hs_common.t0 src\$Pssl\$Pssl_hs_client.t0
+	\$(RUNT0COMP) -o src\$Pssl\$Pssl_hs_server -r br_ssl_hs_server -d tls12 -d tls13 -g BR_HS_TLS12_TLS13 src\$Pssl\$Pssl_hs_common.t0 src\$Pssl\$Pssl_hs_server.t0
+	\$(RUNT0COMP) -o src\$Pssl\$Pssl_hs_server_tls12 -r br_ssl_hs_server -d tls12 -g BR_HS_TLS12 src\$Pssl\$Pssl_hs_common.t0 src\$Pssl\$Pssl_hs_server.t0
+	\$(RUNT0COMP) -o src\$Pssl\$Pssl_hs_server_tls13 -r br_ssl_hs_server -d tls13 -g BR_HS_TLS13 src\$Pssl\$Pssl_hs_common.t0 src\$Pssl\$Pssl_hs_server.t0
 	\$(RUNT0COMP) -o src\$Px509\$Pskey_decoder -r br_skey_decoder src\$Px509\$Pasn1.t0 src\$Px509\$Pskey_decoder.t0
 	\$(RUNT0COMP) -o src\$Px509\$Px509_decoder -r br_x509_decoder src\$Px509\$Pasn1.t0 src\$Px509\$Px509_decoder.t0
 	\$(RUNT0COMP) -o src\$Px509\$Px509_minimal -r br_x509_minimal src\$Px509\$Pasn1.t0 src\$Px509\$Px509_minimal.t0

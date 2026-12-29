@@ -2,7 +2,7 @@
 
 #include "inner.h"
 
-#if BR_HS_CLIENT_TLS12_TLS13
+#if BR_HS_TLS12_TLS13
 
 #include <stddef.h>
 #include <stdint.h>

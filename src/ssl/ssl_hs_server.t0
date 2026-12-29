@@ -23,6 +23,12 @@
 \ ----------------------------------------------------------------------
 \ Handshake processing code, for the server.
 \ The common T0 code (ssl_hs_common.t0) shall be read first.
+\
+\ As ssl_hs_client.t0, this file is compiled in three variants, with the
+\ symbols 'tls12' and 'tls13' for [ifdef]:
+\    ssl_hs_server.c         both
+\    ssl_hs_server_tls12.c   tls12 (TLS 1.2 only)
+\    ssl_hs_server_tls13.c   tls13 (TLS 1.3 only)
 
 preamble {
 
@@ -35,6 +41,8 @@ preamble {
  * within the structure work for both kinds of context.
  */
 #define CTX  ((br_ssl_server_context *)ENG)
+
+#if BR_ENABLE_TLS12
 
 /*
  * Compute the master secret from the result of the ECDHE computation.
@@ -295,6 +303,10 @@ verify_CV_sig(br_ssl_server_context *ctx, size_t sig_len)
 	}
 	return 0;
 }
+
+#endif
+
+#if BR_ENABLE_TLS13
 
 /*
  * TLS 1.3: content of the ClientHello (field tls13_ch).
@@ -578,6 +590,8 @@ tls13_server_sign(br_ssl_server_context *ctx)
 		ctx->sign_hash_id, eng->pad, len, sizeof eng->pad);
 }
 
+#endif
+
 }
 
 \ =======================================================================
@@ -734,9 +748,13 @@ cc: set-max-frag-len ( len -- ) {
 		read16 dup 32 < if
 			1 swap << addr-curves get32 or addr-curves set32
 		else
+			[ifdef] tls13
 			0x11EC = if
 				CX 0 255 { TLS13_CH_KEM_GROUP } tls13-ch!
 			then
+			[else]
+			drop
+			[then]
 		then
 	repeat
 	close-elt
@@ -887,7 +905,9 @@ cc: tls13-filter-suites ( -- num ) {
 	0x0303 addr-version_in set16
 	0x0303 addr-version_out set16
 	0x0304 addr-client_max_version set16
+	[ifdef] tls12
 	addr-version get16 { old-version }
+	[then]
 	0x0304 addr-version set16
 
 	\ Translate the cipher suites, and call the policy handler with
@@ -903,11 +923,13 @@ cc: tls13-filter-suites ( -- num ) {
 	drop
 	num if call-policy-handler else 0 then
 	ifnot
+		[ifdef] tls12
 		CX 0 255 { TLS13_CH_TLS12 } tls13-ch?
 		addr-version_min get16 0x0304 < and if
 			old-version addr-version set16
 			0 ret
 		then
+		[then]
 		40 fail-alert
 	then
 
@@ -931,7 +953,11 @@ cc: tls13-filter-suites ( -- num ) {
 	read-handshake-header 1 = ifnot ERR_UNEXPECTED fail then
 
 	\ Get maximum protocol version from client.
-	read16 dup { client-version-max } addr-client_max_version set16
+	read16
+	[ifdef] tls12
+	dup { client-version-max }
+	[then]
+	addr-client_max_version set16
 
 	\ Client random.
 	addr-client_random 32 read-blob
@@ -943,8 +969,10 @@ cc: tls13-filter-suites ( -- num ) {
 
 	\ Lookup session for resumption. We should do that here because
 	\ we need to verify that the remembered cipher suite is still
-	\ matched by this ClientHello.
+	\ matched by this ClientHello. TLS 1.3 sessions are not resumed.
+	[ifdef] tls12
 	check-resume { resume }
+	[then]
 
 	\ Cipher suites. We read all cipher suites from client, each time
 	\ matching against our own list. We accumulate suites in the
@@ -957,14 +985,17 @@ cc: tls13-filter-suites ( -- num ) {
 	\ We also need to identify the pseudo cipher suite for secure
 	\ renegotiation here.
 	read16 open-elt
+	[ifdef] tls12
 	0 { reneg-scsv }
 	0 { resume-suite }
+	[then]
 	addr-len-client_suites dup2 bzero
 	over + { css-off css-max }
 	begin
 		dup while
 		read16 dup { suite }
 
+		[ifdef] tls12
 		\ Check that when resuming a session, the requested
 		\ suite is still valid.
 		resume if
@@ -991,6 +1022,7 @@ cc: tls13-filter-suites ( -- num ) {
 				-1 >client-version-max
 			then
 		then
+		[then]
 
 		\ Test whether the suite is supported by the server.
 		scan-suite dup 0< if
@@ -1042,8 +1074,10 @@ cc: tls13-filter-suites ( -- num ) {
 	\ TLS 1.3 is possible in the first handshake only: 'reneg' is 0
 	\ until the end of the first ClientHello.
 	0 addr-ecdhe_point_len set8
+	[ifdef] tls13
 	addr-version_max get16 0x0304 >= addr-reneg get8 0= and
 	CX 0 255 { TLS13_CH_ALLOWED } and addr-tls13_ch set8
+	[then]
 
 	\ Process extensions, if any.
 	dup if
@@ -1058,10 +1092,12 @@ cc: tls13-filter-suites ( -- num ) {
 				0x0001 of
 					read-client-frag
 				endof
+				[ifdef] tls12
 				\ Secure Renegotiation.
 				0xFF01 of
 					read-client-reneg
 				endof
+				[then]
 				\ Signature Algorithms.
 				0x000D of
 					read-signatures
@@ -1083,6 +1119,7 @@ cc: tls13-filter-suites ( -- num ) {
 					read-ALPN-from-client
 				endof
 
+				[ifdef] tls13
 				\ Supported Versions (TLS 1.3).
 				0x002B of
 					CX 0 255 { TLS13_CH_ALLOWED } tls13-ch? if
@@ -1100,6 +1137,7 @@ cc: tls13-filter-suites ( -- num ) {
 						read-ignore-16
 					then
 				endof
+				[then]
 
 				\ Other extensions are ignored.
 				drop read-ignore-16 0
@@ -1111,6 +1149,7 @@ cc: tls13-filter-suites ( -- num ) {
 	\ Close message.
 	close-elt
 
+	[ifdef] tls13
 	\ TLS 1.3, if offered. With supported_versions, the version of the
 	\ header does not count: TLS 1.2 must be in the list too.
 	CX 0 255 { TLS13_CH_TLS13 } tls13-ch? if
@@ -1122,7 +1161,9 @@ cc: tls13-filter-suites ( -- num ) {
 			70 fail-alert
 		then
 	then
+	[then]
 
+	[ifdef] tls12
 	\ Cancel session resumption if the cipher suite was not found.
 	resume resume-suite and >resume
 
@@ -1243,7 +1284,12 @@ cc: tls13-filter-suites ( -- num ) {
 	call-policy-handler ifnot 40 fail-alert then
 
 	\ We are not resuming a session.
-	0 ;
+	0
+	[else]
+	\ TLS 1.3 was not offered, or not possible.
+	0x0303 addr-version_out set16
+	70 fail-alert
+	[then] ;
 
 \ In a TLS 1.2 ServerHello, end the server random with the downgrade
 \ sentinel (RFC 8446, section 4.1.3) if we support TLS 1.3, unless it was
@@ -1290,7 +1336,9 @@ cc: tls13-downgrade-sentinel ( -- ) {
 	\ Server random
 	addr-server_random 4 bzero
 	addr-server_random 4 + 28 mkrand
+	[ifdef] tls13
 	initial if tls13-downgrade-sentinel then
+	[then]
 	addr-server_random 32 write-blob
 
 	\ Session ID
@@ -1856,20 +1904,29 @@ cc: tls13-start-retry ( -- ) {
 	0 addr-application_data set8
 	22 addr-record_type_out set8
 	0 addr-selected_protocol set16
+	[ifdef] tls13
 	0 addr-tls13_hrr_group set16
+	[then]
 	multihash-init
 	read-ClientHello
 	more-incoming-bytes? if ERR_UNEXPECTED fail then
 
 	\ TLS 1.3 has a separate code path.
+	[ifdef] tls13
+	[ifdef] tls12
 	addr-tls13 get8 if
+	[then]
 		2drop
 		tls13-handshake
+	[ifdef] tls12
 		1 addr-application_data set8
 		23 addr-record_type_out set8
 		ret
 	then
+	[then]
+	[then]
 
+	[ifdef] tls12
 	if
 		\ Session resumption
 		write-ServerHello
@@ -1923,6 +1980,7 @@ cc: tls13-start-retry ( -- ) {
 		0 write-CCS-Finished
 		save-session
 	then
+	[then]
 	1 addr-application_data set8
 	23 addr-record_type_out set8 ;
 
@@ -1932,7 +1990,10 @@ cc: tls13-start-retry ( -- ) {
 	-1 do-handshake
 
 	\ TLS 1.3 has its own post-handshake processing.
+	[ifndef] tls12 0 tls13-main-loop [else]
+	[ifdef] tls13
 	addr-tls13 get8 if 0 tls13-main-loop then
+	[then]
 
 	begin
 		\ Wait for further invocation. At that point, we should
@@ -1972,4 +2033,5 @@ cc: tls13-start-retry ( -- ) {
 			ERR_UNEXPECTED fail
 		endcase
 	again
+	[then]
 	;

@@ -32,12 +32,13 @@
 #include "bearssl.h"
 
 /*
- * Variant of the client handshake code to compile (ssl_hs_client*.c, all
- * generated from ssl_hs_client.t0), from the enabled protocol versions.
+ * Variant of the handshake code to compile (ssl_hs_client*.c, all
+ * generated from ssl_hs_client.t0, and ssl_hs_server*.c), from the enabled
+ * protocol versions.
  */
-#define BR_HS_CLIENT_TLS12_TLS13   (BR_ENABLE_TLS12 && BR_ENABLE_TLS13)
-#define BR_HS_CLIENT_TLS12         (BR_ENABLE_TLS12 && !BR_ENABLE_TLS13)
-#define BR_HS_CLIENT_TLS13         (!BR_ENABLE_TLS12 && BR_ENABLE_TLS13)
+#define BR_HS_TLS12_TLS13         (BR_ENABLE_TLS12 && BR_ENABLE_TLS13)
+#define BR_HS_TLS12               (BR_ENABLE_TLS12 && !BR_ENABLE_TLS13)
+#define BR_HS_TLS13               (!BR_ENABLE_TLS12 && BR_ENABLE_TLS13)
 
 /*
  * On MSVC, disable the warning about applying unary minus on an
