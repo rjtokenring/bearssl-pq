@@ -12,7 +12,8 @@
 # Needs Go (version in BoringSSL's go.mod, or later) and, the first time,
 # the network: BoringSSL is cloned in build/bogo/, at the commit below,
 # and patched (runner.patch: alerts that BearSSL does not send, version
-# of the first records, tickets sent to every client).
+# of the first records, tickets sent to every client, position of the
+# client's change_cipher_spec).
 # BORINGSSL=/path/to/boringssl uses another clone, as it is.
 #
 # shim.c is the program under test. The tests for what it does not

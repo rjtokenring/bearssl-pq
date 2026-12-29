@@ -1,3 +1,20 @@
+diff --git a/ssl/test/runner/conn.go b/ssl/test/runner/conn.go
+index 4a1c11b..d0df0b1 100644
+--- a/ssl/test/runner/conn.go
++++ b/ssl/test/runner/conn.go
+@@ -1042,6 +1042,12 @@ func (c *Conn) readTLS13ChangeCipherSpec() error {
+ 		c.expectTLS13ChangeCipherSpec = false
+ 		return nil
+ 	}
++	if recordType(c.rawInput.Bytes()[0]) == recordTypeHandshake {
++		// Second ClientHello. BearSSL sends the ChangeCipherSpec later,
++		// before its encrypted flight, as RFC 8446, appendix D.4, also
++		// allows: it is still expected.
++		return nil
++	}
+ 
+ 	// Check they match that we expect.
+ 	expected := [6]byte{byte(recordTypeChangeCipherSpec), 3, 1, 0, 1, 1}
 diff --git a/ssl/test/runner/handshake_server.go b/ssl/test/runner/handshake_server.go
 index b2d335b..7f96d15 100644
 --- a/ssl/test/runner/handshake_server.go
