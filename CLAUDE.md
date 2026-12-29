@@ -28,7 +28,9 @@ The history must stay clean and reviewable.
   area prefix — `tls13:`, `rec:`, `kdf:`, `x509:`, `ec:`, `mlkem:`, `t0:`,
   `build:`, `test:`, `tools:`, `docs:`. Body: what changes and why, and how
   it was verified.
-- `main` mirrors upstream unchanged; work happens on topic branches.
+- Work happens on topic branches, merged into `pq`, the default branch.
+  `main` contains the fork too: it is not a copy of upstream. The fork
+  starts from upstream commit `7bea48e`.
 
 ## Codebase notes
 
@@ -102,8 +104,7 @@ The history must stay clean and reviewable.
   (targets and tool prefixes in its header; Espressif toolchain version
   in `ci.yml`). `test/footprint/report.sh REV` gives the table of all
   targets with the change from REV.
-- GitHub runs scheduled workflows only from the default branch, which is
-  therefore `pq`, not `main`.
+- GitHub runs scheduled workflows only from the default branch, `pq`.
 - CI: `.github/workflows/ci.yml` (unit tests, T0 check, interop,
   compile-time configurations, cross-builds without warnings, footprint
   report),
