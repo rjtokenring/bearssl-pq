@@ -10,6 +10,12 @@ This fork adds to its client:
 - **post-quantum key exchange**: X25519MLKEM768, a hybrid of the classic
   X25519 and of ML-KEM-768 (FIPS 203), already deployed on the Internet.
 
+It is a **drop-in replacement** for BearSSL in client applications: same
+headers, same API. Recompile, and a client that uses
+`br_ssl_client_init_full()` gets TLS 1.3 without any change to its code;
+one more call adds the post-quantum key exchange. The exceptions are the
+[obsolete parts that were removed](#replacing-bearssl).
+
 It is for boards that talk to a server or an MQTT broker over the network,
 and whose data must stay private for years: traffic recorded today with a
 classic key exchange could be decrypted later with a quantum computer. The
@@ -113,6 +119,27 @@ The rest (reading and writing with `br_sslio_*`) is in
 [samples/client_basic.c](samples/client_basic.c). Certificates have
 validity dates: a board without a clock must set the current time with
 `br_x509_minimal_set_time()`.
+
+### Replacing BearSSL
+
+Replace both the library and the headers, and recompile the application:
+the size of the contexts is different. Then:
+
+- **Client with `br_ssl_client_init_full()`**: nothing to change. It
+  offers TLS 1.3 and 1.2. It no longer connects to servers that only have
+  what the fork removed (see [What it supports](#what-it-supports)).
+- **Client with its own profile**: it stays on the versions and cipher
+  suites that it selects, with TLS 1.2 as the minimum. Remove the calls to
+  the functions that no longer exist: `br_ssl_client_set_rsapub()`,
+  `br_ssl_client_set_default_rsapub()`, `br_ssl_client_get_server_curve()`,
+  `br_ssl_engine_set_prf10()`, `br_ssl_engine_set_des_cbc()` and
+  `br_ssl_engine_set_default_des_cbc()`.
+- **Server**: TLS 1.2 only. The profiles `br_ssl_server_init_minr2g()`,
+  `_minu2g()` and `_minv2g()` no longer exist: use one with ECDHE, such as
+  `br_ssl_server_init_mine2g()`.
+
+Outside of TLS, `br_rsa_ssl_decrypt()`, `br_tls10_prf()` and the
+`br_md5sha1_*` functions are gone too. MD5, SHA-1 and DES are still there.
 
 ## Choosing the algorithms
 
