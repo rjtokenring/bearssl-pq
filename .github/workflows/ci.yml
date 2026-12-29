@@ -8,8 +8,8 @@
 #   with sanitizers;
 #   also test/config/config.sh: the library built without some of the
 #   algorithms (BR_ENABLE_* flags);
-# - bogo: the TLS test suite of BoringSSL against the client, with
-#   sanitizers (test/bogo/bogo.sh);
+# - bogo: the TLS test suite of BoringSSL against the client and the
+#   server, with sanitizers (test/bogo/bogo.sh);
 # - footprint: the library cross-built for every target family
 #   (Cortex-M0+ and M33, ESP32-C3, ESP32, ESP32-S3) with no warning,
 #   and the flash and RAM of the minimal client, with the change from
@@ -132,7 +132,7 @@ jobs:
         with:
           go-version: '1.27.x'
           cache: false
-      - name: BoGo, client
+      - name: BoGo, client and server
         run: sh test/sanrun.sh sh test/bogo/bogo.sh
 
   footprint:

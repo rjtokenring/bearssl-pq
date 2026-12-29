@@ -210,7 +210,7 @@ more to have room for the application too.
 |---|---|
 | `build/testcrypto all`, `build/testx509` | cryptography, TLS internals, certificates |
 | `test/tls13/interop.sh` | connections to OpenSSL 3.5 |
-| `test/bogo/bogo.sh` | the client against BoGo, the TLS test suite of BoringSSL |
+| `test/bogo/bogo.sh` | the client and the server against BoGo, the TLS test suite of BoringSSL |
 | `test/config/config.sh` | the library with some algorithms removed |
 | `test/mqtt/mosquitto.sh` | connections to Mosquitto (Docker) |
 | `fuzz/run.sh` | malformed input |

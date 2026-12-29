@@ -20,16 +20,15 @@
 # support are skipped; those that cannot pass are in config.json, with
 # the reason. Exit status is 0 if all the other tests pass.
 #
-# BOGO_SIDE=client (default) tests the client, BOGO_SIDE=server the server
-# (TLS 1.2 only: config.json does not list its known differences yet).
+# BOGO_SIDE=client tests the client only, BOGO_SIDE=server the server only.
 #
 # Makefile variables for the library: CONF, BUILD (default: build).
 
 COMMIT=f24cd3cd5e22fcfda0080cfe2da127db5b26e8d3
 URL=https://boringssl.googlesource.com/boringssl
 
-BOGO_SIDE=${BOGO_SIDE:-client}
-export BOGO_SIDE
+# BOGO_SIDE is read by the shim: empty is like not set.
+[ -n "$BOGO_SIDE" ] || unset BOGO_SIDE
 
 set -e
 ROOT=$(cd "$(dirname "$0")/../.." && pwd)

@@ -539,7 +539,7 @@ configure_engine(br_ssl_engine_context *eng, const config *cf)
 	 * Versions.
 	 */
 	vmin = BR_TLS12;
-	vmax = cf->is_server ? BR_TLS12 : TLS13;
+	vmax = TLS13;
 	if (cf->min_version > (int)vmin) {
 		vmin = (unsigned)cf->min_version;
 	}
@@ -582,11 +582,22 @@ configure_engine(br_ssl_engine_context *eng, const config *cf)
 			}
 		}
 		if (kem && !((mask >> BR_EC_curve25519) & 1)) {
-			unimplemented("X25519MLKEM768 without X25519");
+			/*
+			 * The library needs X25519 too: a server only
+			 * accepts one more group.
+			 */
+			if (!cf->is_server) {
+				unimplemented("X25519MLKEM768 without X25519");
+			}
+			mask |= (uint32_t)1 << BR_EC_curve25519;
 		}
 		iec.supported_curves = mask;
-		if (!cf->is_server && !kem) {
-			br_ssl_client_set_mlkem768(&cc, NULL, NULL, 0);
+		if (!kem) {
+			if (cf->is_server) {
+				br_ssl_server_set_mlkem768(&sc, NULL);
+			} else {
+				br_ssl_client_set_mlkem768(&cc, NULL, NULL, 0);
+			}
 		}
 	}
 	br_ssl_engine_set_ec(eng, &iec);
@@ -716,13 +727,19 @@ start_server(const config *cf, int resume)
 		br_ssl_server_init_full_ec(&sc, chain, num,
 			BR_KEYTYPE_EC, &sk->key.ec);
 	}
+	br_ssl_server_set_mlkem768(&sc, &br_mlkem768_portable);
+	/* BoringSSL uses its own order of preference too. */
+	br_ssl_engine_add_flags(&sc.eng, BR_OPT_ENFORCE_SERVER_PREFERENCES);
 	configure_engine(&sc.eng, cf);
 	if (cf->select_alpn != NULL) {
 		alpn_names[0] = cf->select_alpn;
 		br_ssl_engine_set_protocol_names(&sc.eng, alpn_names, 1);
 	}
 	if (cf->verify_peer || cf->require_client_cert || cf->verify_fail) {
-		static const br_x500_name no_names[1];
+		static unsigned char empty_dn[] = { 0x30, 0x00 };
+		static const br_x500_name names[] = {
+			{ empty_dn, sizeof empty_dn }
+		};
 		int id;
 
 		br_x509_minimal_init(&xc, &br_sha256_vtable, NULL, 0);
@@ -737,7 +754,9 @@ start_server(const config *cf, int resume)
 			br_ecdsa_vrfy_asn1_get_default());
 		sx.fail = cf->verify_fail;
 		br_ssl_engine_set_x509(&sc.eng, &sx.vtable);
-		br_ssl_server_set_trust_anchor_names(&sc, no_names, 0);
+		br_ssl_engine_set_rsapssvrfy(&sc.eng,
+			br_rsa_pss_vrfy_get_default());
+		br_ssl_server_set_trust_anchor_names(&sc, names, 1);
 		if (!cf->require_client_cert) {
 			br_ssl_engine_add_flags(&sc.eng,
 				BR_OPT_TOLERATE_NO_CLIENT_AUTH);
@@ -784,8 +803,10 @@ check_handshake(br_ssl_engine_context *eng, const config *cf)
 		{
 			fail("unexpected HelloRetryRequest state");
 		}
-	} else if (cf->expect_hrr || cf->expect_no_hrr) {
-		unimplemented("HelloRetryRequest state of the server");
+	} else if ((cf->expect_hrr && sc.tls13_hrr_group == 0)
+		|| (cf->expect_no_hrr && sc.tls13_hrr_group != 0))
+	{
+		fail("unexpected HelloRetryRequest state");
 	}
 	if (cf->expect_alpn != NULL && cf->expect_alpn[0] != 0) {
 		name = br_ssl_engine_get_selected_protocol(eng);

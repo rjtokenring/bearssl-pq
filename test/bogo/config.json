@@ -48,7 +48,54 @@
     "Renegotiation-ForbidALPN": "ALPN is negotiated again in a renegotiation",
     "TLS13-Client-EmptyTicketFlags": "the extensions of the tickets, which are not used, are not read",
     "TLS13-Client-NonminimalTicketFlags": "the extensions of the tickets, which are not used, are not read",
-    "TLS13-DuplicateTicketEarlyDataSupport": "the extensions of the tickets, which are not used, are not read"
+    "TLS13-DuplicateTicketEarlyDataSupport": "the extensions of the tickets, which are not used, are not read",
+    "Basic-Server-RSA-*": "no static RSA key exchange",
+    "SendClientVersion-RSA": "no static RSA key exchange",
+    "NoCommonCurves": "no static RSA key exchange",
+    "OmitExtensions-ClientHello-TLS12": "no static RSA key exchange",
+    "EmptyExtensions-ClientHello-TLS12": "no static RSA key exchange",
+    "NoCommonSignatureAlgorithms-TLS12-Fallback": "no static RSA key exchange",
+    "BadRSAClientKeyExchange-*": "static RSA key exchange in TLS 1.1, neither is implemented",
+    "ConflictingVersionNegotiation": "TLS 1.1 is not implemented",
+    "FallbackSCSV": "TLS 1.1 is not implemented",
+    "Server-Sign*-RSA_PSS_*-TLS12": "RSA server certificates sign with PKCS#1 v1.5 in TLS 1.2",
+    "RSA-PSS-Default-Sign": "RSA server certificates sign with PKCS#1 v1.5 in TLS 1.2",
+    "Server-VerifyDefault-RSA_PSS_*-TLS12": "the server asks for PKCS#1 v1.5 signatures from RSA client certificates in TLS 1.2",
+    "Server-Sign-Negotiate-*": "the library has its own order of preference for the server signature",
+    "Server-Sign*-RSA_PKCS1_SHA256-TLS13": "TLS 1.2 is selected if the certificate cannot sign in TLS 1.3",
+    "Server-Sign*-RSA_PKCS1_SHA384-TLS13": "TLS 1.2 is selected if the certificate cannot sign in TLS 1.3",
+    "Server-Sign*-RSA_PKCS1_SHA512-TLS13": "TLS 1.2 is selected if the certificate cannot sign in TLS 1.3",
+    "CurveTest-Invalid-*-Server-*-TLS12": "an invalid point gives a random premaster secret: the failure is at the Finished message",
+    "Shutdown-Shim-Renegotiate-Server-Forbidden-*": "renegotiation is refused with a warning alert, BoringSSL closes the connection",
+    "Renegotiate-Server-Forbidden": "renegotiation is refused with a warning alert, BoringSSL closes the connection",
+    "TrustAnchors-*-ClientHello": "the extension is not used, so not read",
+    "ExtensionTrailingData-TrustAnchors-ClientHello-Server-*": "the extension is not used, so not read",
+    "ExtensionTrailingData-CertificateAuthorities-Server-*": "the extension is not used, so not read",
+    "RejectEmptyCertificateAuthorities-Server-*": "the extension is not used, so not read",
+    "ServerCertificateType-Server-RejectsDefaultOnly-*": "the extension is not used, so not read",
+    "DuplicateCertCompressionExt-*": "the extension is not used, so not read",
+    "PAKE-Extension-Duplicate": "the extension is not used, so not read",
+    "PointFormat-Server-MissingUncompressed": "the point formats of the client are ignored",
+    "TLS-ECH-Server-ECHInner": "no Encrypted Client Hello",
+    "TLS-ECH-Server-ECHInner-*": "no Encrypted Client Hello",
+    "CorruptTicket-TLS-TLS12": "the server resumes sessions by their ID, without tickets",
+    "TLS12-NoTicket-NoAccept": "the server resumes sessions by their ID, without tickets",
+    "TLS-HintMismatch-NoTickets1-TLS12": "the server resumes sessions by their ID, without tickets",
+    "TicketSessionIDLength-33-TLS-TLS12": "the server resumes sessions by their ID, without tickets",
+    "Resume-Server-CipherNotPreferred": "the session is resumed if the client still offers its cipher suite",
+    "DuplicateExtensionServer-*": "repeated extensions and key shares are not detected: the last one is used",
+    "DuplicateKeyShares-TLS13": "repeated extensions and key shares are not detected: the last one is used",
+    "ALPNServer-EmptyProtocolName-*": "an empty protocol name is ignored",
+    "Server-VerifyDefault-ECDSA_P521_SHA512-*": "P-521 is enabled by default, BoringSSL disables it",
+    "ServerNameExtensionServer-TLS-TLS12": "the server does not acknowledge the server name in TLS 1.2",
+    "EmptySessionID-TLS13": "change_cipher_spec is sent only if the client sends a session ID (RFC 8446, appendix D.4)",
+    "Server-JDK11-NoWorkaround-3": "change_cipher_spec is sent only if the client sends a session ID (RFC 8446, appendix D.4)",
+    "SendHelloRetryRequest-2-TLS13": "a key share of the client is preferred to a HelloRetryRequest",
+    "TooManyChangeCipherSpec-Server-TLS13": "no limit on the number of change_cipher_spec records",
+    "NoSupportedCurves": "a TLS 1.2 client without supported_groups is assumed to support P-256",
+    "CheckECDSACurve-TLS12": "the groups of the client are not applied to the certificate of the server",
+    "NoNullCompression-TLS12": "the alert is handshake_failure, not illegal_parameter",
+    "CurveID-Resume-Server": "the server does not record the group of a TLS 1.2 session"
   },
   "ErrorMap": {
     ":APPLICATION_DATA_ON_SHUTDOWN:": [
@@ -67,7 +114,8 @@
       "BR_ERR_INVALID_ALGORITHM"
     ],
     ":BAD_ECPOINT:": [
-      "BR_ERR_INVALID_ALGORITHM"
+      "BR_ERR_INVALID_ALGORITHM",
+      "BR_ERR_SEND_FATAL_ALERT 47"
     ],
     ":BAD_SIGNATURE:": [
       "BR_ERR_BAD_SIGNATURE"
@@ -77,6 +125,10 @@
     ],
     ":CERTIFICATE_VERIFY_FAILED:": [
       "BR_ERR_X509_NOT_TRUSTED"
+    ],
+    ":CLIENTHELLO_PARSE_FAILED:": [
+      "BR_ERR_BAD_PARAM",
+      "BR_ERR_OVERSIZED_ID"
     ],
     ":DATA_LENGTH_TOO_LONG:": [
       "BR_ERR_BAD_MAC",
@@ -120,8 +172,18 @@
     ":HANDSHAKE_FAILURE_ON_CLIENT_HELLO:": [
       "BR_ERR_RECV_FATAL_ALERT 40"
     ],
+    ":HTTPS_PROXY_REQUEST:": [
+      "BR_ERR_UNSUPPORTED_VERSION"
+    ],
+    ":HTTP_REQUEST:": [
+      "BR_ERR_UNSUPPORTED_VERSION"
+    ],
     ":INVALID_ALPN_PROTOCOL:": [
       "BR_ERR_UNEXPECTED"
+    ],
+    ":INVALID_COMPRESSION_LIST:": [
+      "BR_ERR_SEND_FATAL_ALERT 40",
+      "BR_ERR_SEND_FATAL_ALERT 47"
     ],
     ":INVALID_OUTER_RECORD_TYPE:": [
       "BR_ERR_BAD_MAC"
@@ -130,17 +192,28 @@
       "BR_ERR_WRONG_KEY_USAGE"
     ],
     ":MISSING_KEY_SHARE:": [
-      "BR_ERR_BAD_HANDSHAKE"
+      "BR_ERR_BAD_HANDSHAKE",
+      "BR_ERR_SEND_FATAL_ALERT 109"
     ],
     ":NO_COMMON_SIGNATURE_ALGORITHMS:": [
       "BR_ERR_RECV_FATAL_ALERT 116",
-      "BR_ERR_RECV_FATAL_ALERT 42"
+      "BR_ERR_RECV_FATAL_ALERT 42",
+      "BR_ERR_SEND_FATAL_ALERT 40",
+      "BR_ERR_SEND_FATAL_ALERT 109",
+      "BR_ERR_INVALID_ALGORITHM"
+    ],
+    ":NO_SHARED_CIPHER:": [
+      "BR_ERR_SEND_FATAL_ALERT 40"
+    ],
+    ":NO_SHARED_GROUP:": [
+      "BR_ERR_SEND_FATAL_ALERT 109"
     ],
     ":PARSE_TLSEXT:": [
       "BR_ERR_UNEXPECTED"
     ],
     ":PEER_DID_NOT_RETURN_A_CERTIFICATE:": [
-      "BR_ERR_BAD_PARAM"
+      "BR_ERR_BAD_PARAM",
+      "BR_ERR_NO_CLIENT_AUTH"
     ],
     ":RENEGOTIATION_MISMATCH:": [
       "BR_ERR_BAD_SECRENEG"
@@ -156,11 +229,18 @@
     ":SSLV3_ALERT_DECOMPRESSION_FAILURE:": [
       "BR_ERR_RECV_FATAL_ALERT 30"
     ],
+    ":SSLV3_ALERT_HANDSHAKE_FAILURE:": [
+      "BR_ERR_BAD_VERSION"
+    ],
     ":TLS13_DOWNGRADE:": [
       "BR_ERR_DOWNGRADE"
     ],
     ":TLSV1_ALERT_RECORD_OVERFLOW:": [
       "BR_ERR_RECV_FATAL_ALERT 22"
+    ],
+    ":TOO_MUCH_SKIPPED_EARLY_DATA:": [
+      "BR_ERR_BAD_MAC",
+      "BR_ERR_BAD_LENGTH"
     ],
     ":UNEXPECTED_EXTENSION:": [
       "BR_ERR_EXTRA_EXTENSION",
@@ -171,7 +251,8 @@
     ],
     ":UNEXPECTED_RECORD:": [
       "BR_ERR_UNEXPECTED",
-      "BR_ERR_BAD_VERSION"
+      "BR_ERR_BAD_VERSION",
+      "BR_ERR_BAD_LENGTH"
     ],
     ":UNKNOWN_ALERT_TYPE:": [
       "BR_ERR_RECV_FATAL_ALERT"
@@ -183,7 +264,9 @@
       "BR_ERR_BAD_COMPRESSION"
     ],
     ":UNSUPPORTED_PROTOCOL:": [
-      "BR_ERR_UNSUPPORTED_VERSION"
+      "BR_ERR_UNSUPPORTED_VERSION",
+      "BR_ERR_SEND_FATAL_ALERT 70",
+      "BR_ERR_BAD_VERSION"
     ],
     ":WRONG_CERTIFICATE_TYPE:": [
       "BR_ERR_WRONG_KEY_USAGE",
@@ -194,14 +277,17 @@
     ],
     ":WRONG_CURVE:": [
       "BR_ERR_INVALID_ALGORITHM",
-      "BR_ERR_BAD_PARAM"
+      "BR_ERR_BAD_PARAM",
+      "BR_ERR_SEND_FATAL_ALERT 47"
     ],
     ":WRONG_SIGNATURE_TYPE:": [
       "BR_ERR_INVALID_ALGORITHM",
-      "BR_ERR_X509_UNSUPPORTED"
+      "BR_ERR_X509_UNSUPPORTED",
+      "BR_ERR_BAD_SIGNATURE"
     ],
     ":WRONG_VERSION_NUMBER:": [
-      "BR_ERR_BAD_VERSION"
+      "BR_ERR_BAD_VERSION",
+      "BR_ERR_UNSUPPORTED_VERSION"
     ],
     "Unexpected SSL_shutdown result: -1 != 1": [
       "SHIM: unexpected EOF"
