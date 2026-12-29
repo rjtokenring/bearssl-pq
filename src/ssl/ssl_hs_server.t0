@@ -1490,6 +1490,19 @@ cc: copy-dn-chunk ( -- len ) {
 	T0_PUSH(clen);
 }
 
+\ Write the trust anchor names, with the length of the list.
+: write-ta-names ( -- )
+	ta-names-total-length write16
+	begin-ta-name-list
+	begin
+		begin-ta-name
+		dup 0< if drop ret then write16
+		begin copy-dn-chunk dup while
+			addr-pad swap write-blob
+		repeat
+		drop
+	again ;
+
 \ Write a CertificateRequest message.
 : write-CertificateRequest ( -- )
 	\ The list of client authentication types includes:
@@ -1520,16 +1533,7 @@ cc: copy-dn-chunk ( -- len ) {
 	0 write-list-signhash write16 1 write-list-signhash drop
 
 	\ Trust anchor names
-	ta-names-total-length write16
-	begin-ta-name-list
-	begin
-		begin-ta-name
-		dup 0< if drop ret then write16
-		begin copy-dn-chunk dup while
-			addr-pad swap write-blob
-		repeat
-		drop
-	again ;
+	write-ta-names ;
 
 \ Write the Server Hello Done message.
 : write-ServerHelloDone ( -- )
@@ -1776,6 +1780,39 @@ cc: tls13-start-retry ( -- ) {
 	more-incoming-bytes? if ERR_UNEXPECTED fail then
 	addr-version get16 0x0304 = ifnot 47 fail-alert then ;
 
+\ TLS 1.3: write a CertificateRequest: empty request context, then the
+\ extensions signature_algorithms and certificate_authorities.
+: tls13-write-CertificateRequest ( -- )
+	ext-signatures-length dup ifnot ERR_BAD_STATE fail then
+	ta-names-total-length + 6 + { ext-len }
+	13 write8 ext-len 3 + write24
+	0 write8
+	ext-len write16
+	write-ext-signatures
+	0x002F write16 ta-names-total-length 2+ write16
+	write-ta-names ;
+
+\ TLS 1.3: read the client Certificate and, unless it is empty, the
+\ CertificateVerify. As in TLS 1.2, flag 2 (tolerate no client
+\ authentication) accepts an empty chain, and a chain that does not
+\ validate, whose signature is then not verified.
+: tls13-read-client-auth ( -- )
+	0 read-Certificate13
+	dup ifnot
+		drop
+		2 flag? ifnot ERR_NO_CLIENT_AUTH fail then
+		ret
+	then
+	dup 0< if
+		2 flag? ifnot neg fail then
+		drop
+		read-handshake-header 15 = ifnot ERR_UNEXPECTED fail then
+		dup skip-blob drop
+		ret
+	then
+	CX 0 63 { BR_KEYTYPE_SIGN } and ifnot ERR_WRONG_KEY_USAGE fail then
+	-1 read-CertificateVerify13 ;
+
 \ TLS 1.3 handshake, after the ClientHello.
 : tls13-handshake ( -- )
 	addr-ecdhe_point_len get8 ifnot tls13-retry then
@@ -1792,6 +1829,7 @@ cc: tls13-start-retry ( -- ) {
 	22 wait-rectype-out
 
 	tls13-write-EncryptedExtensions
+	ta-names-total-length if tls13-write-CertificateRequest then
 	write-Certificate13 ifnot ERR_BAD_STATE fail then
 	tls13-write-CertificateVerify
 	0 write-Finished13
@@ -1800,6 +1838,7 @@ cc: tls13-start-retry ( -- ) {
 	0 0 tls13-switch-keys
 
 	\ Client flight.
+	ta-names-total-length if tls13-read-client-auth then
 	-1 read-Finished13
 	tls13-client-app-secret
 	-1 -1 tls13-switch-keys ;

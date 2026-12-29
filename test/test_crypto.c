@@ -11945,6 +11945,84 @@ s13_hybrid(const char *banner, unsigned suite,
 	fflush(stdout);
 }
 
+/*
+ * Client authentication. The client has an RSA key (key = 1), an EC key
+ * (key = 2), or no certificate (key = 0); the server expects 'expect_key',
+ * where 3 is another EC key. The validation of the chain returns
+ * s13_x509_err.
+ */
+static br_x509_knownkey_context s13_ckc;
+static br_x509_class s13_cclass;
+static unsigned s13_x509_err;
+
+static unsigned
+s13_end_chain(const br_x509_class **ctx)
+{
+	(void)ctx;
+	return s13_x509_err;
+}
+
+static void
+s13_client_auth(const char *banner, int key, int expect_key,
+	unsigned x509_err, int tolerate, int expect_err)
+{
+	static const unsigned char dummy_cert[] = { 0x30, 0x00 };
+	static const br_x509_certificate chain = {
+		(unsigned char *)dummy_cert, sizeof dummy_cert
+	};
+	static const unsigned char dn[] = { 0x30, 0x00 };
+	static const br_x500_name ta_names[] = {
+		{ (unsigned char *)dn, sizeof dn },
+		{ (unsigned char *)dn, sizeof dn }
+	};
+
+	s13_init(1, NULL, 0);
+	if (key == 1) {
+		br_ssl_client_set_single_rsa(&rn_cc, &chain, 1, &RSA_SK,
+			br_rsa_pkcs1_sign_get_default());
+		br_ssl_client_set_single_rsa_pss(&rn_cc,
+			br_rsa_pss_sign_get_default());
+	} else if (key == 2) {
+		br_ssl_client_set_single_ec(&rn_cc, &chain, 1, &EC_P256_PRIV,
+			BR_KEYTYPE_SIGN, 0, br_ec_get_default(),
+			br_ecdsa_sign_asn1_get_default());
+	}
+	if (expect_key == 1) {
+		br_x509_knownkey_init_rsa(&s13_ckc, &RSA_PK, BR_KEYTYPE_SIGN);
+	} else {
+		br_x509_knownkey_init_ec(&s13_ckc, &EC_P256_PUB,
+			BR_KEYTYPE_SIGN);
+	}
+	if (expect_key == 3) {
+		s13_ckc.pkey.key.ec.q = (unsigned char *)
+			br_ec_get_default()->generator(BR_EC_secp256r1,
+				&s13_ckc.pkey.key.ec.qlen);
+	}
+	s13_cclass = br_x509_knownkey_vtable;
+	s13_cclass.end_chain = &s13_end_chain;
+	s13_x509_err = x509_err;
+	s13_ckc.vtable = &s13_cclass;
+	br_ssl_engine_set_x509(&rn_sc.eng, &s13_ckc.vtable);
+	br_ssl_engine_set_default_ecdsa(&rn_sc.eng);
+	br_ssl_engine_set_rsapssvrfy(&rn_sc.eng,
+		br_rsa_pss_vrfy_get_default());
+	br_ssl_server_set_trust_anchor_names(&rn_sc, ta_names, 2);
+	if (tolerate) {
+		br_ssl_engine_add_flags(&rn_sc.eng,
+			BR_OPT_TOLERATE_NO_CLIENT_AUTH);
+	}
+	s13_start(banner);
+	if (expect_err == 0) {
+		s13_check(banner, BR_TLS13, 0);
+	} else if (br_ssl_engine_last_error(&rn_sc.eng) != expect_err) {
+		fprintf(stderr, "%s: server err=%d\n", banner,
+			br_ssl_engine_last_error(&rn_sc.eng));
+		exit(EXIT_FAILURE);
+	}
+	printf(".");
+	fflush(stdout);
+}
+
 /* A policy handler that only knows TLS 1.2, as those written for BearSSL. */
 static const br_ssl_server_policy_class **s13_policy;
 static int s13_calls;
@@ -12097,6 +12175,21 @@ test_TLS13_server(void)
 	}
 	printf(".");
 	fflush(stdout);
+
+	/* Client certificates: valid, missing, not trusted, wrong key. */
+	s13_client_auth("client auth, RSA", 1, 1, 0, 0, 0);
+	s13_client_auth("client auth, EC", 2, 2, 0, 0, 0);
+	s13_client_auth("client auth, none", 0, 1, 0, 0,
+		BR_ERR_NO_CLIENT_AUTH);
+	s13_client_auth("client auth, none tolerated", 0, 1, 0, 1, 0);
+	s13_client_auth("client auth, not trusted", 2, 2,
+		BR_ERR_X509_NOT_TRUSTED, 0, BR_ERR_X509_NOT_TRUSTED);
+	s13_client_auth("client auth, not trusted, tolerated", 2, 2,
+		BR_ERR_X509_NOT_TRUSTED, 1, 0);
+	s13_client_auth("client auth, wrong key type", 1, 2, 0, 1,
+		BR_ERR_INVALID_ALGORITHM);
+	s13_client_auth("client auth, wrong key", 2, 3, 0, 1,
+		BR_ERR_BAD_SIGNATURE);
 
 	/* TLS 1.2: client without TLS 1.3, server without TLS 1.3. */
 	s13_init(1, NULL, 0);

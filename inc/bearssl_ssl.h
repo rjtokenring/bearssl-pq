@@ -3960,6 +3960,11 @@ void br_ssl_server_set_single_ec(br_ssl_server_context *cc,
  * the handshake aborts. Unauthenticated clients can be tolerated by
  * setting the `BR_OPT_TOLERATE_NO_CLIENT_AUTH` flag.
  *
+ * The engine must have the signature verification implementations for the
+ * keys of the clients: `br_ssl_engine_set_default_ecdsa()`, and for RSA
+ * `br_ssl_engine_set_default_rsavrfy()` (TLS 1.2) and
+ * `br_ssl_engine_set_rsapssvrfy()` (TLS 1.3).
+ *
  * The provided array is linked in, not copied, so that pointer must
  * remain valid as long as anchor names may be used.
  *
