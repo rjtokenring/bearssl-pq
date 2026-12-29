@@ -11917,6 +11917,25 @@ test_sslio_peek(void)
 	printf(".");
 	fflush(stdout);
 
+	/*
+	 * An engine that waits for nothing (here, with input that the
+	 * handshake code left unread): an error, not an endless loop.
+	 */
+	if (!br_ssl_client_reset(&rn_cc, "localhost", 0)) {
+		fprintf(stderr, "sslio peek: second reset failed\n");
+		exit(EXIT_FAILURE);
+	}
+	rn_cc.eng.iomode = BR_IO_IN;
+	rn_cc.eng.record_type_in = BR_SSL_HANDSHAKE;
+	rn_cc.eng.ixa = 5;
+	rn_cc.eng.ixb = 6;
+	rn_cc.eng.ixc = 0;
+	io_check("read, stuck", br_sslio_read(&ioc, tmp, sizeof tmp), -1);
+	io_check("engine error", br_ssl_engine_last_error(&rn_cc.eng),
+		BR_ERR_BAD_STATE);
+	printf(".");
+	fflush(stdout);
+
 	printf(" done.\n");
 	fflush(stdout);
 }
